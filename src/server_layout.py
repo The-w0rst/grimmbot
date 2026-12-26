@@ -1,15 +1,17 @@
-"""Create an additive, configurable Discord server layout from a preview."""
+"""Create a configurable Discord server layout from an explicit preview."""
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import os
 import tempfile
+from datetime import datetime, timezone
 
 import discord
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 TEMPLATE_PATH = CONFIG_DIR / "server_template.json"
 STATE_PATH = CONFIG_DIR / "guild_layouts.json"
+ACCESS_BACKUP_PATH = CONFIG_DIR / "guild_access_backups.json"
 
 
 @dataclass(frozen=True)
@@ -19,13 +21,29 @@ class Change:
     category: str = ""
     private: bool = False
     previous: str = ""
+    access: str = ""
+    channel_id: int = 0
+    snapshot: tuple = ()
 
     def display(self):
         if self.kind == "rename":
             return f"Rename server: {self.previous} → {self.name}"
+        if self.kind == "access":
+            return f"Set {self.name} (ID {self.channel_id}) in {self.category}: {access_label(self.access)}; replace channel overrides"
+        if self.kind == "archive":
+            return f"Archive unused default voice {self.name} (ID {self.channel_id}) in {self.category}; staff only, no deletion"
+        if self.kind == "welcome":
+            return f"Set server system/welcome channel to #{self.name}"
+        if self.kind == "intake-first":
+            return f"Move {self.name} category to top of channel list"
+        if self.kind == "staff-position":
+            return "Position Staff above ordinary template roles (below Goon)"
+        if self.kind == "staff-role":
+            return f"Create {self.name} role: message moderation, timeout, kick, ban and audit log (not Administrator)"
         where = f" in {self.category}" if self.category else ""
         private = " (private)" if self.private else ""
-        return f"Create {self.kind}: {self.name}{where}{private}"
+        access = f" — {access_label(self.access)}" if self.access else ""
+        return f"Create {self.kind}: {self.name}{where}{private}{access}"
 
 
 def read_template():
@@ -53,6 +71,28 @@ def save_state(guild_id, state):
     os.replace(tmp, STATE_PATH)
 
 
+def backup_access(guild, plan):
+    """Save the pre-change channel permissions, category IDs, and role positions locally."""
+    records = json.loads(ACCESS_BACKUP_PATH.read_text(encoding="utf-8")) if ACCESS_BACKUP_PATH.exists() else {}
+    key = str(guild.id)
+    existing = records.setdefault(key, [])
+    existing.append({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "server_name": guild.name,
+        "system_channel_id": getattr(getattr(guild, "system_channel", None), "id", None),
+        "roles": {str(role.id): role.position for role in guild.roles},
+        "categories": {str(category.id): category.position for category in guild.categories},
+        "channels": [{"id": step.channel_id, "name": step.name, "old": step.snapshot}
+                     for step in plan if step.kind in {"access", "archive"}],
+    })
+    del existing[:-5]
+    ACCESS_BACKUP_PATH.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=ACCESS_BACKUP_PATH.parent, delete=False) as fp:
+        json.dump(records, fp, indent=2)
+        tmp = Path(fp.name)
+    os.replace(tmp, ACCESS_BACKUP_PATH)
+
+
 def unique_named(items, name):
     matches = [item for item in items if item.name.casefold() == name.casefold()]
     if len(matches) > 1:
@@ -68,24 +108,148 @@ def channel_items(guild, kind):
     raise ValueError(f"Unsupported channel type: {kind}")
 
 
+MANAGED_MODES = {"managed", "managed-clean"}
+STAFF_PERMS = ("manage_messages", "moderate_members", "kick_members", "ban_members", "view_audit_log")
+ACCESS_LABELS = {
+    "welcome": "everyone can read; staff and squad can post",
+    "members": "Member / Staff / squad access",
+    "royalty": "Royalty / Staff / squad access",
+    "staff": "Staff / squad access (administrators bypass Discord restrictions)",
+}
+
+
+def access_label(access):
+    return ACCESS_LABELS[access]
+
+
+def scoped_channel(guild, kind, name, category):
+    items = channel_items(guild, kind)
+    scoped = [item for item in items if getattr(getattr(item, "category", None), "name", None) == category]
+    return unique_named(scoped, name) or unique_named(items, name)
+
+
+def snapshot_channel(channel):
+    return (getattr(channel, "category_id", None), tuple(sorted(
+        (target.id, type(target).__name__, *[part.value for part in overwrite.pair()])
+        for target, overwrite in channel.overwrites.items()
+    )))
+
+
+def trusted_bots(guild):
+    members = {guild.me.id: guild.me}
+    for name in ("GRIMM", "BLOOM", "CURSE", "GOON"):
+        value = os.getenv(f"{name}_APPLICATION_ID", "")
+        member = guild.get_member(int(value)) if value.isdigit() else None
+        if member is not None and member.bot:
+            members[member.id] = member
+    return list(members.values())
+
+
+def access_overwrites(guild, access, kind, created=None):
+    created = created or {}
+
+    def role(name):
+        result = created.get(("role", name)) or unique_named(guild.roles, name)
+        if result is None:
+            raise ValueError(f"Missing role {name}; preview again.")
+        return result
+
+    if access not in ACCESS_LABELS:
+        raise ValueError(f"Unknown access policy {access!r}.")
+    everyone = discord.PermissionOverwrite(view_channel=access == "welcome")
+    if access == "welcome":
+        everyone.update(send_messages=False, send_messages_in_threads=False, create_public_threads=False,
+                        create_private_threads=False, read_message_history=True)
+    if kind == "voice":
+        allowed = discord.PermissionOverwrite(view_channel=True, connect=True, speak=True)
+    else:
+        allowed = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+    overwrites = {guild.default_role: everyone, role("Staff"): allowed}
+    if access in {"members", "royalty"}:
+        overwrites[role("Member" if access == "members" else "Royalty")] = allowed
+    for bot in trusted_bots(guild):
+        overwrites[bot] = allowed
+    return overwrites
+
+
+def matching_access(guild, channel, access, kind):
+    try:
+        return channel.overwrites == access_overwrites(guild, access, kind)
+    except ValueError:
+        return False
+
+
+def default_voice(guild):
+    matches = [channel for channel in guild.voice_channels if channel.name.casefold() == "general"
+               and getattr(getattr(channel, "category", None), "name", "Voice Channels") == "Voice Channels"
+               and not channel.members]
+    return matches[0] if len(matches) == 1 else None
+
+
 def plan_layout(guild, template, mode="existing", name=None):
-    """Preview creates and optional rename; never delete, move or modify existing channels."""
-    if mode not in {"existing", "fresh"}:
-        raise ValueError("Choose existing or fresh mode.")
+    """Default modes remain additive; managed modes explicitly preview access changes."""
+    if mode not in {"existing", "fresh", *MANAGED_MODES}:
+        raise ValueError("Choose existing, fresh, managed or managed-clean mode.")
+    managed = mode in MANAGED_MODES
+    if managed:
+        required_roles = {"Staff"}
+        for specs in template["categories"].values():
+            for spec in specs:
+                access = spec.get("access")
+                if access and access not in ACCESS_LABELS:
+                    raise ValueError(f"Unknown access policy: {access}")
+                if access in {"members", "royalty"}:
+                    required_roles.add("Member" if access == "members" else "Royalty")
+        if not required_roles.issubset(template["roles"]):
+            raise ValueError("Managed template is missing Staff, Member or Royalty roles required by its access policies.")
+        for role_name in required_roles:
+            role = unique_named(guild.roles, role_name)
+            if role is not None and (role.managed or role.is_default()):
+                raise ValueError(f"Managed access needs an ordinary role named {role_name}.")
     if mode == "existing" and name:
         raise ValueError("Existing mode never renames a server. Use fresh mode explicitly.")
     changes = []
     for role in template["roles"]:
+        if role == "Staff" and not managed:
+            continue
         if unique_named(guild.roles, role) is None:
-            changes.append(Change("role", role))
+            changes.append(Change("staff-role" if managed and role == "Staff" else "role", role))
+    if managed:
+        staff = unique_named(guild.roles, "Staff")
+        ordinary = [unique_named(guild.roles, role) for role in template["roles"] if role != "Staff"]
+        existing_ordinary = [role for role in ordinary if role is not None]
+        if staff is None or any(role is None for role in ordinary) or any(role >= staff for role in existing_ordinary):
+            if any(role >= guild.me.top_role for role in existing_ordinary) or (staff and staff >= guild.me.top_role):
+                raise ValueError("Move Goon's role above the template roles before managed setup.")
+            changes.append(Change("staff-position", "Staff", snapshot=tuple(template["roles"])))
     for category, channels in template["categories"].items():
         if unique_named(guild.categories, category) is None:
             changes.append(Change("category", category))
         for spec in channels:
             kind, channel_name = spec["type"], spec["name"]
-            if unique_named(channel_items(guild, kind), channel_name) is None:
-                changes.append(Change(kind, channel_name, category, spec.get("private", False)))
-    if mode == "fresh":
+            existing = scoped_channel(guild, kind, channel_name, category) if managed else unique_named(channel_items(guild, kind), channel_name)
+            access = spec.get("access", "") if managed else ""
+            if existing is None:
+                changes.append(Change(kind, channel_name, category, spec.get("private", False), access=access))
+            elif access and (getattr(getattr(existing, "category", None), "name", None) != category
+                             or not matching_access(guild, existing, access, kind)):
+                changes.append(Change("access", channel_name, category, access=access, channel_id=existing.id,
+                                      snapshot=snapshot_channel(existing), previous=kind))
+            if managed and spec.get("key") == "welcome" and getattr(guild, "system_channel", None) != existing:
+                changes.append(Change("welcome", channel_name, category, channel_id=existing.id if existing else 0))
+            elif managed and spec.get("key") == "welcome" and existing is None:
+                changes.append(Change("welcome", channel_name, category))
+    if managed and "Intake" in template["categories"]:
+        intake = unique_named(guild.categories, "Intake")
+        if not intake or intake.position != 0:
+            changes.append(Change("intake-first", "Intake"))
+    targets_general_voice = any(spec["type"] == "voice" and spec["name"].casefold() == "general"
+                                for specs in template["categories"].values() for spec in specs)
+    if (mode == "managed-clean" and not targets_general_voice
+            and "Bot management" in template["categories"] and (legacy := default_voice(guild))):
+        changes.append(Change("archive", legacy.name, "Bot management", access="staff", channel_id=legacy.id,
+                              snapshot=snapshot_channel(legacy), previous="voice"))
+    if mode == "fresh" or managed:
         new_name = (name or template["server_name"]).strip()
         if not 2 <= len(new_name) <= 100:
             raise ValueError("Server name must be between 2 and 100 characters.")
@@ -97,13 +261,19 @@ def plan_layout(guild, template, mode="existing", name=None):
 def missing_permissions(guild, plan):
     required = set()
     for step in plan:
-        if step.kind == "role":
+        if step.kind in {"role", "staff-role", "staff-position"}:
             required.add("manage_roles")
+            if step.kind == "staff-role":
+                required.update(STAFF_PERMS)
         elif step.kind in {"category", "text", "voice"}:
             required.add("manage_channels")
-            if step.private:
+            if step.private or step.access:
                 required.add("manage_roles")
-        elif step.kind == "rename":
+        elif step.kind in {"access", "archive"}:
+            required.update({"manage_channels", "manage_roles"})
+        elif step.kind == "intake-first":
+            required.add("manage_channels")
+        elif step.kind in {"rename", "welcome"}:
             required.add("manage_guild")
     perms = guild.me.guild_permissions
     return sorted(name for name in required if not getattr(perms, name, False))
@@ -114,22 +284,61 @@ async def apply_layout(guild, plan, reason, completed):
     created = {}
     created_categories = {}
     for step in plan:
-        if step.kind == "role":
-            created[(step.kind, step.name)] = await guild.create_role(
-                name=step.name, permissions=discord.Permissions.none(), reason=reason
+        if step.kind in {"role", "staff-role"}:
+            perms = discord.Permissions.none()
+            if step.kind == "staff-role":
+                perms.update(**dict.fromkeys(STAFF_PERMS, True))
+            created[("role", step.name)] = await guild.create_role(
+                name=step.name, permissions=perms, reason=reason
             )
+        elif step.kind == "staff-position":
+            # Refresh roles after creation; gateway role positions can be stale.
+            refreshed = await guild.fetch_roles()
+            staff = unique_named(refreshed, "Staff")
+            ordinary = [unique_named(refreshed, name) for name in step.snapshot if name != "Staff"]
+            top = discord.utils.get(refreshed, id=guild.me.top_role.id)
+            if staff is None or top is None or any(role is None for role in ordinary):
+                raise ValueError("Template roles unavailable; preview again.")
+            if any(role >= top for role in [staff, *ordinary]):
+                raise ValueError("Move Goon's role above the template roles before managed setup.")
+            if ordinary and any(role >= staff for role in ordinary):
+                await guild.edit_role_positions(positions={staff: max(role.position for role in ordinary)}, reason=reason)
         elif step.kind == "category":
             created_categories[step.name] = await guild.create_category(step.name, reason=reason)
         elif step.kind in {"text", "voice"}:
             category = created_categories.get(step.category) or unique_named(guild.categories, step.category)
             kwargs = {"category": category, "reason": reason}
-            if step.private:
+            if step.access:
+                kwargs["overwrites"] = access_overwrites(guild, step.access, step.kind, created)
+            elif step.private:
                 kwargs["overwrites"] = {
                     guild.default_role: discord.PermissionOverwrite(view_channel=False),
                     guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                 }
             create = guild.create_text_channel if step.kind == "text" else guild.create_voice_channel
             created[(step.kind, step.name)] = await create(step.name, **kwargs)
+        elif step.kind in {"access", "archive"}:
+            channel = guild.get_channel(step.channel_id)
+            if channel is None or snapshot_channel(channel) != step.snapshot:
+                raise ValueError(f"Channel {step.name} changed after preview; preview again.")
+            if step.kind == "archive" and channel.members:
+                raise ValueError("Default voice is now occupied; preview again.")
+            category = created_categories.get(step.category) or unique_named(guild.categories, step.category)
+            kwargs = {"category": category, "overwrites": access_overwrites(guild, step.access, step.previous, created),
+                      "reason": reason}
+            if step.kind == "archive":
+                kwargs["name"] = "legacy-general"
+            updated = await channel.edit(**kwargs)
+            if step.kind == "access":
+                created[(step.previous, step.name)] = updated or channel
+        elif step.kind == "welcome":
+            channel = created.get(("text", step.name)) or guild.get_channel(step.channel_id)
+            if channel is None:
+                raise ValueError("Welcome channel unavailable; preview again.")
+            await guild.edit(system_channel=channel, reason=reason)
+        elif step.kind == "intake-first":
+            category = created_categories.get(step.name) or unique_named(guild.categories, step.name)
+            await category.edit(position=0, reason=reason)
         elif step.kind == "rename":
             await guild.edit(name=step.name, reason=reason)
         completed.append(step.display())
@@ -143,10 +352,10 @@ def capture_layout(guild, template, created=None):
         item = created.get(("role", name)) or unique_named(guild.roles, name)
         if item is not None:
             roles[name] = item.id
-    for specs in template["categories"].values():
+    for category, specs in template["categories"].items():
         for spec in specs:
-            item = created.get((spec["type"], spec["name"])) or unique_named(
-                channel_items(guild, spec["type"]), spec["name"]
+            item = created.get((spec["type"], spec["name"])) or scoped_channel(
+                guild, spec["type"], spec["name"], category
             )
             if item is not None:
                 channels[spec["key"]] = item.id

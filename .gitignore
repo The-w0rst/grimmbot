@@ -56,3 +56,6 @@ config/ai_paused.flag
 # Local personality overrides and short-lived inter-bot events
 config/personalities.local.json
 config/squad_events.sqlite3*
+
+# Local access preview backups
+config/guild_access_backups.json

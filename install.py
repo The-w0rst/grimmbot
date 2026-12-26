@@ -366,6 +366,31 @@ def run_discord_checks(values, required):
     return all_valid
 
 
+def prompt_discord_credentials(values, field, base, token_label, app_label, preset, verify):
+    app_field = f"{base}_APPLICATION_ID"
+    default_token = values.get(field, "")
+    while True:
+        values[field] = ask_value(token_label, default_token, required=True, secret=True)
+        if preset:
+            values[app_field] = ask_value(app_label, values.get(app_field, ""), numeric=True)
+        if not verify:
+            return
+        from src.install_preflight import check_token
+        result = check_token(values[field], values.get(app_field, ""),
+                             values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true")
+        expected = values.get(app_field, "")
+        accepted = bool(result.identity and result.application_id and (not expected or expected == result.application_id))
+        status(f"{base}: Discord token accepted for {result.identity}." if accepted else f"{base}: Discord token not verified.", accepted)
+        for message in result.messages:
+            print("   " + message)
+        if accepted:
+            values[app_field] = result.application_id
+            return
+        if not ask_yes("Try this bot's credentials again now?", False):
+            return
+        default_token = ""
+
+
 def local_doctor(online=False):
     check_python()
     gaps = dependency_gaps()
@@ -426,15 +451,14 @@ def configure_env(required=None, profile="Full squad", preset=None):
         "   This wizard will print invitation links after you confirm setup.",
     ])
     print("  Existing secrets stay hidden. Type - to clear an optional field.")
+    verify_now = shared_setup and ask_yes("Verify each Discord bot as you enter its credentials?", True)
     for key, name, shade, prefix in PERSONAS:
         token_key = f"{key}_DISCORD_TOKEN"
         if token_key not in required:
             continue
         panel(f"{name.upper()}   |   {prefix}", ["Discord credentials and optional AI replies"], shade)
-        values[token_key] = ask_value("Discord bot token", values.get(token_key, ""), required=True, secret=True)
-        if preset:
-            app_field = f"{key}_APPLICATION_ID"
-            values[app_field] = ask_value("Public application ID (optional invite link)", values.get(app_field, ""), numeric=True)
+        prompt_discord_credentials(values, token_key, key, "Discord bot token",
+                                   "Public application ID (optional invite link)", preset, verify_now)
         if shared_setup and values["AI_KEY_MODE"] != "legacy":
             enabled = values["AI_KEY_MODE"] == "shared" and bool(values.get("OPENAI_API_KEY"))
             values[f"{key}_GPT_ENABLED"] = str(
@@ -455,11 +479,8 @@ def configure_env(required=None, profile="Full squad", preset=None):
         values[f"{key}_GPT_ENABLED"] = str(enabled).lower()
     if "DISCORD_TOKEN" in required:
         panel("GOON   |   Shared command hub", ["One token for the supervisor, separate from the three personalities."])
-        values["DISCORD_TOKEN"] = ask_value("Goon Discord token", values.get("DISCORD_TOKEN", ""), required=True, secret=True)
-        if preset:
-            values["GOON_APPLICATION_ID"] = ask_value(
-                "Public Goon application ID (optional invite link)", values.get("GOON_APPLICATION_ID", ""), numeric=True
-            )
+        prompt_discord_credentials(values, "DISCORD_TOKEN", "GOON", "Goon Discord token",
+                                   "Public Goon application ID (optional invite link)", preset, verify_now)
         if (not shared_setup or values["AI_KEY_MODE"] == "legacy") and ask_yes(
             "Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))
         ):
@@ -648,6 +669,7 @@ def main():
         status("Invite the bots to your Discord test server.")
         if "DISCORD_TOKEN" in required:
             print("  Fresh server: !setupserver preview fresh Goon Squad")
+            print("  Optional role-based access: !setupserver preview managed Goon Squad")
         if args.configure_only or config.get("_PREFLIGHT_FAILED"):
             status("Configuration-only mode: no bots started.")
         else:

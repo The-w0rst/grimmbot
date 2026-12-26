@@ -19,16 +19,19 @@ GRIMM_OPENAI_KEY = tuple(
         "GRIMM_API_KEY_3",
     )
 )
-SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "http://localhost:5000")
+SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "").strip()
 
 sio = socketio.Client()
-try:
-    sio.connect(SOCKET_SERVER)
-except Exception as e:
-    log_message(f"Failed to connect to Socket.IO dashboard: {e}")
+if SOCKET_SERVER:
+    try:
+        sio.connect(SOCKET_SERVER)
+    except Exception as e:
+        log_message(f"Failed to connect to Socket.IO dashboard: {e}")
 
 
 def send_status(status, message):
+    if not SOCKET_SERVER or not sio.connected:
+        return
     try:
         sio.emit("bot_status", {"bot": "Grimm", "status": status, "message": message})
     except Exception as e:

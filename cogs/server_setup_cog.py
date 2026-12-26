@@ -35,7 +35,9 @@ class ServerSetupCog(commands.Cog):
     async def setup_server(self, ctx):
         await ctx.send(
             "Use setupserver preview existing to add missing channels and roles, or "
-            "setupserver preview fresh [server name] for a new server. "
+            "setupserver preview fresh [server name] for a new server, or "
+            "setupserver preview managed [server name] for role-based access. "
+            "Use managed-clean to additionally archive unused default voice. "
             "Nothing changes until you confirm the preview."
         )
 
@@ -58,14 +60,29 @@ class ServerSetupCog(commands.Cog):
         lines.extend(f"• {step.display()}" for step in plan)
         if not plan:
             lines.append("No changes needed; applying will save the channel mapping.")
-        lines.extend([
-            "Existing channels and roles will not be deleted, moved, or overwritten.",
-            "New roles get no elevated permissions. Only newly created bot-log channels are private.",
-        ])
+        if mode in server_layout.MANAGED_MODES:
+            lines.extend([
+                "Managed mode replaces overrides only on listed template channels and moves them as shown.",
+                "Staff is a moderation role; assign it manually only to trusted staff. No roles are assigned by setup.",
+                "No channels are deleted; unrelated channels and existing role permissions are unchanged.",
+                "Previous channel overrides and role/category positions are backed up locally before applying.",
+            ])
+        else:
+            lines.extend([
+                "Existing channels and roles will not be deleted, moved, or overwritten.",
+                "New roles get no elevated permissions. Only newly created bot-log channels are private.",
+            ])
         if missing:
             lines.append("Missing bot permissions: " + ", ".join(missing))
         lines.append(f"To apply this exact preview within five minutes: `{ctx.prefix}setupserver apply {token}`")
-        await ctx.send("\n".join(lines), allowed_mentions=discord.AllowedMentions.none())
+        chunk = ""
+        for line in lines:
+            if len(chunk) + len(line) + 1 > 1900:
+                await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+                chunk = ""
+            chunk += ("\n" if chunk else "") + line
+        if chunk:
+            await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
 
     @setup_server.command(name="apply")
     @commands.guild_only()
@@ -93,6 +110,8 @@ class ServerSetupCog(commands.Cog):
                 if missing:
                     await ctx.send("Missing bot permissions: " + ", ".join(missing))
                     return
+                if preview.mode in server_layout.MANAGED_MODES and current:
+                    server_layout.backup_access(ctx.guild, current)
                 created = await server_layout.apply_layout(
                     ctx.guild, current, f"Server setup approved by {ctx.author.id}", completed
                 )

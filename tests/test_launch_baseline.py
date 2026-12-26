@@ -113,7 +113,7 @@ def test_squad_scene_is_bounded_and_once_per_guild(tmp_path, monkeypatch):
 def test_single_key_wizard_never_prompts_for_individual_keys(monkeypatch, tmp_path, capsys):
     config = tmp_path / "setup.env"
     monkeypatch.setattr(install, "SETUP_PATH", config)
-    input_answers = iter(["1", "n", "", "y", "n", "n", "", "n", "n", "y"])
+    input_answers = iter(["1", "n", "n", "", "y", "n", "n", "", "n", "n", "y"])
     secrets = iter(["shared-test-key", "discord-test-token"])
     prompts = []
     monkeypatch.setattr("builtins.input", lambda prompt: next(input_answers))

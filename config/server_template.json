@@ -1,25 +1,78 @@
 {
   "server_name": "Goon Squad",
-  "roles": ["Server booster", "Goons", "Goonets", "Royalty", "Member"],
+  "roles": [
+    "Server booster",
+    "Goons",
+    "Goonets",
+    "Royalty",
+    "Member",
+    "Staff"
+  ],
   "categories": {
     "Intake": [
-      {"key": "welcome", "name": "new-here", "type": "text"}
+      {
+        "key": "welcome",
+        "name": "new-here",
+        "type": "text",
+        "access": "welcome"
+      }
     ],
     "Gen pop": [
-      {"key": "general", "name": "general", "type": "text"},
-      {"key": "non-gooning", "name": "non-gooning", "type": "text"},
-      {"key": "gooning", "name": "gooning", "type": "text"},
-      {"key": "starboard", "name": "starboard", "type": "text"}
+      {
+        "key": "general",
+        "name": "general",
+        "type": "text",
+        "access": "members"
+      },
+      {
+        "key": "non-gooning",
+        "name": "non-gooning",
+        "type": "text",
+        "access": "members"
+      },
+      {
+        "key": "gooning",
+        "name": "gooning",
+        "type": "text",
+        "access": "members"
+      },
+      {
+        "key": "starboard",
+        "name": "starboard",
+        "type": "text",
+        "access": "members"
+      }
     ],
     "Yapping": [
-      {"key": "yapping", "name": "yapper's anonymous", "type": "voice"}
+      {
+        "key": "yapping",
+        "name": "yapper's anonymous",
+        "type": "voice",
+        "access": "members"
+      }
     ],
     "Royalty": [
-      {"key": "royalty-chat", "name": "royalty-chat", "type": "text"},
-      {"key": "royalty-voice", "name": "the-baby-yap", "type": "voice"}
+      {
+        "key": "royalty-chat",
+        "name": "royalty-chat",
+        "type": "text",
+        "access": "royalty"
+      },
+      {
+        "key": "royalty-voice",
+        "name": "the-baby-yap",
+        "type": "voice",
+        "access": "royalty"
+      }
     ],
     "Bot management": [
-      {"key": "bot-logs", "name": "bot-logs", "type": "text", "private": true}
+      {
+        "key": "bot-logs",
+        "name": "bot-logs",
+        "type": "text",
+        "private": true,
+        "access": "staff"
+      }
     ]
   }
 }

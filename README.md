@@ -347,3 +347,25 @@ bots, with an expiry and per-server cooldown, not autonomous AI chatter.
 Edit the text personalities locally with `python personality_editor.py bloom`
 (or grimm/curse). No Discord user can edit those files through chat.
 Voice interactions are deferred; voice playback is only for authorized local media.
+
+#### Optional managed access layout
+
+- `!setupserver preview managed Goon Squad` previews full channel permissions,
+  moves template channels into their intended categories, sets Intake first and
+  configures its welcome channel. Newcomers can read Intake, Member can access
+  general chat and voice, Royalty gets its own channels, and Staff and the
+  configured squad can access bot logs. Administrators can bypass channel
+  restrictions. Goon's existing welcome listener assigns Member to new users
+  when the Members intent and role hierarchy permit it.
+- `!setupserver preview managed-clean Goon Squad` also archives the unused
+  default General voice channel, if present, in Bot management as
+  `legacy-general`. It never deletes channels or their history.
+- Both modes explicitly preview replacements of overwrites on template
+  channels, and add a Staff moderation role (no Administrator) if needed.
+  Staff assignment is manual; the setup never assigns privileged roles.
+  Existing role permissions are not rewritten. Put Goon above the template
+  roles before setup; existing members may need Member assigned manually.
+  Managed setup saves recent pre-change channel overrides and role/category
+  positions in ignored `config/guild_access_backups.json` for manual recovery.
+- The original `fresh` and `existing` modes remain additive. Apply only the
+  exact preview using `!setupserver apply <code>`.

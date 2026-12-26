@@ -8,7 +8,8 @@ SENSITIVE_ROLE_FLAGS = (
 
 
 def privileged(role):
-    return any(getattr(role.permissions, perm, False) for perm in SENSITIVE_ROLE_FLAGS)
+    return (getattr(role, "name", "").casefold() in {"staff", "royalty"}
+            or any(getattr(role.permissions, perm, False) for perm in SENSITIVE_ROLE_FLAGS))
 
 
 def role_allowed(guild, actor, role):
