@@ -233,7 +233,6 @@ class BloomCog(commands.Cog):
             "Oops! Bloom accidentally gives you {gift}.",
             "Bloom shrugs and gifts you {gift}.",
         ]
-        self.daily_gift.start()
         self.keywords = {
             "grimm": [
                 "Grimm is my spooky bestie.",
@@ -261,9 +260,16 @@ class BloomCog(commands.Cog):
             ],
         }
 
+    async def cog_load(self):
+        self.daily_gift.start()
+
+    async def cog_unload(self):
+        self.daily_gift.cancel()
+
     @tasks.loop(hours=24)
     async def daily_gift(self):
         """Give a random user a cheerful gift."""
+        await self.bot.wait_until_ready()
         guild = discord.utils.get(self.bot.guilds)
         if not guild:
             return
@@ -355,6 +361,8 @@ class BloomCog(commands.Cog):
         self.user_interactions[message.author.id] = (
             self.user_interactions.get(message.author.id, 0) + 1
         )
+        if (await self.bot.get_context(message)).valid:
+            return
         lowered = message.content.lower()
         if "epic" in lowered:
             await self.handle_epic(message)

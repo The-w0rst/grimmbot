@@ -62,6 +62,7 @@ bash <(curl -L https://raw.githubusercontent.com/The-w0rst/grimmbot/main/bootstr
 Prefer manual control? Clone the repo and run:
 
 ```bash
+python -m pip install -r requirements/base.txt
 python install.py
 ```
 

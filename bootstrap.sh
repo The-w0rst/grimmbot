@@ -40,7 +40,8 @@ fi
 
 echo "Step ${step}/${TOTAL}: Running installer..."
 ((step++))
-$PY install.py
+$PY -m pip install -r requirements/base.txt
+$PY install.py --configure-only
 
 echo "Step ${step}/${TOTAL}: Running diagnostics..."
 if ! $PY diagnostics.py; then

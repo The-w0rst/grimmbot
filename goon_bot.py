@@ -1,5 +1,4 @@
 # Project repository: https://github.com/The-w0rst/grimmbot
-import asyncio
 import os
 import glob
 import logging
@@ -15,7 +14,6 @@ from src.error_handler import setup_error_handlers
 
 setup_logging("goon_bot.log")
 logger = logging.getLogger(__name__)
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) or None
 
 # Track subprocesses for the individual bots
 child_processes = []
@@ -43,6 +41,7 @@ if not ENV_PATH.exists():
     raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
 load_config({"DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 
 
 def check_required() -> None:
@@ -71,7 +70,7 @@ async def on_ready():
     check_required()
     guilds = ", ".join(g.name for g in bot.guilds)
     cogs = ", ".join(bot.cogs.keys())
-    env = {"DISCORD_TOKEN": (DISCORD_TOKEN[:4] + "...") if DISCORD_TOKEN else "missing"}
+    env = {"DISCORD_TOKEN": "configured" if DISCORD_TOKEN else "missing"}
     logger.info("Goon online | guilds: %s | cogs: %s | env: %s", guilds, cogs, env)
     log_message("Goon bot ready")
 
@@ -99,7 +98,7 @@ async def health(ctx):
 
 
 async def load_startup_cogs():
-    for file in glob.glob("cogs/*_cog.py"):
+    for file in sorted(glob.glob(str(Path(__file__).resolve().parent / "cogs" / "*_cog.py"))):
         ext = f"cogs.{os.path.splitext(os.path.basename(file))[0]}"
         try:
             await bot.load_extension(ext)
@@ -108,15 +107,20 @@ async def load_startup_cogs():
             logger.warning("Failed to load %s: %s", ext, e)
 
 
-asyncio.run(load_startup_cogs())
-launch_other_bots()
-check_required()
-try:
-    bot.run(DISCORD_TOKEN)
-finally:
-    for proc in child_processes:
-        try:
-            proc.terminate()
-        except Exception:
-            pass
-    log_message("Goon shutting down")
+if __name__ == "__main__":
+    check_required()
+    bot.setup_hook = load_startup_cogs
+    launch_other_bots()
+    try:
+        bot.run(DISCORD_TOKEN)
+    finally:
+        for proc in child_processes:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            except Exception:
+                logger.exception("Failed to stop child bot")
+        log_message("Goon shutting down")

@@ -10,7 +10,7 @@ class HealthCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @commands.command(name="health")
+    @commands.command(name="allhealth")
     async def health_cmd(self, ctx: commands.Context):
         """Show current health for all bots."""
         await ctx.send(health.get_menu())

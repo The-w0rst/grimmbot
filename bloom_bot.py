@@ -36,16 +36,16 @@ def embed_msg(text: str) -> discord.Embed:
 
 
 # Configure logging
-setup_logging("bloom_bot.log")
+if __name__ == "__main__":
+    setup_logging("bloom_bot.log")
 logger = logging.getLogger(__name__)
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) or None
 
 # Load a single shared configuration file for all bots
 ENV_PATH = Path(__file__).resolve().parent / "config" / "setup.env"
-if not ENV_PATH.exists():
-    raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
-load_config({"BLOOM_DISCORD_TOKEN"})
+if __name__ == "__main__":
+    load_config({"BLOOM_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("BLOOM_DISCORD_TOKEN")
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 BLOOM_OPENAI_KEY = tuple(
     get_env_vars(
         "BLOOM_API_KEY_1",
@@ -55,15 +55,13 @@ BLOOM_OPENAI_KEY = tuple(
 )
 BLOOM_GPT_ENABLED = os.getenv("BLOOM_GPT_ENABLED", "true").lower() == "true"
 BLOOM_OPENAI_MODEL = os.getenv("BLOOM_OPENAI_MODEL", "gpt-3.5-turbo")
-OPENAI_KEY_CYCLE = ApiKeyCycle(BLOOM_OPENAI_KEY)
+OPENAI_KEY_CYCLE = ApiKeyCycle(BLOOM_OPENAI_KEY) if any(BLOOM_OPENAI_KEY) else None
 
 
 def check_required() -> None:
     missing = []
     if not os.getenv("BLOOM_DISCORD_TOKEN"):
         missing.append("BLOOM_DISCORD_TOKEN")
-    if not any(BLOOM_OPENAI_KEY):
-        missing.append("BLOOM_API_KEY_1")
     if missing:
         logger.error("Missing required variables: %s", ", ".join(missing))
         raise SystemExit(1)
@@ -94,8 +92,6 @@ async def timed_compliments():
     )
     await channel.send(embed=embed_msg(random.choice(BLOOM_COMPLIMENTS)))
 
-
-timed_compliments.start()
 
 # === Bloom Personality ===
 bloom_personality = {
@@ -659,14 +655,16 @@ async def on_ready():
     cogs = ", ".join(bot.cogs.keys())
     env = {
         "BLOOM_DISCORD_TOKEN": (
-            (DISCORD_TOKEN[:4] + "...") if DISCORD_TOKEN else "missing"
+            "configured" if DISCORD_TOKEN else "missing"
         ),
         "BLOOM_OPENAI_KEY": (
-            (BLOOM_OPENAI_KEY[0][:4] + "...") if any(BLOOM_OPENAI_KEY) else "missing"
+            "configured" if any(BLOOM_OPENAI_KEY) else "missing"
         ),
     }
     logger.info("Bloom online | guilds: %s | cogs: %s | env: %s", guilds, cogs, env)
     log_message("Bloom bot ready")
+    if not timed_compliments.is_running():
+        timed_compliments.start()
 
 
 @bot.event
@@ -746,6 +744,14 @@ async def on_message(message):
         return
     if message.author.bot:
         return
+    ctx = await bot.get_context(message)
+    if ctx.valid:
+        await bot.invoke(ctx)
+        return
+
+    if bot.get_cog("BloomCog"):
+        return
+
     lowered = message.content.lower()
     for trigger, responses in keywords.items():
         if trigger in lowered:
@@ -966,9 +972,22 @@ async def goodnight(ctx):
     await ctx.send(random.choice(goodnight_lines))
 
 
-check_required()
-asyncio.run(bot.load_extension("cogs.bloom_cog"))
-try:
-    bot.run(DISCORD_TOKEN)
-finally:
-    log_message("Bloom shutting down")
+async def setup_hook():
+    # Standalone commands already exist. Let the cog provide shared
+    # personality commands and keep standalone-only commands (e.g. play).
+    from cogs.bloom_cog import BloomCog
+
+    cog = BloomCog(bot)
+    for command in cog.get_commands():
+        if bot.get_command(command.name):
+            bot.remove_command(command.name)
+    await bot.add_cog(cog)
+
+
+if __name__ == "__main__":
+    check_required()
+    bot.setup_hook = setup_hook
+    try:
+        bot.run(DISCORD_TOKEN)
+    finally:
+        log_message("Bloom shutting down")

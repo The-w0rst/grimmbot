@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import logging
+import ast
+import re
 import os
 import sys
 import importlib.util
@@ -18,13 +20,11 @@ REQUIRED_ENV_VARS = [
     "GRIMM_DISCORD_TOKEN",
     "BLOOM_DISCORD_TOKEN",
     "CURSE_DISCORD_TOKEN",
-    "GRIMM_API_KEY_1",
-    "BLOOM_API_KEY_1",
-    "CURSE_API_KEY_1",
+    "DISCORD_TOKEN",
 ]
 
 REQUIRED_FILES = [
-    ".env",
+    "config/setup.env",
     "requirements/base.txt",
     "grimm_bot.py",
     "bloom_bot.py",
@@ -44,23 +44,23 @@ logger = logging.getLogger(__name__)
 
 
 def check_env_file() -> bool:
-    env = BASE_PATH / ".env"
-    logger.info("Checking for .env file…")
+    env = BASE_PATH / "config/setup.env"
+    logger.info("Checking for config/setup.env file…")
     if not env.exists():
-        logger.error(".env file not found at %s", env)
+        logger.error("config/setup.env file not found at %s", env)
         return False
     load_dotenv(env)
-    logger.info("Found .env file")
+    logger.info("Found config/setup.env file")
     return True
 
 
 def check_required_env_vars() -> list[str]:
     logger.info("Checking required environment variables…")
-    missing = [var for var in REQUIRED_ENV_VARS if os.getenv(var) is None]
+    missing = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
     if missing:
-        logger.error("Missing required .env variables: %s", ", ".join(missing))
+        logger.error("Missing required config/setup.env variables: %s", ", ".join(missing))
     else:
-        logger.info("All required .env variables are set")
+        logger.info("All required config/setup.env variables are set")
     return missing
 
 
@@ -98,8 +98,8 @@ def check_required_packages() -> list[str]:
 
 def check_python_version() -> bool:
     logger.info("Checking Python version…")
-    if sys.version_info < (3, 9):
-        logger.error("Python 3.9 or later is required")
+    if sys.version_info < (3, 10):
+        logger.error("Python 3.10 or later is required")
         return False
     logger.info("Python version OK: %s", sys.version.split()[0])
     return True
@@ -109,11 +109,17 @@ def check_for_hardcoded_secrets() -> list[str]:
     logger.info("Scanning for hardcoded secrets…")
     issues: list[str] = []
     for path in BASE_PATH.rglob("*.py"):
-        for line_no, line in enumerate(path.read_text().splitlines(), 1):
-            if "discord" in line.lower() and "token" in line.lower() and "os.getenv" not in line:
-                issues.append(f"{path}:{line_no}")
-            if "sk-" in line and "os.getenv" not in line:
-                issues.append(f"{path}:{line_no}")
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if re.fullmatch(r"sk-[A-Za-z0-9_-]{20,}", node.value) or re.fullmatch(
+                r"[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{20,}", node.value
+            ):
+                issues.append(f"{path}:{node.lineno}")
     if issues:
         logger.warning("Potential secrets found: %s", ", ".join(issues))
     else:

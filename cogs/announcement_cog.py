@@ -37,7 +37,7 @@ class AnnouncementCog(commands.Cog):
                 "Stay chaotic, Goons and Goonets! Check #non-gooning for chill chats."
             )
 
-    @commands.command(name="serverinfo")
+    @commands.command(name="serverlayout")
     async def server_info(self, ctx):
         """Display configured server roles and categories."""
         role_list = ", ".join(SERVER_ROLES)

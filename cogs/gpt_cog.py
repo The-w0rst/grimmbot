@@ -49,8 +49,8 @@ class GPTCog(commands.Cog):
         except Exception:
             return "OpenAI API key not configured."
         try:
-            response = openai.ChatCompletion.create(
-                api_key=api_key,
+            client = openai.AsyncOpenAI(api_key=api_key)
+            response = await client.chat.completions.create(
                 model="gpt-3.5-turbo",
                 messages=[
                     {"role": "system", "content": self._system_prompt()},

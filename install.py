@@ -5,6 +5,9 @@ This version speaks in Curse's voice and guides the user through filling
 in every token one by one with friendly descriptions. A few validation
 checks help guard against missing values."""
 import sys
+import argparse
+from getpass import getpass
+import os
 import logging
 from src.logger import setup_logging, log_message
 from colorama import Fore, Style, init
@@ -126,15 +129,17 @@ def configure_env() -> None:
         key = line.split("=", 1)[0]
         desc = friendly.get(key, key)
         default = existing.get(key, "")
-        prompt = f"{desc} [{default}]: " if default else f"{desc}: "
+        secret = any(part in key for part in ("TOKEN", "KEY", "SECRET"))
+        hint = "[configured]" if secret and default else f"[{default}]" if default else ""
+        prompt = f"{desc} {hint}: "
         prompt = color_for_key(key) + prompt + RESET
         while True:
             try:
-                value = input(prompt).strip() or default
+                value = (getpass(prompt) if secret else input(prompt)).strip() or default
             except KeyboardInterrupt:
                 logger.info(RED + "\nAborted." + RESET)
                 sys.exit(1)
-            if (key in REQUIRED_VARS or "TOKEN" in key or "KEY" in key) and not value:
+            if key in REQUIRED_VARS and not value:
                 logger.info(RED + "This value is required." + RESET)
                 continue
             if "TOKEN" in key and value and len(value) < 30:
@@ -142,6 +147,8 @@ def configure_env() -> None:
             break
         lines.append(f"{key}={value}")
     SETUP_PATH.write_text("\n".join(lines) + "\n")
+    if os.name != "nt":
+        SETUP_PATH.chmod(0o600)
     logger.info(GREEN + "\nSaved configuration to %s\n" + RESET, SETUP_PATH)
     missing = validate_env(SETUP_PATH)
     if missing:
@@ -176,7 +183,8 @@ def choose_bot() -> None:
         sys.exit(1)
 
     if choice == "5":
-        scripts = ["grimm_bot.py", "bloom_bot.py", "curse_bot.py", "goon_bot.py"]
+        # GoonBot already launches all three persona bots.
+        scripts = ["goon_bot.py"]
         processes = [subprocess.Popen([sys.executable, s]) for s in scripts]
         try:
             for p in processes:
@@ -198,6 +206,9 @@ def choose_bot() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Configure Goon Squad bots")
+    parser.add_argument("--configure-only", action="store_true")
+    args = parser.parse_args()
     logger.info(CYAN + "== Goon Squad Bot Installer v%s ==" + RESET, VERSION)
     log_message("Installer starting")
     logger.info("Curse here. I'll walk you through this. Let's do it!\n")
@@ -205,7 +216,8 @@ def main() -> None:
         check_python()
         install_requirements()
         configure_env()
-        choose_bot()
+        if not args.configure_only:
+            choose_bot()
     except KeyboardInterrupt:
         logger.info(RED + "\nInstaller aborted." + RESET)
         sys.exit(1)

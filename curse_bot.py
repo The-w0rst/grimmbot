@@ -36,7 +36,6 @@ def embed_msg(text: str) -> discord.Embed:
 # Configure logging
 setup_logging("curse_bot.log")
 logger = logging.getLogger(__name__)
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) or None
 
 # Load a single shared configuration file for all bots
 ENV_PATH = Path(__file__).resolve().parent / "config" / "setup.env"
@@ -44,6 +43,7 @@ if not ENV_PATH.exists():
     raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
 load_config({"CURSE_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("CURSE_DISCORD_TOKEN")
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 CURSE_OPENAI_KEY = tuple(
     get_env_vars(
         "CURSE_API_KEY_1",
@@ -53,15 +53,13 @@ CURSE_OPENAI_KEY = tuple(
 )
 CURSE_GPT_ENABLED = os.getenv("CURSE_GPT_ENABLED", "true").lower() == "true"
 CURSE_OPENAI_MODEL = os.getenv("CURSE_OPENAI_MODEL", "gpt-3.5-turbo")
-OPENAI_KEY_CYCLE = ApiKeyCycle(CURSE_OPENAI_KEY)
+OPENAI_KEY_CYCLE = ApiKeyCycle(CURSE_OPENAI_KEY) if any(CURSE_OPENAI_KEY) else None
 
 
 def check_required() -> None:
     missing = []
     if not os.getenv("CURSE_DISCORD_TOKEN"):
         missing.append("CURSE_DISCORD_TOKEN")
-    if not any(CURSE_OPENAI_KEY):
-        missing.append("CURSE_API_KEY_1")
     if missing:
         logger.error("Missing required variables: %s", ", ".join(missing))
         raise SystemExit(1)
@@ -503,16 +501,18 @@ async def on_ready():
     cogs = ", ".join(bot.cogs.keys())
     env = {
         "CURSE_DISCORD_TOKEN": (
-            (DISCORD_TOKEN[:4] + "...") if DISCORD_TOKEN else "missing"
+            "configured" if DISCORD_TOKEN else "missing"
         ),
         "CURSE_OPENAI_KEY": (
-            (CURSE_OPENAI_KEY[0][:4] + "...") if any(CURSE_OPENAI_KEY) else "missing"
+            "configured" if any(CURSE_OPENAI_KEY) else "missing"
         ),
     }
     logger.info("Curse online | guilds: %s | cogs: %s | env: %s", guilds, cogs, env)
     log_message("Curse bot ready")
-    pick_daily_cursed.start()
-    daily_gift.start()
+    if not pick_daily_cursed.is_running():
+        pick_daily_cursed.start()
+    if not daily_gift.is_running():
+        daily_gift.start()
 
 
 @bot.event
@@ -592,6 +592,11 @@ async def on_message(message):
         return
 
     if message.author.bot:
+        return
+
+    ctx = await bot.get_context(message)
+    if ctx.valid:
+        await bot.invoke(ctx)
         return
 
     lowered = message.content.lower()

@@ -54,17 +54,15 @@ GRIMM_OPENAI_KEY = tuple(
 )
 GRIMM_GPT_ENABLED = os.getenv("GRIMM_GPT_ENABLED", "true").lower() == "true"
 GRIMM_OPENAI_MODEL = os.getenv("GRIMM_OPENAI_MODEL", "gpt-3.5-turbo")
-OPENAI_KEY_CYCLE = ApiKeyCycle(GRIMM_OPENAI_KEY)
+OPENAI_KEY_CYCLE = ApiKeyCycle(GRIMM_OPENAI_KEY) if any(GRIMM_OPENAI_KEY) else None
 SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "http://localhost:5000")
-ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", "0")) or None
+ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 
 
 def check_required() -> None:
     missing = []
     if not os.getenv("GRIMM_DISCORD_TOKEN"):
         missing.append("GRIMM_DISCORD_TOKEN")
-    if not any(GRIMM_OPENAI_KEY):
-        missing.append("GRIMM_API_KEY_1")
     if missing:
         logger.error("Missing required variables: %s", ", ".join(missing))
         raise SystemExit(1)
@@ -236,10 +234,10 @@ async def on_ready():
     cogs = ", ".join(bot.cogs.keys())
     env_summary = {
         "GRIMM_DISCORD_TOKEN": (
-            (DISCORD_TOKEN[:4] + "...") if DISCORD_TOKEN else "missing"
+            "configured" if DISCORD_TOKEN else "missing"
         ),
         "GRIMM_OPENAI_KEY": (
-            (GRIMM_OPENAI_KEY[0][:4] + "...") if any(GRIMM_OPENAI_KEY) else "missing"
+            "configured" if any(GRIMM_OPENAI_KEY) else "missing"
         ),
     }
     logger.info(
@@ -642,6 +640,11 @@ async def shield(ctx, member: discord.Member = None):
 @bot.event
 async def on_message(message):
     if message.author == bot.user or message.author.bot:
+        return
+
+    ctx = await bot.get_context(message)
+    if ctx.valid:
+        await bot.invoke(ctx)
         return
 
     lowered = message.content.lower()
