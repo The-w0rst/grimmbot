@@ -238,15 +238,23 @@ def ask_value(label, default="", required=False, secret=False, numeric=False):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", GetPassWarning)
-                answer = (getpass if secret else input)(f"  {label}{suffix}: ").strip()
+                prompt = f"  {label}{suffix}: "
+                if secret:
+                    prompt = f"  {label}{suffix} (typing and pasting are hidden): "
+                answer = (getpass if secret else input)(prompt).strip()
         except GetPassWarning:
             raise SystemExit("Cannot hide input in this terminal. Run interactively or use generate_env.py.")
         value = "" if answer == "-" and not required else answer or default
         if required and (not value or value == "-"):
             status("This value is required. You can find it in the Discord Developer Portal.", False)
         elif numeric and value and not value.isdigit():
-            status("Enter a numeric Discord user ID, or leave it blank.", False)
+            status("Enter a numeric Discord ID, or leave it blank.", False)
         else:
+            if secret:
+                if value:
+                    status("Credential received: ******** (not yet verified).", True)
+                else:
+                    status("No credential set.", True)
             return value
 
 
