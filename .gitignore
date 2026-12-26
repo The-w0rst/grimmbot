@@ -59,3 +59,8 @@ config/squad_events.sqlite3*
 
 # Local access preview backups
 config/guild_access_backups.json
+
+# User-owned visual artwork (keep out of the public repository)
+assets/stickers/*
+assets/avatars/*
+assets/server/*

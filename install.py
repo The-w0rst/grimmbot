@@ -670,6 +670,14 @@ def main():
         if "DISCORD_TOKEN" in required:
             print("  Fresh server: !setupserver preview fresh Goon Squad")
             print("  Optional role-based access: !setupserver preview managed Goon Squad")
+        if not config.get("_PREFLIGHT_FAILED"):
+            from asset_setup import available, interactive
+            if available():
+                print("  Optional visual setup: invite the bots first, then import local stickers, emoji or profile artwork.")
+                if ask_yes("Preview and configure optional artwork now?", False):
+                    interactive(config)
+            else:
+                print("  Optional artwork: add local PNGs under assets/ and run asset_setup.py.")
         if args.configure_only or config.get("_PREFLIGHT_FAILED"):
             status("Configuration-only mode: no bots started.")
         else:

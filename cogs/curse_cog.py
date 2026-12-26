@@ -1,5 +1,6 @@
 import discord
 from src.role_safety import safe_fun_role
+from src.custom_emoji import gift_emoji
 from discord.ext import commands, tasks
 import random
 import os
@@ -310,7 +311,7 @@ class CurseCog(commands.Cog):
         else:
             line = random.choice(self.negative_gift_responses)
         await channel.send(
-            f"🎁 {recipient.display_name}, " + line.format(gift=gift["name"])
+            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"])
         )
 
         if gift["name"] == "a bucket of fent":

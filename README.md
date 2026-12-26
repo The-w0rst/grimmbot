@@ -369,3 +369,18 @@ Voice interactions are deferred; voice playback is only for authorized local med
   positions in ignored `config/guild_access_backups.json` for manual recovery.
 - The original `fresh` and `existing` modes remain additive. Apply only the
   exact preview using `!setupserver apply <code>`.
+
+### Optional sticker, emoji and visual branding setup
+
+Local artwork in `assets/` is ignored by Git, so your own PNGs remain private.
+The installer offers a separate opt-in prompt if artwork exists. You can also
+run `.venv/Scripts/python.exe asset_setup.py` on Windows (`.venv/bin/python
+asset_setup.py` on macOS/Linux) after inviting the bots and without reinstalling.
+The tool previews the named target server, actual Boost Level, sticker/emoji
+capacity and all proposed additions or profile replacements. It skips existing
+expression names, stops at available slots and waits for you to type `APPLY`.
+Avatar updates are global to the three persona bot accounts, Goon is unchanged.
+Server artwork uses the PNG files named for the current tier and checks the
+server's actual banner and invite-background features; no assets or boosts are
+purchased and no changes run automatically when boost levels change. See
+`assets/README.md` for the exact filenames.

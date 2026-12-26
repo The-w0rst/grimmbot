@@ -1,5 +1,6 @@
 import discord
 from src.role_safety import safe_fun_role
+from src.custom_emoji import gift_emoji
 from discord.ext import commands, tasks
 import random
 import os
@@ -291,7 +292,7 @@ class BloomCog(commands.Cog):
             line = random.choice(self.negative_gift_responses)
             await self.apply_negative_effect(recipient)
         await channel.send(
-            f"🎁 {recipient.display_name}, " + line.format(gift=gift["name"])
+            f"{gift_emoji(guild, 'bloom')} {recipient.display_name}, " + line.format(gift=gift["name"])
         )
 
     async def apply_positive_effect(self, member: discord.Member):
