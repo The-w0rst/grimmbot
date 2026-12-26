@@ -379,7 +379,7 @@ asset_setup.py` on macOS/Linux) after inviting the bots and without reinstalling
 The tool previews the named target server, actual Boost Level, sticker/emoji
 capacity and all proposed additions or profile replacements. It skips existing
 expression names, stops at available slots and waits for you to type `APPLY`.
-Avatar updates are global to the three persona bot accounts, Goon is unchanged.
+Avatar updates are global to the bot accounts with supplied local portraits; others are unchanged.
 Server artwork uses the PNG files named for the current tier and checks the
 server's actual banner and invite-background features; no assets or boosts are
 purchased and no changes run automatically when boost levels change. See
