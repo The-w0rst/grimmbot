@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 ROOT = Path(__file__).resolve().parent
 ASSET_ROOT = ROOT / 'assets'
 API = 'https://discord.com/api/v10'
-BOT_FIELDS = {'grimm': 'GRIMM_DISCORD_TOKEN', 'bloom': 'BLOOM_DISCORD_TOKEN', 'curse': 'CURSE_DISCORD_TOKEN'}
+BOT_FIELDS = {'grimm': 'GRIMM_DISCORD_TOKEN', 'bloom': 'BLOOM_DISCORD_TOKEN', 'curse': 'CURSE_DISCORD_TOKEN', 'goon': 'DISCORD_TOKEN'}
 STICKER_LIMITS = (5, 15, 30, 60)
 EMOJI_LIMITS = (50, 100, 150, 250)
 
@@ -168,7 +168,7 @@ def plan_import(session, values, root=ASSET_ROOT, guild_id='', stickers=False, e
             token, identity = identify(session, values, key)
             changes.append(Change(f'Replace GLOBAL bot avatar: {identity} ({key.title()})', token, '/users/@me',
                                   {'avatar': data_url(png_bytes(path, (512, 512)))}, method='PATCH'))
-        notes.append('Bot avatar changes affect every server where that bot appears; Goon is never changed.')
+        notes.append('Bot avatar changes affect every server where that bot appears; missing local portraits leave existing avatars unchanged.')
     return changes, notes
 
 
