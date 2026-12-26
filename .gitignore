@@ -38,3 +38,8 @@ logs/
 # Per-server setup state
 config/guild_layouts.json
 config/guild_layouts.json.bak
+
+# Local authorized DJ audio and private preference database
+localtracks/dj/*
+!localtracks/dj/README.md
+config/dj_preferences.json

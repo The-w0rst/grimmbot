@@ -3,11 +3,14 @@ from discord.ext import commands
 import yt_dlp
 import asyncio
 import os
+import logging
 import requests
-from bs4 import BeautifulSoup
 from typing import Dict, List
+from urllib.parse import urlparse
+from src import dj_preferences
 
 COG_VERSION = "1.5"
+logger = logging.getLogger(__name__)
 
 
 class MusicCog(commands.Cog):
@@ -20,6 +23,10 @@ class MusicCog(commands.Cog):
     async def ensure_voice(self, ctx):
         if ctx.author.voice is None or ctx.author.voice.channel is None:
             await ctx.send("Connect to a voice channel first.")
+            return None
+        dj = self.bot.get_cog("DJCog")
+        if dj and dj.active(ctx.guild.id):
+            await ctx.send("Stop the resident DJ before starting a manual queue.")
             return None
         voice = ctx.voice_client
         if voice is None:
@@ -40,8 +47,12 @@ class MusicCog(commands.Cog):
         source = await discord.FFmpegOpusAudio.from_probe(next_track["url"])
         voice.play(
             source,
-            after=lambda _: self.bot.loop.create_task(self.play_next(ctx)),
+            after=lambda _: asyncio.run_coroutine_threadsafe(self.play_next(ctx), self.bot.loop),
         )
+        try:
+            dj_preferences.record_title(guild_id, next_track.get("title") or "unknown")
+        except (OSError, ValueError):
+            logger.exception("Unable to save manual music history")
         await ctx.send(f"Now playing: {next_track.get('title', 'unknown')}")
 
     @commands.command()
@@ -75,51 +86,60 @@ class MusicCog(commands.Cog):
     @commands.command()
     async def spotify(self, ctx, *, query: str):
         """Fetch track info from a Spotify URL or search query."""
-        if "spotify" in query:
-            url = query
-        else:
-            client_id = os.getenv("SPOTIFY_CLIENT_ID")
-            client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
-            if not client_id or not client_secret:
-                await ctx.send("Spotify search is not configured.")
-                return
-            try:
-                token_res = requests.post(
-                    "https://accounts.spotify.com/api/token",
-                    data={"grant_type": "client_credentials"},
-                    auth=(client_id, client_secret),
-                    timeout=10,
-                )
-                token = token_res.json()["access_token"]
-                search_res = requests.get(
-                    "https://api.spotify.com/v1/search",
-                    params={"q": query, "type": "track", "limit": 1},
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=10,
-                )
-                items = search_res.json()["tracks"]["items"]
-                url = items[0]["external_urls"]["spotify"] if items else None
-            except Exception:
-                url = None
-            if not url:
-                await ctx.send("Couldn't find that track on Spotify.")
-                return
-        try:
-            html = requests.get(url, timeout=10).text
-            soup = BeautifulSoup(html, "html.parser")
-            title = soup.title.text
-            track = title.split(" | ")[0]
-        except Exception:
-            await ctx.send("Couldn't fetch that track, but imagine something epic!")
+        parsed = urlparse(query)
+        if parsed.scheme in {"https", "http"} and parsed.netloc == "open.spotify.com":
+            await ctx.send(f"Open in your Spotify client: {query}")
             return
-        await ctx.send(f"Pretending to play **{track}** from Spotify. Feel the vibes!")
+        client_id = os.getenv("SPOTIFY_CLIENT_ID")
+        client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
+        if not client_id or not client_secret:
+            await ctx.send("Spotify catalog lookup is not configured. Share an open.spotify.com link instead.")
+            return
+
+        def search():
+            token_res = requests.post(
+                "https://accounts.spotify.com/api/token",
+                data={"grant_type": "client_credentials"},
+                auth=(client_id, client_secret), timeout=10,
+            )
+            token_res.raise_for_status()
+            search_res = requests.get(
+                "https://api.spotify.com/v1/search",
+                params={"q": query, "type": "track", "limit": 1},
+                headers={"Authorization": f"Bearer {token_res.json()['access_token']}"},
+                timeout=10,
+            )
+            search_res.raise_for_status()
+            items = search_res.json()["tracks"]["items"]
+            return items[0] if items else None
+
+        try:
+            item = await asyncio.to_thread(search)
+        except (requests.RequestException, KeyError, ValueError):
+            await ctx.send("Spotify catalog search failed. Check your optional setup credentials.")
+            return
+        if item is None:
+            await ctx.send("No Spotify track found.")
+            return
+        artists = ", ".join(a["name"] for a in item.get("artists", []))
+        await ctx.send(
+            f"**{item['name']}** by {artists} — {item['external_urls']['spotify']}\n"
+            "Open the link in your Spotify client to listen.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @commands.command(name="next")
     async def next_song(self, ctx):
         """Skip to the next song in the queue."""
+        dj = self.bot.get_cog("DJCog")
+        if dj and dj.active(ctx.guild.id):
+            await ctx.send("Use the DJ skip command while the resident DJ is active.")
+            return
         if ctx.voice_client and ctx.voice_client.is_playing():
+            # The audio callback advances the queue; don't race it here.
             ctx.voice_client.stop()
-        await self.play_next(ctx)
+        else:
+            await self.play_next(ctx)
 
     @commands.command(name="queue")
     async def queue_list(self, ctx):
@@ -137,9 +157,13 @@ class MusicCog(commands.Cog):
     @commands.command()
     async def stop(self, ctx):
         """Stop playback and disconnect."""
+        dj = self.bot.get_cog("DJCog")
+        if dj and dj.active(ctx.guild.id):
+            await ctx.send("Use the DJ stop command while the resident DJ is active.")
+            return
+        self.queues.pop(ctx.guild.id, None)
         if ctx.voice_client:
             await ctx.voice_client.disconnect()
-        self.queues.pop(ctx.guild.id, None)
         await ctx.send("Disconnected.")
 
 

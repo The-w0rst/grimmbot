@@ -243,3 +243,25 @@ Manage Roles for creation and Manage Server only for an explicitly confirmed
 rename. Review the preview before applying. On failure, it reports completed
 actions; a fresh preview safely resumes. Successful setup records server-specific
 channel IDs in `config/guild_layouts.json` (ignored by Git).
+
+### Resident DJ (optional)
+
+The unified GoonBot now has an opt-in DJ that learns per-server preferences.
+Supply audio that you are authorized to share in `localtracks/dj/`, and install
+FFmpeg and FFprobe. There is no automatic download of songs.
+
+- `!dj start rotate` cycles through Grimm, Bloom and Curse as announcers; use a
+  specific name instead of rotate for one persona. A server manager must start it.
+- `!dj like` and `!dj dislike` let listeners vote once per track.
+- `!dj skip` records a skip and advances; `!dj stop` ends the session.
+- `!dj history` displays the recent local track history.
+
+Recommendations favor liked and frequently selected tracks while exploring new
+ones and avoiding recent repeats. Each server's aggregate ratings and history
+persist locally in `config/dj_preferences.json`; individual listener IDs are not
+saved. The DJ stops when nobody remains in the voice channel.
+
+Spotify catalog search is separate and optional: supply Spotify client credentials
+during installation to use `!spotify <search>`; otherwise share a Spotify track
+link directly. Spotify results link to the Spotify client for listening; the
+bot does not relay Spotify audio into Discord.
