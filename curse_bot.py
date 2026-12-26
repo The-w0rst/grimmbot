@@ -67,7 +67,7 @@ def check_required() -> None:
 
 intents = discord.Intents.default()
 intents.message_content = True
-intents.members = True
+intents.members = os.getenv("CURSE_MEMBERS_INTENT", "true").lower() == "true"
 intents.presences = True
 bot = commands.Bot(command_prefix="?", intents=intents, help_command=None)
 setup_error_handlers(bot, ADMIN_USER_ID)

@@ -1,17 +1,22 @@
+"""Server-specific rotating audit logs."""
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOG_DIR = Path("logs")
-LOG_DIR.mkdir(exist_ok=True)
-
-activity_logger = logging.getLogger("activity")
-handler = RotatingFileHandler(LOG_DIR / "activity.log", maxBytes=1024 * 1024, backupCount=3)
-formatter = logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S")
-handler.setFormatter(formatter)
-activity_logger.setLevel(logging.INFO)
-activity_logger.addHandler(handler)
 
 
-def log_action(action: str) -> None:
-    activity_logger.info(action)
+def guild_log_path(guild_id: int) -> Path:
+    return LOG_DIR / f"activity-{int(guild_id)}.log"
+
+
+def log_action(action: str, guild_id: int) -> None:
+    LOG_DIR.mkdir(exist_ok=True)
+    logger = logging.getLogger(f"activity.{int(guild_id)}")
+    if not logger.handlers:
+        handler = RotatingFileHandler(guild_log_path(guild_id), maxBytes=1024 * 1024, backupCount=3)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    logger.info(action)

@@ -43,3 +43,6 @@ config/guild_layouts.json.bak
 localtracks/dj/*
 !localtracks/dj/README.md
 config/dj_preferences.json
+
+# Installer virtual environment
+.venv/

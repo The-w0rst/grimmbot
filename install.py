@@ -1,230 +1,489 @@
 #!/usr/bin/env python3
-"""Interactive installer for the Goon Squad bots.
+"""A friendly, dependency-safe Goon Squad setup wizard."""
+from __future__ import annotations
 
-This version speaks in Curse's voice and guides the user through filling
-in every token one by one with friendly descriptions. A few validation
-checks help guard against missing values."""
-import sys
 import argparse
-from getpass import getpass
+from getpass import getpass, GetPassWarning
+from importlib import metadata
 import os
-import logging
-from src.logger import setup_logging, log_message
-from colorama import Fore, Style, init
-
-# Project repository: https://github.com/The-w0rst/grimmbot
-import subprocess
 from pathlib import Path
+import re
 import shutil
-from config.settings import validate_template
+import subprocess
+import sys
+import tempfile
+import warnings
+import venv
+from src.invite_permissions import MATRIX, PRESETS, invite_url
 
-setup_logging("install.log")
-logger = logging.getLogger(__name__)
-init(autoreset=True)
-CYAN = Fore.CYAN + Style.BRIGHT
-GREEN = Fore.GREEN + Style.BRIGHT
-YELLOW = Fore.YELLOW + Style.BRIGHT
-RED = Fore.RED + Style.BRIGHT
-BLUE = Fore.BLUE + Style.BRIGHT
-ORANGE = Fore.LIGHTYELLOW_EX + Style.BRIGHT
-RESET = Style.RESET_ALL
-
-VERSION = "1.8"
-
-TEMPLATE_PATH = Path("config/env_template.env")
-SETUP_PATH = Path("config/setup.env")
-
-# Environment variables that must not be left blank. Leaving these empty will
-# likely prevent a bot from starting correctly.
-REQUIRED_VARS = {
-    "GRIMM_DISCORD_TOKEN",
-    "BLOOM_DISCORD_TOKEN",
-    "CURSE_DISCORD_TOKEN",
-    "DISCORD_TOKEN",
+ROOT = Path(__file__).resolve().parent
+TEMPLATE_PATH = ROOT / "config" / "env_template.env"
+SETUP_PATH = ROOT / "config" / "setup.env"
+REQUIREMENTS = ROOT / "requirements" / "base.txt"
+VERSION = "2.1"
+PERSONAS = (
+    ("GRIMM", "Grimm", "teal", "!"),
+    ("BLOOM", "Bloom", "orange", "*"),
+    ("CURSE", "Curse", "red", "?"),
+)
+REQUIRED_VARS = {f"{key}_DISCORD_TOKEN" for key, *_ in PERSONAS} | {"DISCORD_TOKEN"}
+PROFILES = {
+    "1": ("Full squad", REQUIRED_VARS),
+    "2": ("Grimm only", {"GRIMM_DISCORD_TOKEN"}),
+    "3": ("Bloom only", {"BLOOM_DISCORD_TOKEN"}),
+    "4": ("Curse only", {"CURSE_DISCORD_TOKEN"}),
 }
+COLORS = {
+    "teal": "38;2;10;186;181", "orange": "38;2;255;157;71",
+    "red": "38;2;223;90;106", "green": "38;2;110;216;150",
+    "muted": "90", "white": "97", "bold": "1",
+}
+USE_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+WIDTH = 62
 
 
-def read_existing(path: Path) -> dict:
-    data = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
+def color(text, shade="white"):
+    if not USE_COLOR:
+        return text
+    return f"\033[{COLORS[shade]}m{text}\033[0m"
+
+
+def panel(title, lines, shade="teal"):
+    """Compact ASCII layout works in narrow or non-Unicode terminals."""
+    width = max(40, min(WIDTH, shutil.get_terminal_size((WIDTH, 24)).columns - 2))
+    print(color("+" + "-" * (width - 2) + "+", shade))
+    print(color(f"  {title}", shade))
+    for line in lines:
+        print(f"  {line}")
+    print(color("+" + "-" * (width - 2) + "+", shade))
+
+
+def step(number, title, description):
+    filled = "#" * number
+    print()
+    print(color(f"[{filled}{'.' * (5 - number)}]  STEP {number}/5  |  {title}", "teal"))
+    print(color(description, "muted"))
+
+
+def status(message, ok=True):
+    label = color("[ OK ]" if ok else "[ ! ]", "green" if ok else "orange")
+    print(f"  {label} {message}")
+
+
+def welcome():
+    print()
+    panel(
+        "G O O N   S Q U A D   /   S E T U P",
+        [
+            f"Installer v{VERSION}   |   Your Discord, your chaos.",
+            color("GRIMM   !   The guardian of the goons", "teal"),
+            color("BLOOM   *   Sunshine with a scythe", "orange"),
+            color("CURSE   ?   Small cat. Big problems.", "red"),
+            "Five guided steps. No secret values on screen.",
+        ],
+    )
+
+
+def prompt_choice(prompt, choices, default):
+    while True:
+        choice = input(f"  {prompt} [{default}]: ").strip() or default
+        if choice in choices:
+            return choice
+        status("Choose one of the numbered options.", False)
+
+
+def ask_yes(prompt, default=True):
+    while True:
+        default_text = "y" if default else "n"
+        answer = input(f"  {prompt} [{default_text}]: ").strip().lower() or default_text
+        if answer in {"y", "yes", "n", "no"}:
+            return answer in {"y", "yes"}
+        status("Enter yes or no.", False)
+
+
+def read_existing(path):
+    if not path.exists():
+        return {}
+    try:
+        from dotenv import dotenv_values
+        return {key: value or "" for key, value in dotenv_values(path, interpolate=False).items()}
+    except ImportError:
+        data = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
             data[key.strip()] = value.strip()
-    return data
+        return data
 
 
-def validate_env(path: Path) -> list:
-    """Return a list of required variables that are missing values."""
+def validate_env(path, required=None):
     data = read_existing(path)
-    missing = [var for var in REQUIRED_VARS if not data.get(var)]
+    return sorted(var for var in (REQUIRED_VARS if required is None else required) if not data.get(var))
+
+
+def check_python():
+    if sys.version_info < (3, 10):
+        raise SystemExit("Python 3.10 or newer is required.")
+    status(f"Python {sys.version.split()[0]} is ready.")
+
+
+def dependency_gaps():
+    missing = []
+    for line in REQUIREMENTS.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, version = line.partition("==")
+        distribution = re.sub(r"\[.*\]", "", name)
+        try:
+            installed = metadata.version(distribution)
+            if version and installed != version:
+                missing.append(line)
+        except metadata.PackageNotFoundError:
+            missing.append(line)
+    try:
+        metadata.version("PyNaCl")
+    except metadata.PackageNotFoundError:
+        missing.append("PyNaCl (Discord voice)")
     return missing
 
 
-def check_python() -> None:
-    logger.info(CYAN + "Step 1/4: Checking Python version..." + RESET)
-    if sys.version_info < (3, 10):
-        sys.exit("Python 3.10 or newer is required. Aborting.")
-    logger.info(
-        GREEN + "\u2714 Python %s.%s detected\n" + RESET,
-        sys.version_info.major,
-        sys.version_info.minor,
-    )
+def environment_python():
+    return ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def install_requirements() -> None:
-    logger.info(
-        CYAN + "Step 2/4: Installing dependencies from requirements/base.txt" + RESET
-    )
-    choice = input(YELLOW + "Install dependencies now? [Y/n] " + RESET).strip().lower()
-    if choice in ("", "y", "yes"):
-        subprocess.check_call(
-            [sys.executable, "-m", "pip", "install", "-r", "requirements/base.txt"]
-        )
-    logger.info("")
+def install_requirements(args):
+    gaps = dependency_gaps()
+    if not gaps:
+        status("All pinned dependencies are installed.")
+        return None
+    if args.skip_deps:
+        raise SystemExit("Dependencies are missing; run the installer without --skip-deps.")
+    status(f"{len(gaps)} dependencies need installation or updating.", False)
+    if not ask_yes("Install them now?"):
+        raise SystemExit("Setup paused. Run the installer again when you're ready.")
+    if sys.prefix == sys.base_prefix:
+        python = environment_python()
+        if not python.exists():
+            status("Creating an isolated .venv for the bots.")
+            venv.EnvBuilder(with_pip=True).create(ROOT / ".venv")
+        subprocess.check_call([str(python), "-m", "pip", "install", "-r", str(REQUIREMENTS)])
+        # Continue all remaining steps with the environment we just prepared.
+        launch = [str(python), str(ROOT / "install.py"), "--skip-deps"]
+        if args.configure_only:
+            launch.append("--configure-only")
+        if args.no_color:
+            launch.append("--no-color")
+        return subprocess.call(launch, cwd=ROOT)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", str(REQUIREMENTS)])
+    status("Dependencies installed in the current virtual environment.")
+    return None
 
 
-def configure_env() -> None:
-    logger.info(
-        f"{CYAN}Step 3/4: Time to hand over the keys. I'm Curse and I'll keep them safe!{RESET}"
-    )
-    TEMPLATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if not SETUP_PATH.exists():
-        shutil.copyfile(TEMPLATE_PATH, SETUP_PATH)
-    existing = read_existing(SETUP_PATH)
-    lines = []
-
-    def color_for_key(key: str) -> str:
-        if key.startswith("GRIMM"):
-            return BLUE
-        if key.startswith("BLOOM"):
-            return ORANGE
-        if key.startswith("CURSE"):
-            return RED
-        return YELLOW
-
-    friendly = {
-        "GRIMM_DISCORD_TOKEN": "Grimm's Discord token",
-        "GRIMM_API_KEY_1": "Grimm API key #1",
-        "GRIMM_API_KEY_2": "Grimm API key #2",
-        "GRIMM_API_KEY_3": "Grimm API key #3",
-        "SOCKET_SERVER_URL": "(optional) Socket.IO status URL",
-        "BLOOM_DISCORD_TOKEN": "Bloom's Discord token",
-        "BLOOM_API_KEY_1": "Bloom API key #1",
-        "BLOOM_API_KEY_2": "Bloom API key #2",
-        "BLOOM_API_KEY_3": "Bloom API key #3",
-        "CURSE_DISCORD_TOKEN": "Curse's Discord token",
-        "CURSE_API_KEY_1": "Curse API key #1",
-        "CURSE_API_KEY_2": "Curse API key #2",
-        "CURSE_API_KEY_3": "Curse API key #3",
-        "DISCORD_TOKEN": "Unified bot token",
-        "OPENAI_API_KEY": "OpenAI API key",
-    }
-    for line in TEMPLATE_PATH.read_text().splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in line:
-            lines.append(line)
-            continue
-        key = line.split("=", 1)[0]
-        desc = friendly.get(key, key)
-        default = existing.get(key, "")
-        secret = any(part in key for part in ("TOKEN", "KEY", "SECRET"))
-        hint = "[configured]" if secret and default else f"[{default}]" if default else ""
-        prompt = f"{desc} {hint}: "
-        prompt = color_for_key(key) + prompt + RESET
-        while True:
-            try:
-                value = (getpass(prompt) if secret else input(prompt)).strip() or default
-            except KeyboardInterrupt:
-                logger.info(RED + "\nAborted." + RESET)
-                sys.exit(1)
-            if key in REQUIRED_VARS and not value:
-                logger.info(RED + "This value is required." + RESET)
-                continue
-            if "TOKEN" in key and value and len(value) < 30:
-                logger.info(YELLOW + "That token looks short, is it correct?" + RESET)
-            break
-        lines.append(f"{key}={value}")
-    SETUP_PATH.write_text("\n".join(lines) + "\n")
-    if os.name != "nt":
-        SETUP_PATH.chmod(0o600)
-    logger.info(GREEN + "\nSaved configuration to %s\n" + RESET, SETUP_PATH)
-    missing = validate_env(SETUP_PATH)
-    if missing:
-        logger.warning(
-            f"{RED}Warning: the following values are still blank: %s{RESET}",
-            ", ".join(missing),
-        )
-    missing_keys = validate_template()
-    if missing_keys:
-        logger.warning(
-            f"{RED}Warning: these variables are defined in the template but missing from setup.env: %s{RESET}",
-            ", ".join(missing_keys),
-        )
+def profile_menu():
+    panel("01  CHOOSE YOUR SQUAD", [
+        "1  |  Full squad (Goon + Grimm, Bloom and Curse)",
+        "2  |  Grimm only",
+        "3  |  Bloom only",
+        "4  |  Curse only",
+    ])
+    choice = prompt_choice("Installation profile", PROFILES, "1")
+    return PROFILES[choice]
 
 
-def choose_bot() -> None:
-    logger.info(CYAN + "Step 4/4: Installation finished!" + RESET)
-    options = {
-        "1": ("GrimmBot", "grimm_bot.py"),
-        "2": ("BloomBot", "bloom_bot.py"),
-        "3": ("CurseBot", "curse_bot.py"),
-        "4": ("GoonBot (all cogs)", "goon_bot.py"),
-        "5": ("All bots", None),
-        "0": ("Exit", None),
-    }
-    for key, (name, _) in options.items():
-        logger.info(" %s. %s", key, name)
-    try:
-        choice = input(YELLOW + "Run a bot now? [0-5] " + RESET).strip()
-    except KeyboardInterrupt:
-        logger.info(RED + "\nAborted." + RESET)
-        sys.exit(1)
+def permission_menu():
+    panel("DISCORD ACCESS | CHOOSE A PERMISSION PRESET", [
+        "1  Basic chat (no voice or moderation)",
+        "2  Chat + voice / resident DJ (no server changes)",
+        "3  Server management + voice (recommended for fresh servers)",
+        "4  Administrator (all Discord permissions; optional)",
+    ])
+    for feature, access in MATRIX:
+        print(f"  {feature}: {access}")
+    print("  Caller permissions, bot role hierarchy and Discord intents still apply.")
+    choice = prompt_choice("Invite permissions", {"1", "2", "3", "4"}, "3")
+    preset = {"1": "basic", "2": "voice", "3": "managed", "4": "administrator"}[choice]
+    if preset == "administrator":
+        status("Administrator bypasses channel permission overrides and grants full server access.", False)
+        if not ask_yes("Explicitly request Administrator on the invite links?", False):
+            preset = "managed"
+    return preset
 
-    if choice == "5":
-        # GoonBot already launches all three persona bots.
-        scripts = ["goon_bot.py"]
-        processes = [subprocess.Popen([sys.executable, s]) for s in scripts]
+
+def invite_links(values, required):
+    preset = values.get("DISCORD_PERMISSION_PRESET", "basic")
+    if preset not in PRESETS:
+        preset = "basic"
+    lines = [f"Requested access: {PRESETS[preset][0]}",
+             "Review the permissions on Discord before inviting each bot."]
+    panel("DISCORD INVITATION LINKS", lines)
+    for field in sorted(required):
+        base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+        app_id = values.get(f"{base}_APPLICATION_ID", "")
+        if app_id:
+            print(f"  {base}: {invite_url(app_id, preset)}")
+    print("  If you skipped app IDs, generate invites from the Discord Developer Portal.")
+    print("  Once GoonBot is online, run !permissions to check what's actually enabled.")
+
+
+def ask_value(label, default="", required=False, secret=False, numeric=False):
+    hint = "configured" if secret and default else (default or "optional" if not required else default)
+    while True:
+        suffix = f" [{hint}]" if hint else ""
         try:
-            for p in processes:
-                p.wait()
-        except KeyboardInterrupt:
-            logger.info(RED + "\nStopping bots…" + RESET)
-            for p in processes:
-                p.terminate()
-            for p in processes:
-                p.wait()
-    else:
-        script = options.get(choice, (None, None))[1]
-        if script:
-            subprocess.call([sys.executable, script])
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", GetPassWarning)
+                answer = (getpass if secret else input)(f"  {label}{suffix}: ").strip()
+        except GetPassWarning:
+            raise SystemExit("Cannot hide input in this terminal. Run interactively or use generate_env.py.")
+        value = "" if answer == "-" and not required else answer or default
+        if required and (not value or value == "-"):
+            status("This value is required. You can find it in the Discord Developer Portal.", False)
+        elif numeric and value and not value.isdigit():
+            status("Enter a numeric Discord user ID, or leave it blank.", False)
         else:
-            logger.info(
-                "You can start a bot later using one of the python commands above."
+            return value
+
+
+def secret_status(value):
+    return color("CONFIGURED", "green") if value else color("NOT SET", "muted")
+
+
+def summary(values, profile, required, preview=False):
+    lines = [f"Profile: {profile}"]
+    preset = values.get("DISCORD_PERMISSION_PRESET")
+    if preset in PRESETS:
+        lines.append(f"Invite permission preset: {PRESETS[preset][0]}")
+    lines.append(f"Server Members Intent: {values.get('GOON_MEMBERS_INTENT', 'false').upper()} (Goon)")
+    for key, name, _, prefix in PERSONAS:
+        if f"{key}_DISCORD_TOKEN" in required:
+            lines.append(f"{name:7} {prefix}  Discord: {secret_status(values.get(f'{key}_DISCORD_TOKEN'))}")
+            enabled = values.get(f"{key}_GPT_ENABLED", "").lower() == "true"
+            gpt = enabled and any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+            lines.append(f"           AI replies: {'ON' if gpt else 'OFF'}")
+    if "DISCORD_TOKEN" in required:
+        lines.append(f"Goon      Discord: {secret_status(values.get('DISCORD_TOKEN'))}")
+    spotify = bool(values.get("SPOTIFY_CLIENT_ID") and values.get("SPOTIFY_CLIENT_SECRET"))
+    if "DISCORD_TOKEN" in required:
+        lines.append(f"Shared OpenAI key: {secret_status(values.get('OPENAI_API_KEY'))}")
+    lines.extend([
+        f"Spotify catalog lookup: {'ON' if spotify else 'OFF'}",
+        f"FFmpeg: {'READY' if shutil.which('ffmpeg') else 'NOT FOUND (optional for text bots)'}",
+        "Credentials are never displayed.",
+        "Preview only — no files changed." if preview else "Ready to save config/setup.env.",
+    ])
+    panel("04  REVIEW YOUR SETUP", lines)
+
+
+def quote_env(value):
+    # python-dotenv handles these double-quoted values without dropping comments/spaces.
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def write_config(values, path=None):
+    path = path or SETUP_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = "# Goon Squad configuration. Keep this file private.\n"
+    content += "".join(f"{key}={quote_env(value)}\n" for key, value in values.items())
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    ) as file:
+        file.write(content)
+        tmp = Path(file.name)
+    if os.name != "nt":
+        tmp.chmod(0o600)
+    os.replace(tmp, path)
+
+
+def configure_env(required=None, profile="Full squad", preset=None):
+    required = REQUIRED_VARS if required is None else required
+    existing = read_existing(SETUP_PATH)
+    values = {**read_existing(TEMPLATE_PATH), **existing}
+    if preset:
+        values["DISCORD_PERMISSION_PRESET"] = preset
+        print("  Application IDs are public identifiers, not secret tokens.")
+        print("  Enable Server Members Intent in the Discord Developer Portal if you want member events.")
+        members = ask_yes("Have you enabled Server Members Intent for the selected bots?", False)
+        for field in required:
+            base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+            values[f"{base}_MEMBERS_INTENT"] = str(members).lower()
+    print("  Discord Developer Portal: https://discord.com/developers/applications")
+    print("  Enable Message Content; member moderation may also need Server Members Intent.")
+    print("  Existing secrets stay hidden. Type - to clear an optional field.")
+    for key, name, shade, prefix in PERSONAS:
+        token_key = f"{key}_DISCORD_TOKEN"
+        if token_key not in required:
+            continue
+        panel(f"{name.upper()}   |   {prefix}", ["Discord credentials and optional AI replies"], shade)
+        values[token_key] = ask_value("Discord bot token", values.get(token_key, ""), required=True, secret=True)
+        if preset:
+            app_field = f"{key}_APPLICATION_ID"
+            values[app_field] = ask_value("Public application ID (optional invite link)", values.get(app_field, ""), numeric=True)
+        existing_keys = any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+        enabled = ask_yes(f"Enable AI replies for {name}?", existing_keys)
+        if enabled:
+            for i in range(1, 4):
+                field = f"{key}_API_KEY_{i}"
+                values[field] = ask_value(f"OpenAI key {i} (optional)", values.get(field, ""), secret=True)
+                if i == 1 and not values[field] and not existing_keys:
+                    break
+                if i == 1 and not ask_yes("Configure backup keys?", bool(values.get(f"{key}_API_KEY_2"))):
+                    break
+            enabled = any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+        values[f"{key}_GPT_ENABLED"] = str(enabled).lower()
+    if "DISCORD_TOKEN" in required:
+        panel("GOON   |   Shared command hub", ["One token for the supervisor, separate from the three personalities."])
+        values["DISCORD_TOKEN"] = ask_value("Goon Discord token", values.get("DISCORD_TOKEN", ""), required=True, secret=True)
+        if preset:
+            values["GOON_APPLICATION_ID"] = ask_value(
+                "Public Goon application ID (optional invite link)", values.get("GOON_APPLICATION_ID", ""), numeric=True
             )
+        if ask_yes("Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))):
+            values["OPENAI_API_KEY"] = ask_value("Shared OpenAI key", values.get("OPENAI_API_KEY", ""), secret=True)
+    print()
+    panel("OPTIONAL INTEGRATIONS", [
+        "No integrations are required for basic Discord commands.",
+        "Spotify is catalog lookup and links, not Discord audio relay.",
+    ])
+    if ask_yes("Enable Spotify catalog lookup?", bool(values.get("SPOTIFY_CLIENT_ID"))):
+        values["SPOTIFY_CLIENT_ID"] = ask_value("Spotify client ID", values.get("SPOTIFY_CLIENT_ID", ""), secret=True)
+        values["SPOTIFY_CLIENT_SECRET"] = ask_value("Spotify client secret", values.get("SPOTIFY_CLIENT_SECRET", ""), secret=True)
+    else:
+        values["SPOTIFY_CLIENT_ID"] = ""
+        values["SPOTIFY_CLIENT_SECRET"] = ""
+    values["ADMIN_USER_ID"] = ask_value("Admin Discord user ID (optional)", values.get("ADMIN_USER_ID", ""), numeric=True)
+    if ask_yes("Configure a Socket.IO dashboard?", bool(values.get("SOCKET_SERVER_URL"))):
+        values["SOCKET_SERVER_URL"] = ask_value("Dashboard URL", values.get("SOCKET_SERVER_URL", ""))
+    else:
+        values["SOCKET_SERVER_URL"] = ""
+    # Each personality and the supervisor must have a distinct bot identity.
+    seen = {}
+    for field in sorted(required):
+        while values[field] in seen:
+            status(f"{field} is identical to {seen[values[field]]}; use distinct Discord bot tokens.", False)
+            values[field] = ask_value(field, required=True, secret=True)
+        seen[values[field]] = field
+    step(4, "REVIEW", "Confirm the configuration before anything is written.")
+    summary(values, profile, required)
+    if not ask_yes("Save this configuration?"):
+        status("Cancelled. Existing configuration was not changed.", False)
+        return None
+    write_config(values)
+    missing = validate_env(SETUP_PATH, required)
+    if missing:
+        raise SystemExit("Missing required Discord tokens: " + ", ".join(missing))
+    status("Configuration saved securely to config/setup.env.")
+    if preset:
+        invite_links(values, required)
+    return values
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Configure Goon Squad bots")
-    parser.add_argument("--configure-only", action="store_true")
+def choose_bot(config=None):
+    options = {
+        "1": ("Grimm", "grimm_bot.py", {"GRIMM_DISCORD_TOKEN"}),
+        "2": ("Bloom", "bloom_bot.py", {"BLOOM_DISCORD_TOKEN"}),
+        "3": ("Curse", "curse_bot.py", {"CURSE_DISCORD_TOKEN"}),
+        "4": ("Full squad", "goon_bot.py", REQUIRED_VARS),
+    }
+    available = {
+        key: spec for key, spec in options.items()
+        if config is None or all(config.get(field) for field in spec[2])
+    }
+    panel("05  LAUNCH THE BOTS", [
+        *[f"{key}  |  {spec[0]}" for key, spec in available.items()],
+        "0  |  Exit — start later with a Python command",
+    ])
+    choices = set(available) | {"0"}
+    if "4" in available:
+        choices.add("5")  # compatibility with the original All Bots option
+    choice = prompt_choice("Launch", choices, "0")
+    if choice == "0":
+        return
+    if choice == "5":
+        choice = "4"
+    _, script, _ = available[choice]
+    status(f"Starting {script}. Press Ctrl+C to stop.")
+    if choice == "4":
+        process = subprocess.Popen([sys.executable, script], cwd=ROOT)
+        try:
+            process.wait()
+        except KeyboardInterrupt:
+            process.terminate()
+            process.wait()
+    else:
+        subprocess.call([sys.executable, script], cwd=ROOT)
+
+
+def preview():
+    welcome()
+    step(1, "PREFLIGHT", "Check Python and the isolated bot environment.")
+    status("Python 3.12 (example)")
+    step(2, "DEPENDENCIES", "Install or verify the pinned packages.")
+    status("Discord, optional voice support and API dependencies (example)")
+    step(3, "CONFIGURE", "Choose your squad and enter only the keys you need.")
+    panel("GRIMM   !", ["Discord bot token: [hidden]", "AI replies: optional"], "teal")
+    panel("BLOOM   *", ["Discord bot token: [hidden]", "AI replies: optional"], "orange")
+    panel("CURSE   ?", ["Discord bot token: [hidden]", "AI replies: optional"], "red")
+    panel("DISCORD ACCESS", [f"{feature}: {access}" for feature, access in MATRIX])
+    values = {key: "preview" for key in REQUIRED_VARS}
+    values["DISCORD_PERMISSION_PRESET"] = "managed"
+    step(4, "REVIEW", "See the masked configuration before saving.")
+    summary(values, "Full squad", REQUIRED_VARS, preview=True)
+    step(5, "LAUNCH", "Choose a bot, the full squad, or exit.")
+    panel("READY", ["1 Grimm   2 Bloom   3 Curse   4 Full squad   0 Exit"])
+    print("This is a read-only preview. No credentials or files were changed.")
+
+
+def main():
+    global USE_COLOR
+    parser = argparse.ArgumentParser(description="Configure your Goon Squad Discord bots.")
+    parser.add_argument("--configure-only", action="store_true", help="Save setup and exit without launching.")
+    parser.add_argument("--preview", action="store_true", help="Show the wizard without changing files.")
+    parser.add_argument("--no-color", action="store_true", help="Disable terminal colors.")
+    parser.add_argument("--skip-deps", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    logger.info(CYAN + "== Goon Squad Bot Installer v%s ==" + RESET, VERSION)
-    log_message("Installer starting")
-    logger.info("Curse here. I'll walk you through this. Let's do it!\n")
+    USE_COLOR = USE_COLOR and not args.no_color
+    if os.name == "nt" and USE_COLOR:
+        try:
+            from colorama import just_fix_windows_console
+            just_fix_windows_console()
+        except ImportError:
+            USE_COLOR = False
+    if args.preview:
+        preview()
+        return 0
+    os.chdir(ROOT)
+    welcome()
     try:
+        step(1, "PREFLIGHT", "Check your Python environment.")
         check_python()
-        install_requirements()
-        configure_env()
-        if not args.configure_only:
-            choose_bot()
-    except KeyboardInterrupt:
-        logger.info(RED + "\nInstaller aborted." + RESET)
-        sys.exit(1)
-    logger.info(
-        f"{GREEN}Congratulations. Your discord server is now cursed! That wasn't very smart of you…{RESET}"
-    )
+        step(2, "DEPENDENCIES", "Prepare the runtime before asking for any secrets.")
+        result = install_requirements(args)
+        if result is not None:
+            return result
+        step(3, "CONFIGURE", "Set up Discord tokens and optional integrations.")
+        profile, required = profile_menu()
+        preset = permission_menu()
+        config = configure_env(required, profile, preset)
+        if config is None:
+            return 0
+        step(5, "FINISH", "Your local configuration is ready.")
+        status("Invite the bots to your Discord test server.")
+        if "DISCORD_TOKEN" in required:
+            print("  Fresh server: !setupserver preview fresh Goon Squad")
+        if args.configure_only:
+            status("Configuration-only mode: no bots started.")
+        else:
+            choose_bot(config)
+    except (KeyboardInterrupt, EOFError):
+        print("\nSetup cancelled. Any configuration not explicitly saved is unchanged.")
+        return 130
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"\nSetup stopped: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -16,11 +16,11 @@ Hello, puny mortals. **Curse** speaking here. This repository holds me and my fe
 2. Provide your Discord tokens and API keys when asked. They will be saved to `config/setup.env`.
    You can optionally set `ADMIN_USER_ID` in that file to receive DM alerts on
    critical errors.
-3. The script automatically runs `diagnostics.py` to verify everything.
-4. GoonBot then starts automatically and spawns the other bots. Use Ctrl+C to stop it or run a different bot manually later.
+3. The wizard checks dependencies and shows a masked setup summary before saving.
+4. Choose the full squad, an individual bot, or exit without launching. Use Ctrl+C to stop the bots.
 
 ### API Key Notice
-To run these bots you must provide your own Discord, OpenAI and any other required API keys.
+Provide Discord tokens for the bots you plan to run. OpenAI, Spotify, and dashboard credentials are optional.
 - **Keep your keys secret.** Never commit them to public repositories.
 - All API usage is governed by each provider's terms of service.
 - Each bot can be given up to three `*_API_KEY_#` values and a `*_GPT_ENABLED`
@@ -62,7 +62,6 @@ bash <(curl -L https://raw.githubusercontent.com/The-w0rst/grimmbot/main/bootstr
 Prefer manual control? Clone the repo and run:
 
 ```bash
-python -m pip install -r requirements/base.txt
 python install.py
 ```
 
@@ -265,3 +264,21 @@ Spotify catalog search is separate and optional: supply Spotify client credentia
 during installation to use `!spotify <search>`; otherwise share a Spotify track
 link directly. Spotify results link to the Spotify client for listening; the
 bot does not relay Spotify audio into Discord.
+
+
+### Preview the installation wizard
+
+Run `python install.py --preview` for a read-only demo, or `python install.py`
+to configure the bots. Use `--configure-only` to save without launching, or
+`--no-color` for plain output. The installer prepares an isolated virtual
+environment if the pinned dependencies are missing, hides tokens, allows
+a single-persona or full-squad setup, and skips optional integrations unless
+you enable them. Existing settings are retained until you confirm the
+masked review. To start manually from the environment on Windows, use
+`.venv\Scripts\python.exe goon_bot.py`; on Linux/macOS use
+`.venv/bin/python goon_bot.py`.
+
+The setup wizard also offers Basic, Voice/DJ, Managed Server, and explicit
+Administrator invite permission presets with a feature matrix. Enter a bot's
+public application ID to get an invite link for that choice. Check the actual
+granted permissions with `!permissions` once GoonBot is in Discord.

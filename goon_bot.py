@@ -60,6 +60,7 @@ async def get_prefix(bot, message):
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = os.getenv("GOON_MEMBERS_INTENT", "false").lower() == "true"
 bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None)
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
@@ -77,6 +78,11 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, (commands.BotMissingPermissions, commands.MissingPermissions)):
+        subject = "I am" if isinstance(error, commands.BotMissingPermissions) else "You are"
+        await ctx.send(f"{subject} missing permissions: {', '.join(error.missing_permissions)}. "
+                       "Run !permissions to see enabled features.")
+        return
     logger.exception("Command error: %s", error)
     await ctx.send("Command failed. Check logs.")
 

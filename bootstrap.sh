@@ -4,8 +4,9 @@ set -e
 
 REPO_URL="https://github.com/The-w0rst/grimmbot.git"
 TARGET_DIR="grimmbot"
+BRANCH="${GRIMMBOT_BRANCH:-main}"
 
-TOTAL=5
+TOTAL=3
 step=1
 
 echo "Step ${step}/${TOTAL}: Checking prerequisites..."
@@ -33,24 +34,10 @@ echo "Step ${step}/${TOTAL}: Cloning repository..."
 ((step++))
 if [ ! -d .git ] || [ ! -f install.py ]; then
     if [ ! -d "$TARGET_DIR" ]; then
-        git clone "$REPO_URL" "$TARGET_DIR"
+        git clone --branch "$BRANCH" "$REPO_URL" "$TARGET_DIR"
     fi
     cd "$TARGET_DIR"
 fi
 
-echo "Step ${step}/${TOTAL}: Running installer..."
-((step++))
-$PY -m pip install -r requirements/base.txt
-$PY install.py --configure-only
-
-echo "Step ${step}/${TOTAL}: Running diagnostics..."
-if ! $PY diagnostics.py; then
-    echo "Diagnostics failed. Check the output above." >&2
-fi
-
-((step++))
-echo "Step ${step}/${TOTAL}: Launching GoonBot..."
-$PY goon_bot.py
-
-echo "Bootstrap complete."
-
+echo "Step ${step}/${TOTAL}: Opening the Goon Squad setup wizard..."
+exec $PY install.py

@@ -220,6 +220,7 @@ keywords = {
 # === DISCORD BOT SETUP ===
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = os.getenv("GRIMM_MEMBERS_INTENT", "false").lower() == "true"
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()

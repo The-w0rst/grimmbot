@@ -1,24 +1,27 @@
 from discord.ext import commands
-from pathlib import Path
-
-LOG_PATH = Path("logs/activity.log")
+from src.activity_logger import guild_log_path
 
 
 class AuditCog(commands.Cog):
-    """Commands for viewing recent bot actions."""
+    """Commands for viewing recent bot actions in this server."""
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
     @commands.command()
-    @commands.has_permissions(administrator=True)
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
     async def audit(self, ctx, lines: int = 10):
-        """Show the last few actions from the activity log."""
-        if not LOG_PATH.exists():
-            await ctx.send("No activity recorded yet.")
+        """Show recent actions from this server's audit log only."""
+        if not 1 <= lines <= 50:
+            await ctx.send("Choose between 1 and 50 lines.")
             return
-        data = LOG_PATH.read_text().splitlines()[-lines:]
-        output = "\n".join(data) or "No recent activity"
+        path = guild_log_path(ctx.guild.id)
+        if not path.exists():
+            await ctx.send("No activity recorded in this server yet.")
+            return
+        data = path.read_text().splitlines()[-lines:]
+        output = "\n".join(data)[-1800:] or "No recent activity"
         await ctx.send(f"```\n{output}\n```")
 
 
