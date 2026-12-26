@@ -1,6 +1,8 @@
 import discord
 from discord.ext import commands
 
+from src.server_layout import configured_text_channel
+
 COG_VERSION = "1.5"
 
 
@@ -11,9 +13,9 @@ class LoggingCog(commands.Cog):
         self.bot = bot
 
     async def _log(self, guild: discord.Guild, text: str):
-        channel = discord.utils.get(guild.text_channels, name="bot-logs")
-        if channel:
-            await channel.send(text)
+        channel = configured_text_channel(guild, "bot-logs", "bot-logs")
+        if channel and not channel.permissions_for(guild.default_role).view_channel:
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):

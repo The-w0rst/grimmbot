@@ -34,3 +34,7 @@ config/setup.env
 *.DS_Store
 logs/
 
+
+# Per-server setup state
+config/guild_layouts.json
+config/guild_layouts.json.bak

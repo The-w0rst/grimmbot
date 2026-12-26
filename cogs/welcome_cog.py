@@ -1,6 +1,8 @@
 import discord
 from discord.ext import commands
 
+from src.server_layout import configured_text_channel
+
 COG_VERSION = "1.5"
 
 WELCOME_LINES = {
@@ -37,13 +39,14 @@ class WelcomeCog(commands.Cog):
         if role:
             await member.add_roles(role)
         channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
+            configured_text_channel(guild, "welcome", "general")
+            or next(iter(guild.text_channels), None)
         )
         line = self._line(
             self.bot.user.name if self.bot.user else "default", member, WELCOME_LINES
         )
-        await channel.send(line)
+        if channel:
+            await channel.send(line)
         try:
             await member.send(line)
         except discord.Forbidden:
@@ -53,13 +56,14 @@ class WelcomeCog(commands.Cog):
     async def on_member_remove(self, member: discord.Member):
         guild = member.guild
         channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
+            configured_text_channel(guild, "welcome", "general")
+            or next(iter(guild.text_channels), None)
         )
         line = self._line(
             self.bot.user.name if self.bot.user else "default", member, GOODBYE_LINES
         )
-        await channel.send(line)
+        if channel:
+            await channel.send(line)
 
 
 async def setup(bot: commands.Bot):

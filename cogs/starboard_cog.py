@@ -1,6 +1,8 @@
 import discord
 from discord.ext import commands
 
+from src.server_layout import configured_text_channel
+
 COG_VERSION = "1.5"
 
 
@@ -25,7 +27,7 @@ class StarboardCog(commands.Cog):
             for r in message.reactions
             if str(r.emoji) == "\u2b50" and r.count >= self.threshold
         ):
-            starboard = discord.utils.get(channel.guild.text_channels, name="starboard")
+            starboard = configured_text_channel(channel.guild, "starboard", "starboard")
             if not starboard:
                 return
             embed = discord.Embed(

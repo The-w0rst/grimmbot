@@ -1,0 +1,111 @@
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src import server_layout as sl
+
+
+TEMPLATE = {
+    "server_name": "Goon Squad",
+    "roles": ["Member"],
+    "categories": {
+        "Gen pop": [{"key": "general", "name": "general", "type": "text"}],
+        "Yapping": [{"key": "voice", "name": "hangout", "type": "voice"}],
+    },
+}
+
+
+def fake_guild():
+    return NS(
+        name="Blank server", roles=[], categories=[], text_channels=[], voice_channels=[],
+        me=NS(guild_permissions=NS(manage_roles=True, manage_channels=True, manage_guild=True)),
+        create_role=AsyncMock(return_value=NS(id=11, name="Member")),
+        create_category=AsyncMock(side_effect=[NS(id=12, name="Gen pop"), NS(id=13, name="Yapping")]),
+        create_text_channel=AsyncMock(return_value=NS(id=14, name="general")),
+        create_voice_channel=AsyncMock(return_value=NS(id=15, name="hangout")),
+        edit=AsyncMock(),
+    )
+
+
+def test_existing_preview_is_additive():
+    guild = fake_guild()
+    guild.roles.append(NS(name="Member", id=1))
+    guild.text_channels.append(NS(name="general", id=2))
+    guild.categories.append(NS(name="Gen pop", id=3))
+    plan = sl.plan_layout(guild, TEMPLATE, "existing")
+    assert [step.kind for step in plan] == ["category", "voice"]
+    with pytest.raises(ValueError):
+        sl.plan_layout(guild, TEMPLATE, "existing", "Rename me")
+    guild.edit.assert_not_called()
+
+
+def test_fresh_plan_renames_only_after_explicit_mode():
+    guild = fake_guild()
+    plan = sl.plan_layout(guild, TEMPLATE, "fresh", "New Goons")
+    assert plan[-1] == sl.Change("rename", "New Goons", previous="Blank server")
+    assert sl.missing_permissions(guild, plan) == []
+    guild.me.guild_permissions.manage_guild = False
+    assert sl.missing_permissions(guild, plan) == ["manage_guild"]
+
+
+@pytest.mark.asyncio
+async def test_apply_records_returned_ids_without_gateway_cache():
+    guild = fake_guild()
+    plan = sl.plan_layout(guild, TEMPLATE, "fresh")
+    completed = []
+    created = await sl.apply_layout(guild, plan, "Approved setup", completed)
+    assert len(completed) == len(plan)
+    assert sl.capture_layout(guild, TEMPLATE, created) == {
+        "roles": {"Member": 11}, "channels": {"general": 14, "voice": 15}
+    }
+    assert guild.create_role.call_args.kwargs["permissions"].value == 0
+    assert guild.edit.call_args.kwargs["name"] == "Goon Squad"
+    # An already configured server has no operations to repeat.
+    guild.roles = [created[("role", "Member")]]
+    guild.categories = [NS(name="Gen pop"), NS(name="Yapping")]
+    guild.text_channels = [created[("text", "general")]]
+    guild.voice_channels = [created[("voice", "hangout")]]
+    guild.name = "Goon Squad"
+    assert sl.plan_layout(guild, TEMPLATE, "fresh") == []
+
+
+def test_duplicate_existing_channel_stops_preview():
+    guild = fake_guild()
+    guild.text_channels = [NS(name="general"), NS(name="general")]
+    with pytest.raises(ValueError, match="Multiple objects"):
+        sl.plan_layout(guild, TEMPLATE)
+
+
+def test_mapping_separates_guilds(tmp_path, monkeypatch):
+    monkeypatch.setattr(sl, "STATE_PATH", tmp_path / "guild_layouts.json")
+    sl.save_state(1, {"channels": {"general": 101}})
+    sl.save_state(2, {"channels": {"general": 202}})
+    assert sl.read_state() == {
+        "1": {"channels": {"general": 101}}, "2": {"channels": {"general": 202}},
+    }
+    assert sl.STATE_PATH.with_suffix(".json.bak").exists()
+
+
+@pytest.mark.asyncio
+async def test_apply_requires_same_admin_and_matching_preview(monkeypatch):
+    from cogs.server_setup_cog import ServerSetupCog
+
+    guild = fake_guild()
+    guild.id = 123
+    cog = ServerSetupCog(None)
+    monkeypatch.setattr(sl, "read_template", lambda: TEMPLATE)
+    monkeypatch.setattr(sl, "save_state", lambda *args: None)
+    admin = NS(guild=guild, author=NS(id=1), prefix="!", send=AsyncMock())
+    other = NS(guild=guild, author=NS(id=2), prefix="!", send=AsyncMock())
+    await cog.preview.callback(cog, admin, "fresh")
+    token = cog.pending[guild.id].token
+    await cog.apply.callback(cog, other, token)
+    guild.edit.assert_not_awaited()
+    guild.create_role.assert_not_awaited()
+    # An intervening change invalidates the original preview.
+    guild.roles.append(NS(name="Member", id=999))
+    await cog.apply.callback(cog, admin, token)
+    guild.edit.assert_not_awaited()
+    guild.create_role.assert_not_awaited()
+    assert "Preview again" in admin.send.call_args.args[0]

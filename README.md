@@ -223,3 +223,23 @@ This project is licensed under the [MIT License](LICENSE).
 Remember to keep all API keys secret. You are responsible for any usage costs
 or violations incurred while operating the bots.
 
+
+### Discord server setup (administrator only)
+
+Customize the desired server name, roles, channel names and categories in
+`config/server_template.json`, then start GoonBot.
+
+- `!setupserver preview fresh Goon Squad`: preview the complete starter layout
+  and a server rename. The server name is optional and defaults to the template.
+- `!setupserver preview existing`: preview missing roles, categories, and
+  channels without renaming anything.
+- `!setupserver apply <code>`: apply the exact preview within five minutes,
+  from the administrator who requested it.
+
+The setup never deletes or moves an existing channel, edits existing roles,
+or grants elevated permissions to new roles. A new bot-log channel is private;
+an existing log channel is not changed. The bot needs Manage Channels and
+Manage Roles for creation and Manage Server only for an explicitly confirmed
+rename. Review the preview before applying. On failure, it reports completed
+actions; a fresh preview safely resumes. Successful setup records server-specific
+channel IDs in `config/guild_layouts.json` (ignored by Git).

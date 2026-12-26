@@ -1,22 +1,8 @@
-import discord
 from discord.ext import commands, tasks
 
+from src.server_layout import configured_text_channel, read_template
+
 COG_VERSION = "1.5"
-
-# Server reference information for quick access
-SERVER_ROLES = [
-    "Server booster",
-    "Goons",
-    "Goonets",
-    "Royalty",
-]
-
-SERVER_CATEGORIES = {
-    "Intake": ["new-here"],
-    "Gen pop": ["non-gooning", "gooning"],
-    "Yapping": ["yapper's anonymous (voice)"],
-    "Royalty": ["me-n-bea", "the-baby-yap (voice)"],
-}
 
 
 class AnnouncementCog(commands.Cog):
@@ -24,25 +10,31 @@ class AnnouncementCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def cog_load(self):
         self.announcement_loop.start()
+
+    async def cog_unload(self):
+        self.announcement_loop.cancel()
 
     @tasks.loop(hours=12)
     async def announcement_loop(self):
-        guild = discord.utils.get(self.bot.guilds)
-        if not guild:
-            return
-        channel = discord.utils.get(guild.text_channels, name="gooning")
-        if channel:
-            await channel.send(
-                "Stay chaotic, Goons and Goonets! Check #non-gooning for chill chats."
-            )
+        await self.bot.wait_until_ready()
+        for guild in self.bot.guilds:
+            channel = configured_text_channel(guild, "gooning", "gooning")
+            if channel:
+                await channel.send(
+                    "Stay chaotic, Goons and Goonets! Check #non-gooning for chill chats."
+                )
 
     @commands.command(name="serverlayout")
     async def server_info(self, ctx):
         """Display configured server roles and categories."""
-        role_list = ", ".join(SERVER_ROLES)
+        template = read_template()
+        role_list = ", ".join(template["roles"])
         category_lines = [
-            f"{cat}: {', '.join(chs)}" for cat, chs in SERVER_CATEGORIES.items()
+            f"{cat}: {', '.join(ch['name'] for ch in chs)}"
+            for cat, chs in template["categories"].items()
         ]
         categories = "\n".join(category_lines)
         await ctx.send(f"**Roles**: {role_list}\n**Categories**:\n{categories}")

@@ -1,0 +1,25 @@
+{
+  "server_name": "Goon Squad",
+  "roles": ["Server booster", "Goons", "Goonets", "Royalty", "Member"],
+  "categories": {
+    "Intake": [
+      {"key": "welcome", "name": "new-here", "type": "text"}
+    ],
+    "Gen pop": [
+      {"key": "general", "name": "general", "type": "text"},
+      {"key": "non-gooning", "name": "non-gooning", "type": "text"},
+      {"key": "gooning", "name": "gooning", "type": "text"},
+      {"key": "starboard", "name": "starboard", "type": "text"}
+    ],
+    "Yapping": [
+      {"key": "yapping", "name": "yapper's anonymous", "type": "voice"}
+    ],
+    "Royalty": [
+      {"key": "royalty-chat", "name": "royalty-chat", "type": "text"},
+      {"key": "royalty-voice", "name": "the-baby-yap", "type": "voice"}
+    ],
+    "Bot management": [
+      {"key": "bot-logs", "name": "bot-logs", "type": "text", "private": true}
+    ]
+  }
+}
