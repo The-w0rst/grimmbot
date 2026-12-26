@@ -100,6 +100,16 @@ def unique_named(items, name):
     return matches[0] if matches else None
 
 
+def layout_role(guild, name):
+    # Discord creates a managed premium-subscriber role when a server is boosted.
+    # Prefer that canonical role over the old manually created template role.
+    if name.casefold() == "server booster":
+        booster = getattr(guild, "premium_subscriber_role", None)
+        if booster is not None:
+            return booster
+    return unique_named(guild.roles, name)
+
+
 def channel_items(guild, kind):
     if kind == "text":
         return guild.text_channels
@@ -212,16 +222,17 @@ def plan_layout(guild, template, mode="existing", name=None):
     for role in template["roles"]:
         if role == "Staff" and not managed:
             continue
-        if unique_named(guild.roles, role) is None:
+        if layout_role(guild, role) is None:
             changes.append(Change("staff-role" if managed and role == "Staff" else "role", role))
     if managed:
         staff = unique_named(guild.roles, "Staff")
-        ordinary = [unique_named(guild.roles, role) for role in template["roles"] if role != "Staff"]
+        ordinary_names = [role for role in template["roles"] if role.casefold() not in {"staff", "server booster"}]
+        ordinary = [unique_named(guild.roles, role) for role in ordinary_names]
         existing_ordinary = [role for role in ordinary if role is not None]
         if staff is None or any(role is None for role in ordinary) or any(role >= staff for role in existing_ordinary):
             if any(role >= guild.me.top_role for role in existing_ordinary) or (staff and staff >= guild.me.top_role):
                 raise ValueError("Move Goon's role above the template roles before managed setup.")
-            changes.append(Change("staff-position", "Staff", snapshot=tuple(template["roles"])))
+            changes.append(Change("staff-position", "Staff", snapshot=tuple(ordinary_names)))
     for category, channels in template["categories"].items():
         if unique_named(guild.categories, category) is None:
             changes.append(Change("category", category))
@@ -295,7 +306,7 @@ async def apply_layout(guild, plan, reason, completed):
             # Refresh roles after creation; gateway role positions can be stale.
             refreshed = await guild.fetch_roles()
             staff = unique_named(refreshed, "Staff")
-            ordinary = [unique_named(refreshed, name) for name in step.snapshot if name != "Staff"]
+            ordinary = [unique_named(refreshed, name) for name in step.snapshot]
             top = discord.utils.get(refreshed, id=guild.me.top_role.id)
             if staff is None or top is None or any(role is None for role in ordinary):
                 raise ValueError("Template roles unavailable; preview again.")
@@ -349,7 +360,7 @@ def capture_layout(guild, template, created=None):
     created = created or {}
     roles, channels = {}, {}
     for name in template["roles"]:
-        item = created.get(("role", name)) or unique_named(guild.roles, name)
+        item = created.get(("role", name)) or layout_role(guild, name)
         if item is not None:
             roles[name] = item.id
     for category, specs in template["categories"].items():
