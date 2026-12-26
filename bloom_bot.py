@@ -24,8 +24,8 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src import dj_preferences
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
-from src.server_layout import configured_text_channel
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.server_layout import public_announcement_channel
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -87,7 +87,7 @@ async def timed_compliments():
     guild = discord.utils.get(bot.guilds)
     if not guild:
         return
-    channel = configured_text_channel(guild, "general", "general")
+    channel = public_announcement_channel(guild)
     if channel is None:
         return
     await channel.send(embed=embed_msg(random.choice(BLOOM_COMPLIMENTS)))
@@ -756,6 +756,8 @@ async def on_message(message):
     if bot.get_cog("BloomCog") or not public_chatter_allowed(message):
         return
 
+    if await handle_work_safe_chatter(message, "bloom"):
+        return
     lowered = message.content.lower()
     for trigger, responses in keywords.items():
         if trigger in lowered:

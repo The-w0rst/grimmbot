@@ -1,5 +1,5 @@
-from src.server_layout import configured_text_channel
-from src.command_routing import public_chatter_allowed, random_chatter_owner
+from src.server_layout import public_announcement_channel
+from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.role_safety import safe_fun_role
 from src.custom_emoji import gift_emoji
@@ -288,7 +288,7 @@ class CurseCog(commands.Cog):
         chosen = random.choice(members)
         self.cursed_user_id = chosen.id
         self.cursed_user_name = chosen.display_name
-        channel = configured_text_channel(guild, "general", "general")
+        channel = public_announcement_channel(guild)
         if channel is None:
             return
         await channel.send(
@@ -307,7 +307,7 @@ class CurseCog(commands.Cog):
             return
         recipient = random.choice(members)
         gift = random.choice(self.gifts)
-        channel = configured_text_channel(guild, "general", "general")
+        channel = public_announcement_channel(guild)
         if channel is None:
             return
         if gift["positive"]:
@@ -380,6 +380,8 @@ class CurseCog(commands.Cog):
         if message.author == self.bot.user or message.author.bot:
             return
         if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+            return
+        if await handle_work_safe_chatter(message, "curse"):
             return
         lowered = message.content.lower()
         if message.author.id == self.cursed_user_id and random.random() < 0.2:

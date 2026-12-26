@@ -4,6 +4,7 @@ import ast
 import hashlib
 from functools import lru_cache
 import logging
+import random
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX_PERSONA = {'!': 'grimm', '*': 'bloom', '?': 'curse'}
@@ -124,3 +125,33 @@ def random_chatter_owner(message_id):
     if int.from_bytes(digest[:4], "big") % 10000 >= 1500:
         return None
     return ("grimm", "bloom", "curse")[int.from_bytes(digest[4:8], "big") % 3]
+
+
+WORK_SAFE_LINES = {
+    "grimm": ("The crypt is surprisingly peaceful today.", "Even the reaper needs a coffee break.", "Carry on, mortals."),
+    "bloom": ("Sending good vibes your way!", "Who's having a good day? I hope you are!", "Remember to stretch and drink water!"),
+    "curse": ("The sushi tax is due.", "I could be napping instead.", "Someone bring tuna. This is official cat business."),
+}
+
+
+def matches_channel(channel, key, name):
+    from src.server_layout import configured_text_channel
+    if getattr(channel, "name", "").casefold() == name:
+        return True
+    guild = getattr(channel, "guild", None)
+    if guild is None:
+        return False
+    target = configured_text_channel(guild, key, name)
+    return target is not None and target.id == channel.id
+
+
+async def handle_work_safe_chatter(message, persona):
+    """Keep member chat clean; reserve welcome and life-updates for their purpose."""
+    channel = message.channel
+    if matches_channel(channel, "welcome", "new-here") or matches_channel(channel, "starboard", "starboard"):
+        return True
+    if not matches_channel(channel, "non-gooning", "non-gooning"):
+        return False
+    if random_chatter_owner(message.id) == persona:
+        await message.channel.send(random.choice(WORK_SAFE_LINES[persona]))
+    return True

@@ -23,8 +23,8 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
-from src.server_layout import configured_text_channel
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.server_layout import public_announcement_channel
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -112,7 +112,7 @@ async def pick_daily_cursed():
     chosen = random.choice(members)
     cursed_user_id = chosen.id
     cursed_user_name = chosen.display_name
-    channel = configured_text_channel(guild, "general", "general")
+    channel = public_announcement_channel(guild)
     if channel is None:
         return
     await channel.send(
@@ -132,7 +132,7 @@ async def daily_gift():
         return
     recipient = random.choice(members)
     gift = random.choice(gifts)
-    channel = configured_text_channel(guild, "general", "general")
+    channel = public_announcement_channel(guild)
     if channel is None:
         return
     if gift["positive"]:
@@ -605,6 +605,8 @@ async def on_message(message):
         return
 
     if bot.get_cog("CurseCog") or not public_chatter_allowed(message):
+        return
+    if await handle_work_safe_chatter(message, "curse"):
         return
     lowered = message.content.lower()
 

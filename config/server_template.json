@@ -19,12 +19,6 @@
     ],
     "Gen pop": [
       {
-        "key": "general",
-        "name": "general",
-        "type": "text",
-        "access": "members"
-      },
-      {
         "key": "non-gooning",
         "name": "non-gooning",
         "type": "text",

@@ -1,5 +1,5 @@
-from src.server_layout import configured_text_channel
-from src.command_routing import public_chatter_allowed, random_chatter_owner
+from src.server_layout import public_announcement_channel
+from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.role_safety import safe_fun_role
 from src.custom_emoji import gift_emoji
@@ -283,7 +283,7 @@ class BloomCog(commands.Cog):
         positive = interactions >= 5
         choices = [g for g in self.gifts if g["positive"] == positive]
         gift = random.choice(choices)
-        channel = configured_text_channel(guild, "general", "general")
+        channel = public_announcement_channel(guild)
         if channel is None:
             return
         if positive:
@@ -340,6 +340,8 @@ class BloomCog(commands.Cog):
         if (await self.bot.get_context(message)).valid:
             return
         if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+            return
+        if await handle_work_safe_chatter(message, "bloom"):
             return
         lowered = message.content.lower()
         if "epic" in lowered:

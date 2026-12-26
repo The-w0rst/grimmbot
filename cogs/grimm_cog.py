@@ -1,4 +1,4 @@
-from src.server_layout import configured_text_channel
+from src.server_layout import public_announcement_channel
 from src.command_routing import public_chatter_allowed
 import discord
 from src.role_safety import safe_fun_role
@@ -128,7 +128,7 @@ class GrimmCog(commands.Cog):
         positive = interactions >= 5
         choices = [g for g in self.gifts if g["positive"] == positive]
         gift = random.choice(choices)
-        channel = configured_text_channel(guild, "general", "general")
+        channel = public_announcement_channel(guild)
         if channel is None:
             return
         if positive:

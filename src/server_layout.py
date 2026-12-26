@@ -382,3 +382,12 @@ def configured_text_channel(guild, key, fallback):
     except (OSError, ValueError):
         pass
     return discord.utils.get(guild.text_channels, name=fallback)
+
+
+def public_announcement_channel(guild):
+    """Unfiltered scheduled gifts belong only in Gooning (or legacy General)."""
+    for key in ("gooning", "general"):
+        channel = configured_text_channel(guild, key, key)
+        if channel is not None and channel.permissions_for(guild.me).send_messages:
+            return channel
+    return None

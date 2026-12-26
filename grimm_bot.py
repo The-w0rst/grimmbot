@@ -23,7 +23,7 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src import personality, squad_events
 import grimm_utils
 import random
@@ -654,6 +654,8 @@ async def on_message(message):
         return
 
     if not public_chatter_allowed(message):
+        return
+    if await handle_work_safe_chatter(message, "grimm"):
         return
     lowered = message.content.lower()
 

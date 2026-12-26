@@ -21,7 +21,15 @@ class StarboardCog(commands.Cog):
         if payload.message_id in self.starboard_cache:
             return
         channel = self.bot.get_channel(payload.channel_id)
+        # Life updates are public; only repost from the designated work-safe member channel.
+        if channel is None or getattr(channel, "guild", None) is None:
+            return
+        source = configured_text_channel(channel.guild, "non-gooning", "non-gooning")
+        if source is None or channel.id != source.id:
+            return
         message = await channel.fetch_message(payload.message_id)
+        if message.author.bot:
+            return
         if sum(
             1
             for r in message.reactions
