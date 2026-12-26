@@ -1,4 +1,5 @@
 import discord
+from src.role_safety import safe_fun_role
 from discord.ext import commands
 
 from src.server_layout import configured_text_channel
@@ -36,7 +37,7 @@ class WelcomeCog(commands.Cog):
     async def on_member_join(self, member: discord.Member):
         guild = member.guild
         role = discord.utils.get(guild.roles, name="Member")
-        if role:
+        if safe_fun_role(guild, role):
             await member.add_roles(role)
         channel = (
             configured_text_channel(guild, "welcome", "general")

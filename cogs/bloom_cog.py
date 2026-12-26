@@ -1,9 +1,8 @@
 import discord
+from src.role_safety import safe_fun_role
 from discord.ext import commands, tasks
 import random
 import os
-import yt_dlp
-import asyncio
 from bloom_bot import perform_drama, BLOOM_COMPLIMENTS
 from src.logger import log_message
 from config.settings import get_env_vars
@@ -298,10 +297,12 @@ class BloomCog(commands.Cog):
     async def apply_positive_effect(self, member: discord.Member):
         guild = member.guild
         role = discord.utils.get(guild.roles, name="Bloom's Blessing")
-        if role is None:
+        if role is None and guild.me.guild_permissions.manage_roles:
             role = await guild.create_role(
                 name="Bloom's Blessing", colour=discord.Colour.magenta()
             )
+        if not safe_fun_role(guild, role):
+            return
         try:
             await member.add_roles(role)
         except discord.Forbidden:
@@ -309,45 +310,16 @@ class BloomCog(commands.Cog):
 
     async def apply_negative_effect(self, member: discord.Member):
         role = discord.utils.get(member.guild.roles, name="Bloom's Blessing")
-        if role:
+        if safe_fun_role(member.guild, role):
             try:
                 await member.remove_roles(role)
             except discord.Forbidden:
                 pass
 
     async def handle_epic(self, message: discord.Message):
-        """Rant about EPIC and play the musical clip."""
-        rant = (
-            "EPIC is only the greatest musical ever! The songs, the drama, the thrills! "
-            "You HAVE to experience it!"
-        )
-        await message.channel.send(rant)
-        voice_state = message.author.voice
-        if voice_state is None or voice_state.channel is None:
-            await message.channel.send(
-                "Join a voice channel so we can jam to EPIC together!"
-            )
-            return
-        channel = voice_state.channel
+        """Playful text reaction without auto-joining voice or requesting audio."""
         await message.channel.send(
-            f"@everyone hop into {channel.mention} for an EPIC sing-along!"
-        )
-        voice = message.guild.voice_client
-        if voice is None:
-            voice = await channel.connect()
-        elif voice.channel != channel:
-            await voice.move_to(channel)
-        ydl_opts = {"format": "bestaudio", "quiet": True}
-
-        def _extract() -> dict:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                return ydl.extract_info(EPIC_VIDEO_URL, download=False)
-
-        info = await asyncio.to_thread(_extract)
-        audio_url = info["url"]
-        source = await discord.FFmpegOpusAudio.from_probe(audio_url)
-        voice.play(
-            source, after=lambda e: self.bot.loop.create_task(voice.disconnect())
+            "EPIC is the greatest musical ever! Use the DJ with your authorized local audio library to listen."
         )
 
     @commands.Cog.listener()

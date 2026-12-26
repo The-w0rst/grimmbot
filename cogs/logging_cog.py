@@ -30,7 +30,7 @@ class LoggingCog(commands.Cog):
         if message.guild:
             await self._log(
                 message.guild,
-                f"Message deleted in {message.channel}: {message.author.display_name}: {message.content}",
+                f"Message deleted in {message.channel}: {message.author.display_name} (content not retained)",
             )
 
     @commands.Cog.listener()
@@ -38,7 +38,7 @@ class LoggingCog(commands.Cog):
         if before.guild and before.content != after.content:
             await self._log(
                 before.guild,
-                f"Message edited in {before.channel}: {before.author.display_name}: {before.content} -> {after.content}",
+                f"Message edited in {before.channel}: {before.author.display_name} (content not retained)",
             )
 
 

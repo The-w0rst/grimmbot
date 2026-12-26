@@ -13,12 +13,12 @@ BASIC_FLAGS = (
 VOICE_FLAGS = ("connect", "speak", "use_voice_activation")
 MANAGEMENT_FLAGS = (
     "manage_messages", "moderate_members", "kick_members", "ban_members",
-    "manage_roles", "manage_channels", "manage_guild", "view_audit_log",
+    "manage_roles", "manage_channels", "manage_guild", "view_audit_log", "manage_nicknames",
 )
 PRESETS = {
     "basic": ("Basic chat", 379968),
     "voice": ("Chat + voice / DJ", 379968 | 36700160),
-    "managed": ("Full server management + voice", 379968 | 36700160 | 1099780071606),
+    "managed": ("Full server management + voice", 379968 | 36700160 | (1099780071606 | (1 << 27))),
     "administrator": ("Administrator (unrestricted Discord permissions)", 8),
 }
 MATRIX = [

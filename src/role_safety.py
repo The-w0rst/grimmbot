@@ -30,3 +30,11 @@ def target_allowed(guild, actor, member):
     if member.top_role >= guild.me.top_role:
         return False
     return actor.id == guild.owner_id or member.top_role < actor.top_role
+
+
+def safe_fun_role(guild, role):
+    """Playful role assignments never grant elevated permissions."""
+    return bool(
+        role and guild.me.guild_permissions.manage_roles
+        and role_allowed(guild, guild.me, role) and not privileged(role)
+    )

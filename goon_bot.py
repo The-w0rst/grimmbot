@@ -28,7 +28,8 @@ def launch_other_bots() -> None:
             logger.warning("%s missing", script)
             continue
         try:
-            proc = subprocess.Popen([sys.executable, str(path)])
+            bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
+            proc = subprocess.Popen([sys.executable, str(path)], env=bot_env)
             child_processes.append(proc)
             logger.info("Launched %s (PID %s)", script, proc.pid)
         except Exception as exc:
@@ -61,7 +62,7 @@ async def get_prefix(bot, message):
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("GOON_MEMBERS_INTENT", "false").lower() == "true"
-bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None)
+bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 

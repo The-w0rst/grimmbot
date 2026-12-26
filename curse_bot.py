@@ -11,6 +11,7 @@
 # Project repository: https://github.com/The-w0rst/grimmbot
 
 import discord
+from src.role_safety import safe_fun_role
 from discord.ext import commands, tasks
 import random
 import os
@@ -20,6 +21,8 @@ import datetime
 import logging
 from config.settings import load_config, get_env_vars
 from src.api_utils import ApiKeyCycle
+from src.ai_client import chat_completion
+from src.ai_budget import BudgetExceeded
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
@@ -69,7 +72,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("CURSE_MEMBERS_INTENT", "true").lower() == "true"
 intents.presences = True
-bot = commands.Bot(command_prefix="?", intents=intents, help_command=None)
+bot = commands.Bot(command_prefix="?", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -240,7 +243,7 @@ GRIMM_HELP = (
 
 BLOOM_HELP = (
     "**BloomBot** - prefix `*`\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <url>` and more."
+    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
 )
 
 # === Keywords ===
@@ -438,7 +441,7 @@ fent_bot_responses = [
 
 
 # === ChatGPT Integration ===
-async def chatgpt_reply(prompt: str) -> str:
+async def chatgpt_reply(prompt: str, context=None) -> str:
     """Return a response from OpenAI in Curse's snarky style.
 
     Update ``CURSE_OPENAI_MODEL`` or the ``model`` argument to switch
@@ -448,9 +451,9 @@ async def chatgpt_reply(prompt: str) -> str:
         return "ChatGPT features are disabled."
     if not any(CURSE_OPENAI_KEY):
         return "OpenAI key missing for Curse."
-    client = openai.AsyncOpenAI(api_key=OPENAI_KEY_CYCLE.next())
     try:
-        response = await client.chat.completions.create(
+        response = await chat_completion(
+            OPENAI_KEY_CYCLE.next(), context=context, bot=bot,
             model=CURSE_OPENAI_MODEL,
             messages=[
                 {
@@ -467,10 +470,12 @@ async def chatgpt_reply(prompt: str) -> str:
         )
         logger.info("OpenAI usage: %s tokens", response.usage.total_tokens)
         return response.choices[0].message.content.strip()
+    except BudgetExceeded as exc:
+        return str(exc)
     except openai.RateLimitError:
         return "OpenAI rate limit hit. Try again later."
     except Exception as exc:
-        logger.error("OpenAI error: %s", exc)
+        logger.error("OpenAI error: %s", type(exc).__name__)
         return "Problem contacting OpenAI."
 
 
@@ -552,7 +557,7 @@ async def menu(ctx):
 @bot.command(name="ask")
 async def ask(ctx, *, question: str):
     """Ask Curse a question via ChatGPT."""
-    reply = await chatgpt_reply(question)
+    reply = await chatgpt_reply(question, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 
@@ -807,10 +812,12 @@ async def pet(ctx):
             pass
         guild = ctx.guild
         role = discord.utils.get(guild.roles, name="Cursed")
-        if role is None:
+        if role is None and guild.me.guild_permissions.manage_roles:
             role = await guild.create_role(
                 name="Cursed", colour=discord.Colour.purple()
             )
+        if not safe_fun_role(guild, role):
+            return
         try:
             await ctx.author.add_roles(role)
         except discord.Forbidden:
@@ -843,7 +850,7 @@ async def judge(ctx, other: discord.Member, *, issue: str):
         f"User2 ({other.display_name}): {side2}\n"
         "Give your verdict in character as Curse."
     )
-    reply = await chatgpt_reply(prompt)
+    reply = await chatgpt_reply(prompt, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 

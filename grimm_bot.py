@@ -21,6 +21,8 @@ import datetime
 import logging
 from config.settings import load_config, get_env_vars
 from src.api_utils import ApiKeyCycle
+from src.ai_client import chat_completion
+from src.ai_budget import BudgetExceeded
 import grimm_utils
 import random
 import socketio
@@ -185,7 +187,7 @@ GRIMM_HELP = (
 
 BLOOM_HELP = (
     "**BloomBot** - prefix `*`\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <url>` and more."
+    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
 )
 
 CURSE_HELP = (
@@ -221,7 +223,7 @@ keywords = {
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("GRIMM_MEMBERS_INTENT", "false").lower() == "true"
-bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
+bot = commands.Bot(command_prefix="!", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -261,7 +263,7 @@ async def on_command_error(ctx, error):
 
 
 # === ChatGPT Integration ===
-async def chatgpt_reply(prompt: str) -> str:
+async def chatgpt_reply(prompt: str, context=None) -> str:
     """Return a response from OpenAI in Grimm's voice.
 
     Update ``GRIMM_OPENAI_MODEL`` in the environment or the ``model``
@@ -271,9 +273,9 @@ async def chatgpt_reply(prompt: str) -> str:
         return "ChatGPT features are disabled."
     if not any(GRIMM_OPENAI_KEY):
         return "OpenAI key missing for Grimm."
-    client = openai.AsyncOpenAI(api_key=OPENAI_KEY_CYCLE.next())
     try:
-        response = await client.chat.completions.create(
+        response = await chat_completion(
+            OPENAI_KEY_CYCLE.next(), context=context, bot=bot,
             model=GRIMM_OPENAI_MODEL,
             messages=[
                 {
@@ -290,10 +292,12 @@ async def chatgpt_reply(prompt: str) -> str:
         )
         logger.info("OpenAI usage: %s tokens", response.usage.total_tokens)
         return response.choices[0].message.content.strip()
+    except BudgetExceeded as exc:
+        return str(exc)
     except openai.RateLimitError:
         return "OpenAI rate limit hit. Try again later."
     except Exception as exc:  # Catch APIError and others
-        logger.error("OpenAI error: %s", exc)
+        logger.error("OpenAI error: %s", type(exc).__name__)
         return "Problem contacting OpenAI."
 
 
@@ -355,7 +359,7 @@ async def menu(ctx):
 @bot.command(name="ask")
 async def ask(ctx, *, question: str):
     """Ask Grimm a question via ChatGPT."""
-    reply = await chatgpt_reply(question)
+    reply = await chatgpt_reply(question, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 
@@ -610,7 +614,7 @@ async def judge(ctx, other: discord.Member, *, issue: str):
         f"User2 ({other.display_name}): {side2}\n"
         "Give your verdict in character as Grimm."
     )
-    reply = await chatgpt_reply(prompt)
+    reply = await chatgpt_reply(prompt, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 

@@ -10,7 +10,7 @@ GRIMM_HELP = (
 
 BLOOM_HELP = (
     "**BloomBot** (`*` prefix) - bubbly chaos.\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <url>` and more."
+    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
 )
 
 CURSE_HELP = (

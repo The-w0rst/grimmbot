@@ -46,3 +46,9 @@ config/dj_preferences.json
 
 # Installer virtual environment
 .venv/
+
+# Local API usage budgets and account watchdog state
+config/ai_usage.sqlite3*
+config/account_monitor_state.json
+
+config/ai_paused.flag

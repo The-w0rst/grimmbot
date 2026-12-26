@@ -282,3 +282,49 @@ The setup wizard also offers Basic, Voice/DJ, Managed Server, and explicit
 Administrator invite permission presets with a feature matrix. Enter a bot's
 public application ID to get an invite link for that choice. Check the actual
 granted permissions with `!permissions` once GoonBot is in Discord.
+
+### AI cost guardrails and optional independent watchdog
+
+Every AI request must pass the installation-wide persistent limiter before
+calling OpenAI. It enforces per-user, per-server, per-key, and shared daily
+request/token caps, does not automatically retry chargeable requests, and
+stores counts and key fingerprints rather than secrets or prompt text.
+
+Default limits are 3 requests/minute per user, 10 per server/key, 100 per UTC
+day across the installation, 25,000 global tokens and 15,000 per server.
+An additional estimated $1/day cap at a configurable assumed maximum of
+$50 per million tokens makes the effective default global allowance 20,000
+tokens. This is a conservative local estimate, **not a provider invoice or
+guaranteed dollar limit**. Provider pricing, reporting, and usage outside this
+installation may differ. Set project/key spending limits and alerts directly
+in the OpenAI Platform as well.
+
+Managers can run `!aiusage`. The bot application owner may pause all new AI
+requests with `!aipause` and explicitly resume with `!airesume`; regular bot
+commands keep working. Local high-usage warnings go privately to the affected
+guild owner, and global warnings to the installation's configured ADMIN_USER_ID.
+
+For organization-wide OpenAI API monitoring, run `python install.py --monitor`
+in a separate terminal (or `.venv/bin/python usage_monitor.py --watch`;
+Windows: `.venv\Scripts\python.exe usage_monitor.py --watch`). Enter the
+organization Admin key and the explicit account owner's Discord alert recipient
+and bot token in that separate process. They are not saved into setup.env.
+Alternatively supply the monitor-specific environment variables
+`OPENAI_MONITOR_ADMIN_KEY`, `DISCORD_MONITOR_TOKEN`, and
+`DISCORD_MONITOR_OWNER_ID` only to that process. Never share an organization
+Admin key with Discord bot processes. The watchdog checks reported organization
+text generation usage and costs, compares to recent historical patterns, and
+privately alerts about unusual use. Use `--dry-run` to see findings without
+sending DMs, `--watch` for periodic checks and optional `--pause-on-alert` to
+pause new local AI calls. It does not revoke keys, alter account settings, or
+claim to prove key theft. Reports can lag and do not include ChatGPT subscription
+usage. Review [OpenAI usage](https://platform.openai.com/usage) and revoke
+compromised keys in the Platform if necessary.
+
+Security defaults: AI outputs are text-only, no tools or shell execution;
+arbitrary external URL fetching is disabled (owner-only allowlisted HTTPS JSON
+requests are opt-in); image editing accepts Discord-hosted attachment URLs with
+size limits. Manual music and DJ playback use authorized local audio only.
+No voice recording/transcription is implemented, and edit/delete logs keep
+event metadata rather than message bodies. Playful roles continue to work but
+cannot carry privileged permissions.

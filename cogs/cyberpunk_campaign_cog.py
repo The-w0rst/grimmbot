@@ -1,27 +1,15 @@
 import os
 import random
-import openai
 from discord.ext import commands
 from src.api_utils import ApiKeyCycle
+from src.ai_client import chat_completion
+from src.ai_budget import BudgetExceeded
 
 COG_VERSION = "1.5"
 
 # Environment values are read from the parent process
 try:
-    OPENAI_KEY_CYCLE = ApiKeyCycle(
-        [
-            os.getenv("OPENAI_API_KEY"),
-            os.getenv("GRIMM_API_KEY_1"),
-            os.getenv("GRIMM_API_KEY_2"),
-            os.getenv("GRIMM_API_KEY_3"),
-            os.getenv("BLOOM_API_KEY_1"),
-            os.getenv("BLOOM_API_KEY_2"),
-            os.getenv("BLOOM_API_KEY_3"),
-            os.getenv("CURSE_API_KEY_1"),
-            os.getenv("CURSE_API_KEY_2"),
-            os.getenv("CURSE_API_KEY_3"),
-        ]
-    )
+    OPENAI_KEY_CYCLE = ApiKeyCycle([os.getenv("OPENAI_API_KEY")])
 except ValueError:
     OPENAI_KEY_CYCLE = None
 
@@ -307,14 +295,14 @@ class CyberpunkCampaignCog(commands.Cog):
             "interactions and keep replies brief."
         )
 
-    async def _chatgpt(self, session: dict | None, author: str, prompt: str) -> str:
+    async def _chatgpt(self, session: dict | None, author: str, prompt: str, context=None) -> str:
         try:
             api_key = OPENAI_KEY_CYCLE.next()
         except Exception:
             return "OpenAI API key not configured."
         try:
-            client = openai.AsyncOpenAI(api_key=api_key)
-            response = await client.chat.completions.create(
+            response = await chat_completion(
+                api_key, context=context, bot=self.bot,
                 model="gpt-3.5-turbo",
                 messages=[
                     {"role": "system", "content": self._system_prompt(author, session)},
@@ -324,10 +312,12 @@ class CyberpunkCampaignCog(commands.Cog):
                 temperature=0.8,
             )
             return response.choices[0].message.content.strip()
+        except BudgetExceeded as exc:
+            return str(exc)
         except Exception:
             return "Sorry, I couldn't reach ChatGPT."
 
-    async def _character_chat(self, character: str, author: str, prompt: str) -> str:
+    async def _character_chat(self, character: str, author: str, prompt: str, context=None) -> str:
         """Chat directly with a specific bot character."""
         try:
             api_key = OPENAI_KEY_CYCLE.next()
@@ -338,8 +328,8 @@ class CyberpunkCampaignCog(commands.Cog):
             f"You are speaking with {author}. Keep replies brief and in character."
         )
         try:
-            client = openai.AsyncOpenAI(api_key=api_key)
-            response = await client.chat.completions.create(
+            response = await chat_completion(
+                api_key, context=context, bot=self.bot,
                 model="gpt-3.5-turbo",
                 messages=[
                     {"role": "system", "content": system},
@@ -349,6 +339,8 @@ class CyberpunkCampaignCog(commands.Cog):
                 temperature=0.8,
             )
             return response.choices[0].message.content.strip()
+        except BudgetExceeded as exc:
+            return str(exc)
         except Exception:
             return "Sorry, I couldn't reach ChatGPT."
 
@@ -423,7 +415,7 @@ class CyberpunkCampaignCog(commands.Cog):
                 "Describe a short scene the party encounters next in Neon Goon City. "
                 "Include Grimm, Bloom and Curse reacting in character."
             )
-            reply = await self._chatgpt(session, ctx.author.display_name, prompt)
+            reply = await self._chatgpt(session, ctx.author.display_name, prompt, ctx)
             await ctx.send(reply)
         else:
             await ctx.send(random.choice(self.scenarios))
@@ -435,7 +427,7 @@ class CyberpunkCampaignCog(commands.Cog):
         if not session:
             await ctx.send("Start a campaign first with `!cyberstart`.")
             return
-        reply = await self._chatgpt(session, ctx.author.display_name, prompt)
+        reply = await self._chatgpt(session, ctx.author.display_name, prompt, ctx)
         await ctx.send(reply)
 
     @commands.command(name="cybertalk")
@@ -449,7 +441,7 @@ class CyberpunkCampaignCog(commands.Cog):
         if not session:
             await ctx.send("Start a campaign first with `!cyberstart`.")
             return
-        reply = await self._character_chat(char, ctx.author.display_name, prompt)
+        reply = await self._character_chat(char, ctx.author.display_name, prompt, ctx)
         await ctx.send(reply)
 
     @commands.command(name="cyberstatus")

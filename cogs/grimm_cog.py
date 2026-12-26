@@ -1,4 +1,5 @@
 import discord
+from src.role_safety import safe_fun_role
 from discord.ext import commands, tasks
 import random
 import os
@@ -135,10 +136,12 @@ class GrimmCog(commands.Cog):
     async def apply_positive_effect(self, member: discord.Member):
         guild = member.guild
         role = discord.utils.get(guild.roles, name="Grimm's Shield")
-        if role is None:
+        if role is None and guild.me.guild_permissions.manage_roles:
             role = await guild.create_role(
                 name="Grimm's Shield", colour=discord.Colour.dark_gray()
             )
+        if not safe_fun_role(guild, role):
+            return
         try:
             await member.add_roles(role)
         except discord.Forbidden:
@@ -146,7 +149,7 @@ class GrimmCog(commands.Cog):
 
     async def apply_negative_effect(self, member: discord.Member):
         role = discord.utils.get(member.guild.roles, name="Grimm's Shield")
-        if role:
+        if safe_fun_role(member.guild, role):
             try:
                 await member.remove_roles(role)
             except discord.Forbidden:

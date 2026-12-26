@@ -1,6 +1,5 @@
 import discord
 from discord.ext import commands
-import yt_dlp
 import asyncio
 import os
 import logging
@@ -32,13 +31,16 @@ class MusicCog(commands.Cog):
         if voice is None:
             return await ctx.author.voice.channel.connect()
         if voice.channel != ctx.author.voice.channel:
-            await voice.move_to(ctx.author.voice.channel)
+            await ctx.send("Join the bot's current voice channel first.")
+            return None
         return voice
 
     async def play_next(self, ctx):
         guild_id = ctx.guild.id
         voice = ctx.voice_client
         queue = self.queues.get(guild_id)
+        if not voice:
+            return
         if not queue:
             if voice and voice.is_connected():
                 await ctx.send("Queue ended.")
@@ -56,31 +58,25 @@ class MusicCog(commands.Cog):
         await ctx.send(f"Now playing: {next_track.get('title', 'unknown')}")
 
     @commands.command()
-    async def play(self, ctx, url: str):
-        """Queue a YouTube URL or playlist."""
+    @commands.guild_only()
+    @commands.cooldown(3, 60, commands.BucketType.user)
+    async def play(self, ctx, *, query: str):
+        """Queue an authorized local audio file by title or library-relative path."""
+        path = dj_preferences.resolve_track(query)
+        if path is None:
+            await ctx.send("Choose an exact title from the authorized localtracks/dj library. External URLs are disabled.")
+            return
         voice = await self.ensure_voice(ctx)
         if not voice:
             return
-
         guild_id = ctx.guild.id
         queue = self.queues.setdefault(guild_id, [])
-        ydl_opts = {"format": "bestaudio", "quiet": True}
-
-        def _extract() -> dict:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                return ydl.extract_info(url, download=False)
-
-        info = await asyncio.to_thread(_extract)
-
-        if "entries" in info:
-            for entry in info["entries"]:
-                queue.append({"url": entry["url"], "title": entry.get("title")})
-            await ctx.send(f"Added {len(info['entries'])} songs to the queue.")
-        else:
-            queue.append({"url": info["url"], "title": info.get("title")})
-            await ctx.send(f"Queued: {info.get('title', 'unknown')}")
-
-        if not voice.is_playing():
+        if len(queue) >= 40:
+            await ctx.send("The queue is full. Wait for some tracks to finish.")
+            return
+        queue.append({"url": str(path), "title": path.stem})
+        await ctx.send(f"Queued: {path.stem}")
+        if not voice.is_playing() and not voice.is_paused():
             await self.play_next(ctx)
 
     @commands.command()
@@ -135,6 +131,9 @@ class MusicCog(commands.Cog):
         if dj and dj.active(ctx.guild.id):
             await ctx.send("Use the DJ skip command while the resident DJ is active.")
             return
+        if not ctx.author.voice or not ctx.voice_client or ctx.author.voice.channel != ctx.voice_client.channel:
+            await ctx.send("Join the bot's voice channel first.")
+            return
         if ctx.voice_client and ctx.voice_client.is_playing():
             # The audio callback advances the queue; don't race it here.
             ctx.voice_client.stop()
@@ -160,6 +159,9 @@ class MusicCog(commands.Cog):
         dj = self.bot.get_cog("DJCog")
         if dj and dj.active(ctx.guild.id):
             await ctx.send("Use the DJ stop command while the resident DJ is active.")
+            return
+        if ctx.voice_client and (not ctx.author.voice or ctx.author.voice.channel != ctx.voice_client.channel):
+            await ctx.send("Join the bot's voice channel first.")
             return
         self.queues.pop(ctx.guild.id, None)
         if ctx.voice_client:

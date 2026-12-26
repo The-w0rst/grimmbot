@@ -1,4 +1,5 @@
 import discord
+from src.role_safety import safe_fun_role
 from discord.ext import commands, tasks
 import random
 import os
@@ -469,10 +470,12 @@ class CurseCog(commands.Cog):
                 pass
             guild = ctx.guild
             role = discord.utils.get(guild.roles, name="Cursed")
-            if role is None:
+            if role is None and guild.me.guild_permissions.manage_roles:
                 role = await guild.create_role(
                     name="Cursed", colour=discord.Colour.purple()
                 )
+            if not safe_fun_role(guild, role):
+                return
             try:
                 await ctx.author.add_roles(role)
             except discord.Forbidden:

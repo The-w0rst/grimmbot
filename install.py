@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal, InvalidOperation
 from getpass import getpass, GetPassWarning
 from importlib import metadata
 import os
@@ -79,7 +80,7 @@ def welcome():
             color("GRIMM   !   The guardian of the goons", "teal"),
             color("BLOOM   *   Sunshine with a scythe", "orange"),
             color("CURSE   ?   Small cat. Big problems.", "red"),
-            "Five guided steps. No secret values on screen.",
+            "Curse here. Five steps, minimal chaos, no exposed keys.",
         ],
     )
 
@@ -225,6 +226,7 @@ def invite_links(values, required):
             print(f"  {base}: {invite_url(app_id, preset)}")
     print("  If you skipped app IDs, generate invites from the Discord Developer Portal.")
     print("  Once GoonBot is online, run !permissions to check what's actually enabled.")
+    print("  Optional organization watchdog: open a separate terminal and run install.py --monitor.")
 
 
 def ask_value(label, default="", required=False, secret=False, numeric=False):
@@ -250,6 +252,40 @@ def secret_status(value):
     return color("CONFIGURED", "green") if value else color("NOT SET", "muted")
 
 
+def configure_budget(values):
+    panel("AI COST SAFETY", [
+        "Limits are shared by every bot and API key on this installation.",
+        "Default: 100 requests/day and up to 25,000 reserved/reported tokens/day.",
+        "An estimated $1/day at a configured $50/million-token cost ceiling.",
+        "Actual provider pricing may differ; set provider-side limits as well.",
+    ])
+    if not ask_yes("Customize the shared AI budget?", False):
+        return
+    for key, label, default in (
+        ("AI_DAILY_REQUESTS", "Maximum requests per UTC day", "100"),
+        ("AI_DAILY_TOKENS", "Maximum tokens per UTC day", "25000"),
+        ("AI_USER_MINUTE", "Requests per user per minute", "3"),
+        ("AI_GUILD_MINUTE", "Requests per server per minute", "10"),
+        ("AI_GUILD_DAILY_TOKENS", "Tokens per server per UTC day", "15000"),
+    ):
+        values[key] = ask_value(label, values.get(key, default), numeric=True)
+    for key, label, default in (
+        ("AI_ESTIMATED_DAILY_USD", "Estimated shared daily cost ceiling (USD; 0 disables)", "1.00"),
+        ("AI_USD_PER_MILLION_CEILING", "Assumed maximum cost per million tokens (USD)", "50"),
+    ):
+        while True:
+            answer = ask_value(label, values.get(key, default))
+            try:
+                value = Decimal(answer)
+                if not value.is_finite() or value < 0 or (key.endswith("CEILING") and value == 0):
+                    raise ValueError
+            except (InvalidOperation, ValueError):
+                status("Enter a valid non-negative amount (positive for token pricing).", False)
+                continue
+            values[key] = str(value)
+            break
+
+
 def summary(values, profile, required, preview=False):
     lines = [f"Profile: {profile}"]
     preset = values.get("DISCORD_PERMISSION_PRESET")
@@ -265,6 +301,8 @@ def summary(values, profile, required, preview=False):
     if "DISCORD_TOKEN" in required:
         lines.append(f"Goon      Discord: {secret_status(values.get('DISCORD_TOKEN'))}")
     spotify = bool(values.get("SPOTIFY_CLIENT_ID") and values.get("SPOTIFY_CLIENT_SECRET"))
+    lines.append(f"AI daily request cap: {values.get('AI_DAILY_REQUESTS', '100')}")
+    lines.append(f"AI estimated daily USD ceiling: {values.get('AI_ESTIMATED_DAILY_USD', '1.00')}")
     if "DISCORD_TOKEN" in required:
         lines.append(f"Shared OpenAI key: {secret_status(values.get('OPENAI_API_KEY'))}")
     lines.extend([
@@ -308,8 +346,14 @@ def configure_env(required=None, profile="Full squad", preset=None):
         for field in required:
             base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
             values[f"{base}_MEMBERS_INTENT"] = str(members).lower()
-    print("  Discord Developer Portal: https://discord.com/developers/applications")
-    print("  Enable Message Content; member moderation may also need Server Members Intent.")
+    panel("CONNECT DISCORD | FOUR SIMPLE STEPS", [
+        "1. Open https://discord.com/developers/applications",
+        "2. Create a separate application for each selected bot.",
+        "3. In Bot, copy the bot token privately; enable Message Content Intent.",
+        "   Enable Server Members Intent only if you want member events.",
+        "4. In General Information, copy the public Application ID.",
+        "   This wizard will print invitation links after you confirm setup.",
+    ])
     print("  Existing secrets stay hidden. Type - to clear an optional field.")
     for key, name, shade, prefix in PERSONAS:
         token_key = f"{key}_DISCORD_TOKEN"
@@ -341,6 +385,12 @@ def configure_env(required=None, profile="Full squad", preset=None):
             )
         if ask_yes("Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))):
             values["OPENAI_API_KEY"] = ask_value("Shared OpenAI key", values.get("OPENAI_API_KEY", ""), secret=True)
+    if values.get("OPENAI_API_KEY") or any(
+        values.get(f"{key}_GPT_ENABLED", "").lower() == "true"
+        and any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+        for key, *_ in PERSONAS
+    ):
+        configure_budget(values)
     print()
     panel("OPTIONAL INTEGRATIONS", [
         "No integrations are required for basic Discord commands.",
@@ -405,14 +455,16 @@ def choose_bot(config=None):
     _, script, _ = available[choice]
     status(f"Starting {script}. Press Ctrl+C to stop.")
     if choice == "4":
-        process = subprocess.Popen([sys.executable, script], cwd=ROOT)
+        bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
+        process = subprocess.Popen([sys.executable, script], cwd=ROOT, env=bot_env)
         try:
             process.wait()
         except KeyboardInterrupt:
             process.terminate()
             process.wait()
     else:
-        subprocess.call([sys.executable, script], cwd=ROOT)
+        bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
+        subprocess.call([sys.executable, script], cwd=ROOT, env=bot_env)
 
 
 def preview():
@@ -422,17 +474,29 @@ def preview():
     step(2, "DEPENDENCIES", "Install or verify the pinned packages.")
     status("Discord, optional voice support and API dependencies (example)")
     step(3, "CONFIGURE", "Choose your squad and enter only the keys you need.")
+    panel("01  CHOOSE YOUR SQUAD", [
+        "1  Full squad | 2  Grimm | 3  Bloom | 4  Curse"
+    ])
+    panel("DISCORD ACCESS", [
+        "1 Basic | 2 Voice/DJ | 3 Managed | 4 Administrator",
+        *[f"{feature}: {access}" for feature, access in MATRIX],
+        "Administrator requires a separate confirmation.",
+    ])
     panel("GRIMM   !", ["Discord bot token: [hidden]", "AI replies: optional"], "teal")
     panel("BLOOM   *", ["Discord bot token: [hidden]", "AI replies: optional"], "orange")
     panel("CURSE   ?", ["Discord bot token: [hidden]", "AI replies: optional"], "red")
-    panel("DISCORD ACCESS", [f"{feature}: {access}" for feature, access in MATRIX])
+    panel("AI COST SAFETY", [
+        "Shared daily budget: 100 requests / up to 25,000 tokens",
+        "Estimated $1 daily ceiling (configurable)",
+        "Independent account watchdog: optional",
+    ])
     values = {key: "preview" for key in REQUIRED_VARS}
     values["DISCORD_PERMISSION_PRESET"] = "managed"
     step(4, "REVIEW", "See the masked configuration before saving.")
     summary(values, "Full squad", REQUIRED_VARS, preview=True)
     step(5, "LAUNCH", "Choose a bot, the full squad, or exit.")
     panel("READY", ["1 Grimm   2 Bloom   3 Curse   4 Full squad   0 Exit"])
-    print("This is a read-only preview. No credentials or files were changed.")
+    print("Curse: That was painless. This is a preview; no files changed.")
 
 
 def main():
@@ -440,6 +504,7 @@ def main():
     parser = argparse.ArgumentParser(description="Configure your Goon Squad Discord bots.")
     parser.add_argument("--configure-only", action="store_true", help="Save setup and exit without launching.")
     parser.add_argument("--preview", action="store_true", help="Show the wizard without changing files.")
+    parser.add_argument("--monitor", action="store_true", help="Start the independent API-account watchdog, not the bots.")
     parser.add_argument("--no-color", action="store_true", help="Disable terminal colors.")
     parser.add_argument("--skip-deps", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -453,6 +518,11 @@ def main():
     if args.preview:
         preview()
         return 0
+    if args.monitor:
+        python = environment_python()
+        interpreter = str(python) if python.exists() else sys.executable
+        print("Starting independent organization monitor. Its Admin key is never written to setup.env.")
+        return subprocess.call([interpreter, str(ROOT / "usage_monitor.py"), "--watch"], cwd=ROOT)
     os.chdir(ROOT)
     welcome()
     try:

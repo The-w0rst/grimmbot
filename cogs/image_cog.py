@@ -1,44 +1,59 @@
+import asyncio
 import io
-import requests
 from PIL import Image, ImageDraw, ImageFont
 import discord
 from discord.ext import commands
+from src.safe_fetch import fetch
 
-COG_VERSION = "1.0"
+COG_VERSION = "2.0"
+CDN_HOSTS = {"cdn.discordapp.com", "media.discordapp.net"}
+MAX_PIXELS = 16_000_000
+
+
+def make_image(url, text=None):
+    data = fetch(url, CDN_HOSTS, 8 * 1024 * 1024)
+    with Image.open(io.BytesIO(data)) as source:
+        if source.width * source.height > MAX_PIXELS:
+            raise ValueError("Image dimensions exceed the limit.")
+        image = source.convert("RGB")
+    if text is None:
+        image = Image.eval(image, lambda x: 255 - x)
+    else:
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("arial.ttf", 20)
+        except Exception:
+            font = ImageFont.load_default()
+        draw.text((10, 10), text[:500], fill="white", font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    buffer.seek(0)
+    return buffer
 
 
 class ImageCog(commands.Cog):
-    """Basic image editing commands."""
+    """Image editing from Discord-hosted attachments only."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
     @commands.command()
+    @commands.cooldown(2, 60, commands.BucketType.user)
     async def caption(self, ctx, url: str, *, text: str):
-        """Add a caption to an image URL."""
-        resp = requests.get(url, timeout=10)
-        img = Image.open(io.BytesIO(resp.content))
-        draw = ImageDraw.Draw(img)
         try:
-            font = ImageFont.truetype("arial.ttf", 20)
+            buffer = await asyncio.to_thread(make_image, url, text)
+            await ctx.send(file=discord.File(buffer, filename="caption.png"))
         except Exception:
-            font = ImageFont.load_default()
-        draw.text((10, 10), text, fill="white", font=font)
-        buffer = io.BytesIO()
-        img.save(buffer, format="PNG")
-        buffer.seek(0)
-        await ctx.send(file=discord.File(buffer, filename="caption.png"))
+            await ctx.send("Upload an image to Discord and provide its attachment URL, within the size limit.")
 
     @commands.command()
+    @commands.cooldown(2, 60, commands.BucketType.user)
     async def invert(self, ctx, url: str):
-        """Invert an image from a URL."""
-        resp = requests.get(url, timeout=10)
-        img = Image.open(io.BytesIO(resp.content))
-        inv = Image.eval(img, lambda x: 255 - x)
-        buffer = io.BytesIO()
-        inv.save(buffer, format="PNG")
-        buffer.seek(0)
-        await ctx.send(file=discord.File(buffer, filename="invert.png"))
+        try:
+            buffer = await asyncio.to_thread(make_image, url)
+            await ctx.send(file=discord.File(buffer, filename="invert.png"))
+        except Exception:
+            await ctx.send("Upload an image to Discord and provide its attachment URL, within the size limit.")
 
 
 async def setup(bot: commands.Bot):

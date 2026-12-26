@@ -1,26 +1,14 @@
 import os
-import openai
 from discord.ext import commands
 from src.api_utils import ApiKeyCycle
+from src.ai_client import chat_completion
+from src.ai_budget import BudgetExceeded
 
 COG_VERSION = "1.5"
 
 # Environment values are read from the parent process
 try:
-    OPENAI_KEY_CYCLE = ApiKeyCycle(
-        [
-            os.getenv("OPENAI_API_KEY"),
-            os.getenv("GRIMM_API_KEY_1"),
-            os.getenv("GRIMM_API_KEY_2"),
-            os.getenv("GRIMM_API_KEY_3"),
-            os.getenv("BLOOM_API_KEY_1"),
-            os.getenv("BLOOM_API_KEY_2"),
-            os.getenv("BLOOM_API_KEY_3"),
-            os.getenv("CURSE_API_KEY_1"),
-            os.getenv("CURSE_API_KEY_2"),
-            os.getenv("CURSE_API_KEY_3"),
-        ]
-    )
+    OPENAI_KEY_CYCLE = ApiKeyCycle([os.getenv("OPENAI_API_KEY")])
 except ValueError:
     OPENAI_KEY_CYCLE = None
 
@@ -43,14 +31,14 @@ class GPTCog(commands.Cog):
             name, f"You are {name}, a helpful member of the Goon Squad."
         )
 
-    async def _chatgpt(self, prompt: str) -> str:
+    async def _chatgpt(self, prompt: str, context=None) -> str:
         try:
             api_key = OPENAI_KEY_CYCLE.next()
         except Exception:
             return "OpenAI API key not configured."
         try:
-            client = openai.AsyncOpenAI(api_key=api_key)
-            response = await client.chat.completions.create(
+            response = await chat_completion(
+                api_key, context=context, bot=self.bot,
                 model="gpt-3.5-turbo",
                 messages=[
                     {"role": "system", "content": self._system_prompt()},
@@ -60,13 +48,15 @@ class GPTCog(commands.Cog):
                 temperature=0.8,
             )
             return response.choices[0].message.content.strip()
+        except BudgetExceeded as exc:
+            return str(exc)
         except Exception:
             return "Sorry, I couldn't reach ChatGPT."
 
     @commands.command(name="chat")
     async def chat(self, ctx, *, prompt: str):
         """Chat with the bot using ChatGPT."""
-        reply = await self._chatgpt(prompt)
+        reply = await self._chatgpt(prompt, ctx)
         await ctx.send(reply)
 
     @commands.Cog.listener()
@@ -76,7 +66,7 @@ class GPTCog(commands.Cog):
         prompt = message.content.replace(self.bot.user.mention, "").strip()
         if not prompt:
             return
-        reply = await self._chatgpt(prompt)
+        reply = await self._chatgpt(prompt, message)
         await message.channel.send(reply)
 
 

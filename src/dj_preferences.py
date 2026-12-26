@@ -95,3 +95,14 @@ def recommend(paths, data, root=None, rng=random):
     pool = [p for p in paths if track_key(p, root) not in data["recent"][-2:]]
     pool = pool or paths
     return rng.choices(pool, weights=[weight(track_key(p, root), data) for p in pool], k=1)[0]
+
+
+def resolve_track(query, root=None):
+    """Resolve an exact local path or unique title. Never accept URLs or absolute paths."""
+    if "://" in query or Path(query).is_absolute() or ".." in Path(query).parts:
+        return None
+    value = query.strip().casefold()
+    matches = [track for track in tracks(root) if value in {
+        track_key(track, root).casefold(), track.stem.casefold()
+    }]
+    return matches[0] if len(matches) == 1 else None

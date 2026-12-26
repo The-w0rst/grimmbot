@@ -100,3 +100,33 @@ is optional and requires explicit confirmation. Discord role hierarchy,
 the requesting user's own permissions, separately enabled privileged intents,
 FFmpeg, and API credentials still govern the actual features. Run
 `!permissions` after inviting GoonBot to see real granted permissions and intents.
+
+### Discord connection checklist
+
+1. Create your Discord test server. Open the [Developer Portal](https://discord.com/developers/applications)
+   in your own browser, and create one application per selected bot (four for
+   the full squad).
+2. In each application, open **Bot** and enable **Message Content Intent**.
+   Enable **Server Members Intent** if you want member joins, departures and
+   member-driven features; confirm the same choice in the installer.
+3. Under **Bot**, copy the private token (or reset it if you need a new one).
+   Enter it only into the matching hidden installer prompt. Under **General
+   Information**, copy the public Application ID for the invite-link prompt.
+4. Confirm the permission preset and masked configuration. Open each printed
+   URL yourself, select your test server and review the requested permissions.
+5. Launch the full squad. Put the bot roles above any ordinary roles they need
+   to assign, but below protected staff roles. Check `!permissions`, then use
+   `!setupserver preview fresh Goon Squad` and approve the exact preview.
+
+Usage caps are shared across all bot processes and default to conservative daily
+and per-minute limits. You can change them during setup or in config/setup.env.
+The USD estimate is not a provider bill. Set provider-side key limits too.
+
+For optional account-wide anomaly monitoring, run `python install.py --monitor`
+in a **separate** terminal after installation, or run usage_monitor.py --watch
+with the venv Python. The monitor prompts for its own organization Admin key,
+Discord alert token, and explicit owner user ID without saving those credentials
+into the bots' configuration. It watches reported OpenAI Platform usage/costs,
+not your ChatGPT subscription. Use --dry-run via usage_monitor.py to check
+without DMing, and --pause-on-alert only if you want automatic local AI pause.
+No voice recordings or transcripts are made.

@@ -21,8 +21,10 @@ import datetime
 import logging
 from config.settings import load_config, get_env_vars
 from src.api_utils import ApiKeyCycle
+from src import dj_preferences
+from src.ai_client import chat_completion
+from src.ai_budget import BudgetExceeded
 from pathlib import Path
-import yt_dlp
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
 
@@ -70,7 +72,7 @@ def check_required() -> None:
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("BLOOM_MEMBERS_INTENT", "false").lower() == "true"
-bot = commands.Bot(command_prefix="*", intents=intents, help_command=None)
+bot = commands.Bot(command_prefix="*", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -260,7 +262,7 @@ BLOOM_COMPLIMENTS = [
 # Short help message used by the help commands
 BLOOM_HELP = (
     "**BloomBot** - prefix `*`\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <url>` and more.\n"
+    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more.\n"
     "Use `*helpall` to see help for every goon."
 )
 
@@ -593,7 +595,7 @@ interactions = [
 
 
 # === ChatGPT Integration ===
-async def chatgpt_reply(prompt: str) -> str:
+async def chatgpt_reply(prompt: str, context=None) -> str:
     """Return a response from OpenAI in Bloom's bubbly voice.
 
     Change ``BLOOM_OPENAI_MODEL`` in the environment or below to use
@@ -603,9 +605,9 @@ async def chatgpt_reply(prompt: str) -> str:
         return "ChatGPT features are disabled."
     if not any(BLOOM_OPENAI_KEY):
         return "OpenAI key missing for Bloom."
-    client = openai.AsyncOpenAI(api_key=OPENAI_KEY_CYCLE.next())
     try:
-        response = await client.chat.completions.create(
+        response = await chat_completion(
+            OPENAI_KEY_CYCLE.next(), context=context, bot=bot,
             model=BLOOM_OPENAI_MODEL,
             messages=[
                 {
@@ -622,10 +624,12 @@ async def chatgpt_reply(prompt: str) -> str:
         )
         logger.info("OpenAI usage: %s tokens", response.usage.total_tokens)
         return response.choices[0].message.content.strip()
+    except BudgetExceeded as exc:
+        return str(exc)
     except openai.RateLimitError:
         return "OpenAI rate limit hit. Try again later."
     except Exception as exc:
-        logger.error("OpenAI error: %s", exc)
+        logger.error("OpenAI error: %s", type(exc).__name__)
         return "Problem contacting OpenAI."
 
 
@@ -705,7 +709,7 @@ async def menu(ctx):
 @bot.command(name="ask")
 async def ask(ctx, *, question: str):
     """Ask Bloom a question via ChatGPT."""
-    reply = await chatgpt_reply(question)
+    reply = await chatgpt_reply(question, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 
@@ -833,33 +837,33 @@ async def drama(ctx, *, song: str | None = None):
 
 
 @bot.command()
-async def play(ctx, url: str):
-    """Stream audio from a YouTube URL into your voice channel."""
-    if ctx.author.voice is None or ctx.author.voice.channel is None:
+@commands.guild_only()
+@commands.cooldown(3, 60, commands.BucketType.user)
+async def play(ctx, *, query: str):
+    """Play a track supplied in the authorized local audio library."""
+    path = dj_preferences.resolve_track(query)
+    if path is None:
+        await ctx.send("Choose an exact title from localtracks/dj. External URLs are disabled.")
+        return
+    if not ctx.author.voice or not ctx.author.voice.channel:
         await ctx.send("Join a voice channel first.")
         return
     voice = ctx.voice_client
     if voice is None:
         voice = await ctx.author.voice.channel.connect()
-    elif voice.channel != ctx.author.voice.channel:
-        await voice.move_to(ctx.author.voice.channel)
-    ydl_opts = {"format": "bestaudio", "quiet": True}
-
-    def _extract() -> dict:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            return ydl.extract_info(url, download=False)
-
-    info = await asyncio.to_thread(_extract)
-    audio_url = info["url"]
-    source = await discord.FFmpegOpusAudio.from_probe(audio_url)
+    if voice.channel != ctx.author.voice.channel or voice.is_playing() or voice.is_paused():
+        await ctx.send("I'm busy in a voice session. Join my current channel or wait.")
+        return
+    source = await discord.FFmpegOpusAudio.from_probe(str(path))
     voice.play(source)
-    await ctx.send(f"Now playing: {info.get('title', 'unknown')}")
+    dj_preferences.record_title(ctx.guild.id, path.stem)
+    await ctx.send(f"Now playing: {path.stem}")
 
 
 @bot.command()
 async def stop(ctx):
     """Stop playback and disconnect."""
-    if ctx.voice_client:
+    if ctx.voice_client and ctx.author.voice and ctx.author.voice.channel == ctx.voice_client.channel:
         await ctx.voice_client.disconnect()
         await ctx.send("Disconnected.")
 
@@ -962,7 +966,7 @@ async def judge(ctx, other: discord.Member, *, issue: str):
         f"User2 ({other.display_name}): {side2}\n"
         "Give your verdict in character as Bloom."
     )
-    reply = await chatgpt_reply(prompt)
+    reply = await chatgpt_reply(prompt, ctx)
     for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
         await ctx.send(chunk)
 

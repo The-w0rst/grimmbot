@@ -35,7 +35,10 @@ def test_install_all_starts_only_supervisor(monkeypatch):
     (gpt_cog, "GPTCog"),
     (cyberpunk_campaign_cog, "CyberpunkCampaignCog"),
 ])
-async def test_gpt_uses_async_sdk(monkeypatch, module, classname):
+async def test_gpt_uses_async_sdk(monkeypatch, tmp_path, module, classname):
+    from src import ai_budget, ai_client
+    monkeypatch.setattr(ai_budget, "DB_PATH", tmp_path / "usage.sqlite3")
+    monkeypatch.setattr(ai_budget, "PAUSE_PATH", tmp_path / "paused")
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.default())
     cog = getattr(module, classname)(bot)
     monkeypatch.setattr(module, "OPENAI_KEY_CYCLE", ApiKeyCycle(["test-key"]))
@@ -44,7 +47,7 @@ async def test_gpt_uses_async_sdk(monkeypatch, module, classname):
     )
     client = MagicMock()
     client.chat.completions.create = AsyncMock(return_value=completed)
-    monkeypatch.setattr(module.openai, "AsyncOpenAI", MagicMock(return_value=client))
+    monkeypatch.setattr(ai_client.openai, "AsyncOpenAI", MagicMock(return_value=client))
     if module is gpt_cog:
         response = await cog._chatgpt("hello")
     else:
