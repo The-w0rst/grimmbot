@@ -1,3 +1,5 @@
+from src.server_layout import configured_text_channel
+from src.command_routing import public_chatter_allowed, random_chatter_owner
 import discord
 from src.role_safety import safe_fun_role
 from src.custom_emoji import gift_emoji
@@ -271,6 +273,10 @@ class CurseCog(commands.Cog):
         self.daily_gift.start()
 
     # Run the daily curse at noon local time
+    async def cog_unload(self):
+        self.pick_daily_cursed.cancel()
+        self.daily_gift.cancel()
+
     @tasks.loop(time=datetime.time(hour=12))
     async def pick_daily_cursed(self):
         guild = discord.utils.get(self.bot.guilds)
@@ -282,10 +288,9 @@ class CurseCog(commands.Cog):
         chosen = random.choice(members)
         self.cursed_user_id = chosen.id
         self.cursed_user_name = chosen.display_name
-        channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
-        )
+        channel = configured_text_channel(guild, "general", "general")
+        if channel is None:
+            return
         await channel.send(
             f"😼 A new curse has been cast... {self.cursed_user_name} is now cursed for 24 hours."
         )
@@ -302,10 +307,9 @@ class CurseCog(commands.Cog):
             return
         recipient = random.choice(members)
         gift = random.choice(self.gifts)
-        channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
-        )
+        channel = configured_text_channel(guild, "general", "general")
+        if channel is None:
+            return
         if gift["positive"]:
             line = random.choice(self.positive_gift_responses)
         else:
@@ -371,6 +375,8 @@ class CurseCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message):
+        if not public_chatter_allowed(message):
+            return
         if message.author == self.bot.user or message.author.bot:
             return
         if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
@@ -385,6 +391,14 @@ class CurseCog(commands.Cog):
             if trigger in lowered:
                 await message.channel.send(random.choice(responses))
                 return
+        if random_chatter_owner(message.id) == "curse":
+            await message.channel.send(random.choice([
+                "The sushi tax is due.",
+                "I knocked something off the counter. You saw nothing.",
+                "I have reviewed the vibes. Unacceptable. Continue.",
+                "I could be napping instead.",
+                "Someone bring tuna. This is official cat business.",
+            ]))
 
     @commands.command()
     @commands.has_permissions(administrator=True)

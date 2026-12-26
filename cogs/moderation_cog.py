@@ -93,10 +93,9 @@ class ModerationCog(commands.Cog):
         if (message.channel.permissions_for(message.guild.me).manage_messages
                 and any(word in message.content.lower() for word in self.blacklist)):
             await message.delete()
-            await message.channel.send(
-                f"{message.author.mention} watch your language!",
-                delete_after=5,
-            )
+            log_action(f"Automated moderation of member {message.author.id}", message.guild.id)
+            if not getattr(self.bot, "is_squad_supervisor", False):
+                await message.channel.send(f"{message.author.mention} watch your language!", delete_after=5)
 
 
 async def setup(bot: commands.Bot):

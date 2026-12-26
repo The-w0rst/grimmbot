@@ -1,3 +1,5 @@
+from src.server_layout import configured_text_channel
+from src.command_routing import public_chatter_allowed
 import discord
 from src.role_safety import safe_fun_role
 from src.custom_emoji import gift_emoji
@@ -109,6 +111,9 @@ class GrimmCog(commands.Cog):
         ]
         self.daily_gift.start()
 
+    async def cog_unload(self):
+        self.daily_gift.cancel()
+
     @tasks.loop(hours=24)
     async def daily_gift(self):
         """Give a random user a Grimm-style gift."""
@@ -123,10 +128,9 @@ class GrimmCog(commands.Cog):
         positive = interactions >= 5
         choices = [g for g in self.gifts if g["positive"] == positive]
         gift = random.choice(choices)
-        channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
-        )
+        channel = configured_text_channel(guild, "general", "general")
+        if channel is None:
+            return
         if positive:
             line = random.choice(self.positive_gift_responses)
             await self.apply_positive_effect(recipient)
@@ -300,12 +304,16 @@ class GrimmCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message):
+        if not public_chatter_allowed(message):
+            return
         if message.author == self.bot.user or message.author.bot:
             return
         self.user_interactions[message.author.id] = (
             self.user_interactions.get(message.author.id, 0) + 1
         )
-        if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+        # The standalone Grimm handler retains its full personality and editable keyword set.
+        if (getattr(self.bot, "is_squad_supervisor", False) or getattr(self.bot, "squad_persona", "") == "grimm"
+                or message.content.startswith(("!", "*", "?", "~"))):
             return
         lowered = message.content.lower()
         keywords = {

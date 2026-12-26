@@ -23,7 +23,7 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
 from src import personality, squad_events
 import grimm_utils
 import random
@@ -53,7 +53,7 @@ GRIMM_OPENAI_KEY = persona_keys("GRIMM")
 GRIMM_GPT_ENABLED = os.getenv("GRIMM_GPT_ENABLED", "true").lower() == "true"
 GRIMM_OPENAI_MODEL = os.getenv("GRIMM_OPENAI_MODEL", os.getenv("AI_MODEL", "gpt-4o-mini"))
 OPENAI_KEY_CYCLE = ApiKeyCycle(GRIMM_OPENAI_KEY) if any(GRIMM_OPENAI_KEY) else None
-SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "http://localhost:5000")
+SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "").strip()
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 
 
@@ -68,13 +68,16 @@ def check_required() -> None:
 
 # === SOCKET.IO CLIENT FOR DASHBOARD ===
 sio = socketio.Client()
-try:
-    sio.connect(SOCKET_SERVER)
-except Exception as e:
-    logger.warning("Failed to connect to Socket.IO dashboard: %s", e)
+if SOCKET_SERVER:
+    try:
+        sio.connect(SOCKET_SERVER)
+    except Exception as e:
+        logger.warning("Failed to connect to Socket.IO dashboard: %s", e)
 
 
 def send_status(status, message):
+    if not SOCKET_SERVER or not sio.connected:
+        return
     try:
         sio.emit("bot_status", {"bot": "Grimm", "status": status, "message": message})
     except Exception as e:
@@ -219,7 +222,7 @@ keywords = {
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("GRIMM_MEMBERS_INTENT", "false").lower() == "true"
-bot = commands.Bot(command_prefix="!", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
+bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -644,11 +647,14 @@ async def on_message(message):
 
     ctx = await bot.get_context(message)
     if ctx.valid:
-        await bot.invoke(ctx)
+        if owner_for(ctx.prefix, ctx.invoked_with) == "grimm":
+            await bot.invoke(ctx)
         return
     if message.content.startswith(COMMAND_PREFIXES):
         return
 
+    if not public_chatter_allowed(message):
+        return
     lowered = message.content.lower()
 
     # Quick replies based on keyword dictionary
@@ -671,7 +677,7 @@ async def on_message(message):
         send_status("active", "Reacted to Curse mention.")
 
     # Occasionally chime in with a random quip
-    if random.random() < 0.05:
+    if random_chatter_owner(message.id) == "grimm":
         await message.channel.send(embed=embed_msg(random.choice(grimm_responses)))
 
     await bot.process_commands(message)
@@ -679,6 +685,7 @@ async def on_message(message):
 
 # === RUN THE BOT ===
 async def setup_hook():
+    await load_persona_cogs(bot, "grimm")
     personality.add_lines("grimm", grimm_responses, keywords)
     squad_events.start_listener(bot, "grimm")
 

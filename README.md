@@ -384,3 +384,28 @@ Server artwork uses the PNG files named for the current tier and checks the
 server's actual banner and invite-background features; no assets or boosts are
 purchased and no changes run automatically when boost levels change. See
 `assets/README.md` for the exact filenames.
+
+
+### Goon is the private control hub
+
+Goon loads only administrative cogs. Use `~health`, `!permissions`,
+`!setupserver`, moderation, role management and AI budget commands as a server
+administrator in `#bot-logs`. If setup has not created a private logs channel
+yet, an administrator may run only the setup command to bootstrap it. Goon never
+stands in for a missing character or issues public personality messages.
+The public character bots own their cogs and existing command prefixes continue
+to route to one appropriate bot (for example `!dj` or `*dj` routes to Bloom).
+The three persona bots post a short startup hello and a member-join greeting
+in the configured `new-here` channel, never an arbitrary fallback channel.
+Bloom grants Member once for a full squad; a single-persona install grants it
+from the selected bot. No public welcome DMs are sent and Goon records member
+events in private logs. Legacy person-specific Jojo scheduled chatter is not
+loaded by default.
+
+A bot with Administrator may still appear in a channel's member list even
+when it does not send messages there; Discord administrators bypass channel
+overrides.
+
+The public personas share a deterministic 15% random-chatter roll per eligible
+human message; at most one persona wins that spontaneous-reply roll. Keyword
+responses and welcome messages are separate. Goon never participates.

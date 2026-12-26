@@ -23,7 +23,8 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
+from src.server_layout import configured_text_channel
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -68,7 +69,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("CURSE_MEMBERS_INTENT", "true").lower() == "true"
 intents.presences = True
-bot = commands.Bot(command_prefix="?", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
+bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -111,9 +112,9 @@ async def pick_daily_cursed():
     chosen = random.choice(members)
     cursed_user_id = chosen.id
     cursed_user_name = chosen.display_name
-    channel = (
-        discord.utils.get(guild.text_channels, name="general") or guild.text_channels[0]
-    )
+    channel = configured_text_channel(guild, "general", "general")
+    if channel is None:
+        return
     await channel.send(
         f"😼 A new curse has been cast... {cursed_user_name} is now cursed for 24 hours."
     )
@@ -131,9 +132,9 @@ async def daily_gift():
         return
     recipient = random.choice(members)
     gift = random.choice(gifts)
-    channel = (
-        discord.utils.get(guild.text_channels, name="general") or guild.text_channels[0]
-    )
+    channel = configured_text_channel(guild, "general", "general")
+    if channel is None:
+        return
     if gift["positive"]:
         line = random.choice(positive_gift_responses)
     else:
@@ -507,10 +508,11 @@ async def on_ready():
     }
     logger.info("Curse online | guilds: %s | cogs: %s | env: %s", guilds, cogs, env)
     log_message("Curse bot ready")
-    if not pick_daily_cursed.is_running():
-        pick_daily_cursed.start()
-    if not daily_gift.is_running():
-        daily_gift.start()
+    if bot.get_cog("CurseCog") is None:
+        if not pick_daily_cursed.is_running():
+            pick_daily_cursed.start()
+        if not daily_gift.is_running():
+            daily_gift.start()
 
 
 @bot.event
@@ -596,11 +598,14 @@ async def on_message(message):
 
     ctx = await bot.get_context(message)
     if ctx.valid:
-        await bot.invoke(ctx)
+        if owner_for(ctx.prefix, ctx.invoked_with) == "curse":
+            await bot.invoke(ctx)
         return
     if message.content.startswith(COMMAND_PREFIXES):
         return
 
+    if bot.get_cog("CurseCog") or not public_chatter_allowed(message):
+        return
     lowered = message.content.lower()
 
     if message.author.id == cursed_user_id:
@@ -616,6 +621,8 @@ async def on_message(message):
         if trigger in lowered:
             await message.channel.send(embed=embed_msg(random.choice(responses)))
             return
+    if random_chatter_owner(message.id) == "curse":
+        await message.channel.send("The sushi tax is due. 🍣")
 
     await bot.process_commands(message)
 
@@ -872,7 +879,12 @@ async def nap(ctx):
 
 
 async def setup_hook():
-    personality.add_lines("curse", curse_responses, curse_keywords)
+    await load_persona_cogs(bot, "curse")
+    cog = bot.get_cog("CurseCog")
+    if cog is not None:
+        personality.add_lines("curse", cog.curse_responses, cog.curse_keywords)
+    else:
+        personality.add_lines("curse", curse_responses, curse_keywords)
     squad_events.start_listener(bot, "curse")
 
 

@@ -30,14 +30,6 @@ class GoonCog(commands.Cog):
         """Echo a message with squad flair."""
         await ctx.send(f"Grimm, Bloom and Curse chant together: {text}")
 
-    @commands.Cog.listener()
-    async def on_message(self, message):
-        if message.author == self.bot.user or message.author.bot:
-            return
-        lowered = message.content.lower()
-        if any(k in lowered for k in ("goons", "squad")) and random.random() < 0.2:
-            await message.channel.send(random.choice(self.reactions))
-
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(GoonCog(bot))

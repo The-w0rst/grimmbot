@@ -64,3 +64,6 @@ config/guild_access_backups.json
 assets/stickers/*
 assets/avatars/*
 assets/server/*
+
+# Local per-server custom commands
+config/custom_commands.json

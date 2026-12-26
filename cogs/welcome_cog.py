@@ -1,71 +1,80 @@
+import os
 import discord
-from src.role_safety import safe_fun_role
 from discord.ext import commands
-
+from src.role_safety import safe_fun_role
 from src.server_layout import configured_text_channel
 
-COG_VERSION = "1.5"
+COG_VERSION = "2.0"
 
 WELCOME_LINES = {
-    "Grimm": "Another soul joins us... Welcome, {member}.",
-    "Bloom": "Yay! {member}, you're finally here! \U0001f389",
-    "Curse": "Heh, {member} stumbled into our lair.",
-    "default": "Welcome {member}!",
+    'grimm': "Welcome, {member}. I'm Grimm, the squad's teal reaper. Type `!help` if you need me.",
+    'bloom': "Yay, {member}, you're here! I'm Bloom, your orange reaper. Try `*help`! 🌼",
+    'curse': "Another mortal? Welcome, {member}. I'm Curse. Keep your paws off my sushi and try `?help`. 🍣",
 }
-
+STARTUP_LINES = {
+    'grimm': 'Grimm reporting in. The crypt is open. `!help`',
+    'bloom': 'Bloom is here! Welcome to the Goon Squad. `*help`',
+    'curse': 'Curse is awake. Where is my sushi? `?help`',
+}
 GOODBYE_LINES = {
-    "Grimm": "Farewell, {member}. Don't get lost out there.",
-    "Bloom": "Aww, {member} left the party. Come back soon!",
-    "Curse": "Bye-bye {member}, thanks for the chaos.",
-    "default": "Goodbye {member}.",
+    'grimm': 'Farewell, {member}.',
+    'bloom': 'Bye, {member}! Come back soon 🌼',
+    'curse': 'Later, {member}. More sushi for me.',
 }
 
 
 class WelcomeCog(commands.Cog):
-    """Send welcome and goodbye messages and auto-assign roles. Version 1.4."""
+    """Three visible greeters, one automatic role grant, no public Goon responses."""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot):
         self.bot = bot
+        self.persona = getattr(bot, 'squad_persona', '')
+        self.greeted = set()
 
-    def _line(self, name: str, member: discord.Member, table: dict[str, str]) -> str:
-        template = table.get(name, table["default"])
-        return template.format(
-            member=member.mention if "welcome" in template else member.display_name
-        )
+    def role_owner(self):
+        profile = os.getenv("INSTALL_PROFILE", "Full squad").casefold()
+        return {"grimm only": "grimm", "curse only": "curse", "bloom only": "bloom"}.get(profile, "bloom")
+
+    def welcome_channel(self, guild):
+        channel = configured_text_channel(guild, 'welcome', 'new-here')
+        return channel if channel and channel.permissions_for(guild.me).send_messages else None
+
+    async def send_line(self, channel, line):
+        if channel:
+            try:
+                await channel.send(line, allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
 
     @commands.Cog.listener()
-    async def on_member_join(self, member: discord.Member):
-        guild = member.guild
-        role = discord.utils.get(guild.roles, name="Member")
-        if safe_fun_role(guild, role):
-            await member.add_roles(role)
-        channel = (
-            configured_text_channel(guild, "welcome", "general")
-            or next(iter(guild.text_channels), None)
-        )
-        line = self._line(
-            self.bot.user.name if self.bot.user else "default", member, WELCOME_LINES
-        )
-        if channel:
-            await channel.send(line)
-        try:
-            await member.send(line)
-        except discord.Forbidden:
-            pass
+    async def on_ready(self):
+        if self.persona not in STARTUP_LINES:
+            return
+        for guild in self.bot.guilds:
+            channel = self.welcome_channel(guild)
+            if channel and guild.id not in self.greeted:
+                self.greeted.add(guild.id)
+                await self.send_line(channel, STARTUP_LINES[self.persona])
 
     @commands.Cog.listener()
-    async def on_member_remove(self, member: discord.Member):
+    async def on_member_join(self, member):
+        if member.bot or self.persona not in WELCOME_LINES:
+            return
         guild = member.guild
-        channel = (
-            configured_text_channel(guild, "welcome", "general")
-            or next(iter(guild.text_channels), None)
-        )
-        line = self._line(
-            self.bot.user.name if self.bot.user else "default", member, GOODBYE_LINES
-        )
-        if channel:
-            await channel.send(line)
+        if self.persona == self.role_owner():
+            role = discord.utils.get(guild.roles, name='Member')
+            if safe_fun_role(guild, role) and role not in member.roles:
+                try:
+                    await member.add_roles(role, reason='Goon Squad welcome')
+                except discord.HTTPException:
+                    pass
+        await self.send_line(self.welcome_channel(guild), WELCOME_LINES[self.persona].format(member=member.display_name))
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member):
+        if not member.bot and self.persona in GOODBYE_LINES:
+            await self.send_line(self.welcome_channel(member.guild), GOODBYE_LINES[self.persona].format(member=member.display_name))
 
 
-async def setup(bot: commands.Bot):
+async def setup(bot):
     await bot.add_cog(WelcomeCog(bot))

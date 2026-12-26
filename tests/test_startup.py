@@ -42,9 +42,15 @@ def fake_run(self, *args, **kwargs):
             await self.setup_hook()
             print(f"STARTED {len(self.commands)} commands / {len(self.cogs)} cogs")
             if sys.argv[1] == "goon_bot.py":
-                expected = len(list((root / "cogs").glob("*_cog.py")))
-                assert len(self.cogs) == expected, sorted(self.cogs)
+                from src.command_routing import GOON_COGS
+                assert set(self.extensions) == {f"cogs.{name}" for name in GOON_COGS}, sorted(self.extensions)
                 assert len(children) == 3
+                assert self.get_cog("BloomCog") is None and self.get_cog("CurseCog") is None
+            else:
+                from src.command_routing import PERSONA_COGS
+                persona = sys.argv[1].split("_")[0]
+                assert set(self.extensions) == {f"cogs.{name}" for name in PERSONA_COGS[persona]}, sorted(self.extensions)
+                assert self.get_cog("WelcomeCog") is not None
             if sys.argv[1] == "bloom_bot.py":
                 assert self.get_cog("BloomCog") is not None
                 assert self.get_command("play") is not None

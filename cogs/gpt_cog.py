@@ -1,3 +1,4 @@
+from src.command_routing import public_chatter_allowed
 import os
 from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
@@ -24,16 +25,23 @@ class GPTCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.persona = getattr(bot, 'squad_persona', '').upper()
+        self.enabled = not self.persona or os.getenv(f'{self.persona}_GPT_ENABLED', 'true').lower() == 'true'
+        if self.persona:
+            keys = persona_keys(self.persona)
+            self.key_cycle = ApiKeyCycle(keys) if self.enabled and keys else None
+        else:
+            self.key_cycle = None
 
     def _system_prompt(self) -> str:
-        name = self.bot.user.name if self.bot.user else "GoonBot"
+        name = self.persona.title() if self.persona else (self.bot.user.name if self.bot.user else "Bot")
         return SYSTEM_MESSAGES.get(
             name, f"You are {name}, a helpful member of the Goon Squad."
         )
 
     async def _chatgpt(self, prompt: str, context=None) -> str:
         try:
-            api_key = OPENAI_KEY_CYCLE.next()
+            api_key = (self.key_cycle if self.persona else OPENAI_KEY_CYCLE).next()
         except Exception:
             return "OpenAI API key not configured."
         try:
@@ -61,6 +69,10 @@ class GPTCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message):
+        if not public_chatter_allowed(message):
+            return
+        if not self.enabled or (self.persona and not self.key_cycle):
+            return
         if message.author.bot or self.bot.user not in message.mentions:
             return
         if message.content.startswith(("!", "*", "?", "~")) or (await self.bot.get_context(message)).valid:

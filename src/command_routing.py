@@ -1,41 +1,126 @@
-"""The supervisor should not answer commands owned by its persona processes."""
+"""Explicit ownership of public persona commands and private supervisor controls."""
 from pathlib import Path
 import ast
+import hashlib
 from functools import lru_cache
+import logging
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX_PERSONA = {"!": "grimm", "*": "bloom", "?": "curse"}
-COMMAND_PREFIXES = ("!", "*", "?", "~")
+PREFIX_PERSONA = {'!': 'grimm', '*': 'bloom', '?': 'curse'}
+COMMAND_PREFIXES = ('!', '*', '?', '~')
+GOON_COGS = ('admin_cog', 'ai_usage_cog', 'audit_cog', 'health_cog', 'logging_cog',
+             'moderation_cog', 'permissions_cog', 'reaction_roles_cog', 'role_management_cog', 'server_setup_cog')
+PERSONA_COGS = {
+    'grimm': ('grimm_cog', 'grimm_extra_cog', 'fun_cog', 'judge_cog', 'image_cog', 'trivia_cog',
+              'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog'),
+    'bloom': ('bloom_cog', 'announcement_cog', 'music_cog', 'dj_cog', 'polls_cog', 'reminder_cog', 'starboard_cog',
+              'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog'),
+    'curse': ('curse_cog', 'cyberpunk_campaign_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog', 'gpt_cog', 'welcome_cog'),
+}
 
 
-@lru_cache(maxsize=3)
-def standalone_commands(persona):
-    """Read static command names without importing or running entrypoints."""
-    if persona not in PREFIX_PERSONA.values():
-        return frozenset()
-    tree = ast.parse((ROOT / f"{persona}_bot.py").read_text(encoding="utf-8"))
+@lru_cache(maxsize=None)
+def command_names(path, decorator_owner):
+    tree = ast.parse(path.read_text(encoding='utf-8'))
     names = set()
     for node in ast.walk(tree):
         if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             continue
-        for decorator in node.decorator_list:
-            if (
-                isinstance(decorator, ast.Call)
-                and isinstance(decorator.func, ast.Attribute)
-                and decorator.func.attr == "command"
-                and isinstance(decorator.func.value, ast.Name)
-                and decorator.func.value.id == "bot"
-            ):
-                name = next((arg.value.value for arg in decorator.keywords
-                             if arg.arg == "name" and isinstance(arg.value, ast.Constant)), node.name)
+        for dec in node.decorator_list:
+            if (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr in {'command', 'group'} and isinstance(dec.func.value, ast.Name)
+                    and dec.func.value.id == decorator_owner):
+                name = next((arg.value.value for arg in dec.keywords if arg.arg == 'name' and isinstance(arg.value, ast.Constant)), node.name)
                 names.add(str(name).lower())
-    if persona == "bloom":
-        names.add("curse_cat")  # provided by Bloom's standalone-loaded cog
+                for arg in dec.keywords:
+                    if arg.arg == 'aliases' and isinstance(arg.value, (ast.List, ast.Tuple)):
+                        names.update(str(el.value).lower() for el in arg.value.elts if isinstance(el, ast.Constant))
     return frozenset(names)
 
 
+def standalone_commands(persona):
+    if persona not in PREFIX_PERSONA.values():
+        return frozenset()
+    return command_names(ROOT / f'{persona}_bot.py', 'bot')
+
+
+@lru_cache(maxsize=None)
+def shared_commands(persona):
+    modules = GOON_COGS if persona == 'goon' else PERSONA_COGS[persona]
+    return frozenset().union(*(command_names(ROOT / 'cogs' / f'{name}.py', 'commands') for name in modules))
+
+
 def owner_for(prefix, command):
+    command = (command or '').lower()
+    if prefix == '~':
+        return 'goon'
     persona = PREFIX_PERSONA.get(prefix)
-    if persona and command and command.lower() in standalone_commands(persona):
+    if persona and command in standalone_commands(persona) | shared_commands(persona):
         return persona
-    return "goon"
+    if command in shared_commands('goon'):
+        return 'goon'
+    for owner in PERSONA_COGS:
+        if command in shared_commands(owner):
+            return owner
+    return 'goon'
+
+
+async def load_persona_cogs(bot, persona):
+    bot.squad_persona = persona
+    logger = logging.getLogger(__name__)
+    for name in PERSONA_COGS[persona]:
+        removed = []
+        for cmd_name in command_names(ROOT / 'cogs' / f'{name}.py', 'commands'):
+            command = bot.get_command(cmd_name)
+            if command and command not in removed:
+                bot.remove_command(command.name)
+                removed.append(command)
+        try:
+            await bot.load_extension(f'cogs.{name}')
+        except Exception as exc:
+            for command in removed:
+                if bot.get_command(command.name) is None:
+                    bot.add_command(command)
+            logger.warning('Could not load %s for %s: %s', name, persona, type(exc).__name__)
+
+
+def private_logs(guild):
+    from src.server_layout import configured_text_channel
+    channel = configured_text_channel(guild, 'bot-logs', 'bot-logs')
+    if channel is not None and not channel.permissions_for(guild.default_role).view_channel:
+        return channel
+    return None
+
+
+def admin_context(ctx):
+    guild = getattr(ctx, 'guild', None)
+    author = getattr(ctx, 'author', None)
+    if guild is None or author is None or getattr(author, 'bot', False):
+        return False
+    if not getattr(getattr(author, 'guild_permissions', None), 'administrator', False):
+        return False
+    channel = private_logs(guild)
+    if channel is not None:
+        return ctx.channel.id == channel.id
+    # A fresh server has no private management channel yet. Only setup can bootstrap it.
+    command = getattr(ctx, 'command', None)
+    return getattr(getattr(command, 'root_parent', None) or command, 'name', '') == 'setupserver'
+
+
+def public_chatter_allowed(message):
+    guild = getattr(message, 'guild', None)
+    channel = getattr(message, 'channel', None)
+    if not guild or not channel or getattr(message.author, 'bot', False):
+        return False
+    if getattr(channel, 'name', '').casefold() == 'bot-logs':
+        return False
+    logs = private_logs(guild)
+    return (logs is None or channel.id != logs.id) and not message.content.startswith(COMMAND_PREFIXES)
+
+
+def random_chatter_owner(message_id):
+    """One stable 15% roll shared by the three independent persona processes."""
+    digest = hashlib.sha256(str(message_id).encode("ascii")).digest()
+    if int.from_bytes(digest[:4], "big") % 10000 >= 1500:
+        return None
+    return ("grimm", "bloom", "curse")[int.from_bytes(digest[4:8], "big") % 3]

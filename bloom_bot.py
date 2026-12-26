@@ -24,7 +24,8 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src import dj_preferences
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.command_routing import COMMAND_PREFIXES
+from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner
+from src.server_layout import configured_text_channel
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -68,7 +69,7 @@ def check_required() -> None:
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("BLOOM_MEMBERS_INTENT", "false").lower() == "true"
-bot = commands.Bot(command_prefix="*", intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
+bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -86,9 +87,9 @@ async def timed_compliments():
     guild = discord.utils.get(bot.guilds)
     if not guild:
         return
-    channel = (
-        discord.utils.get(guild.text_channels, name="general") or guild.text_channels[0]
-    )
+    channel = configured_text_channel(guild, "general", "general")
+    if channel is None:
+        return
     await channel.send(embed=embed_msg(random.choice(BLOOM_COMPLIMENTS)))
 
 
@@ -746,12 +747,13 @@ async def on_message(message):
         return
     ctx = await bot.get_context(message)
     if ctx.valid:
-        await bot.invoke(ctx)
+        if owner_for(ctx.prefix, ctx.invoked_with) == "bloom":
+            await bot.invoke(ctx)
         return
     if message.content.startswith(COMMAND_PREFIXES):
         return
 
-    if bot.get_cog("BloomCog"):
+    if bot.get_cog("BloomCog") or not public_chatter_allowed(message):
         return
 
     lowered = message.content.lower()
@@ -759,7 +761,7 @@ async def on_message(message):
         if trigger in lowered:
             await message.channel.send(random.choice(responses))
             return
-    if random.random() < 0.06:
+    if random_chatter_owner(message.id) == "bloom":
         await message.channel.send(random.choice(bloom_responses))
     await bot.process_commands(message)
 
@@ -975,16 +977,10 @@ async def goodnight(ctx):
 
 
 async def setup_hook():
-    # Standalone commands already exist. Let the cog provide shared
-    # personality commands and keep standalone-only commands (e.g. play).
-    from cogs.bloom_cog import BloomCog
-
-    cog = BloomCog(bot)
-    for command in cog.get_commands():
-        if bot.get_command(command.name):
-            bot.remove_command(command.name)
-    await bot.add_cog(cog)
-    personality.add_lines("bloom", cog.bloom_responses, cog.keywords)
+    await load_persona_cogs(bot, "bloom")
+    cog = bot.get_cog("BloomCog")
+    if cog is not None:
+        personality.add_lines("bloom", cog.bloom_responses, cog.keywords)
     squad_events.start_listener(bot, "bloom")
 
 

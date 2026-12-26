@@ -1,4 +1,5 @@
 from discord.ext import commands
+from src.command_routing import GOON_COGS
 
 COG_VERSION = "1.5"
 
@@ -18,6 +19,9 @@ class AdminCog(commands.Cog):
     @commands.is_owner()
     async def load(self, ctx, cog: str):
         """Load a cog by its module name."""
+        if getattr(self.bot, "is_squad_supervisor", False) and cog not in GOON_COGS:
+            await ctx.send("Goon only loads administrative cogs.")
+            return
         ext = f"cogs.{cog}"
         try:
             await self.bot.load_extension(ext)
@@ -29,6 +33,9 @@ class AdminCog(commands.Cog):
     @commands.is_owner()
     async def unload(self, ctx, cog: str):
         """Unload a cog."""
+        if getattr(self.bot, "is_squad_supervisor", False) and cog not in GOON_COGS:
+            await ctx.send("Goon only loads administrative cogs.")
+            return
         ext = f"cogs.{cog}"
         try:
             await self.bot.unload_extension(ext)
@@ -40,6 +47,9 @@ class AdminCog(commands.Cog):
     @commands.is_owner()
     async def reload(self, ctx, cog: str):
         """Reload a cog."""
+        if getattr(self.bot, "is_squad_supervisor", False) and cog not in GOON_COGS:
+            await ctx.send("Goon only loads administrative cogs.")
+            return
         ext = f"cogs.{cog}"
         try:
             await self.bot.reload_extension(ext)

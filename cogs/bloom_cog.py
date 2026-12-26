@@ -1,3 +1,5 @@
+from src.server_layout import configured_text_channel
+from src.command_routing import public_chatter_allowed, random_chatter_owner
 import discord
 from src.role_safety import safe_fun_role
 from src.custom_emoji import gift_emoji
@@ -281,10 +283,9 @@ class BloomCog(commands.Cog):
         positive = interactions >= 5
         choices = [g for g in self.gifts if g["positive"] == positive]
         gift = random.choice(choices)
-        channel = (
-            discord.utils.get(guild.text_channels, name="general")
-            or guild.text_channels[0]
-        )
+        channel = configured_text_channel(guild, "general", "general")
+        if channel is None:
+            return
         if positive:
             line = random.choice(self.positive_gift_responses)
             await self.apply_positive_effect(recipient)
@@ -329,6 +330,8 @@ class BloomCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message):
+        if not public_chatter_allowed(message):
+            return
         if message.author == self.bot.user or message.author.bot:
             return
         self.user_interactions[message.author.id] = (
@@ -346,7 +349,7 @@ class BloomCog(commands.Cog):
             if trigger in lowered:
                 await message.channel.send(random.choice(responses))
                 return
-        if random.random() < 0.06:
+        if random_chatter_owner(message.id) == "bloom":
             await message.channel.send(random.choice(self.bloom_responses))
 
     @commands.command()

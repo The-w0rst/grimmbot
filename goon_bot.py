@@ -1,6 +1,5 @@
 # Project repository: https://github.com/The-w0rst/grimmbot
 import os
-import glob
 import logging
 import discord
 from discord.ext import commands
@@ -10,7 +9,7 @@ from config.settings import load_config
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
 from src.supervisor import Supervisor
-from src.command_routing import owner_for
+from src.command_routing import GOON_COGS, owner_for, admin_context, private_logs
 
 setup_logging("goon_bot.log")
 logger = logging.getLogger(__name__)
@@ -47,6 +46,12 @@ bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None
 bot.is_squad_supervisor = True
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
+boot_announced = set()
+
+
+@bot.check
+async def admin_only(ctx):
+    return admin_context(ctx)
 
 
 @bot.event
@@ -57,11 +62,19 @@ async def on_ready():
     env = {"DISCORD_TOKEN": "configured" if DISCORD_TOKEN else "missing"}
     logger.info("Goon online | guilds: %s | cogs: %s | env: %s", guilds, cogs, env)
     log_message("Goon bot ready")
+    for guild in bot.guilds:
+        channel = private_logs(guild)
+        if channel and guild.id not in boot_announced:
+            boot_announced.add(guild.id)
+            try:
+                await channel.send("Goon control hub online. Admin commands are isolated to this channel; use ~health.")
+            except discord.HTTPException:
+                logger.warning("Could not post private startup status.")
 
 
 @bot.event
 async def on_command_error(ctx, error):
-    if isinstance(error, commands.CommandNotFound):
+    if not admin_context(ctx) or isinstance(error, commands.CommandNotFound):
         return
     if isinstance(error, (commands.BotMissingPermissions, commands.MissingPermissions)):
         subject = "I am" if isinstance(error, commands.BotMissingPermissions) else "You are"
@@ -94,16 +107,13 @@ async def on_message(message):
     if message.author.bot:
         return
     ctx = await bot.get_context(message)
-    owner = owner_for(ctx.prefix, ctx.invoked_with)
-    if owner != "goon" and supervisor.alive(owner):
-        return
-    if ctx.valid:
+    if ctx.valid and owner_for(ctx.prefix, ctx.invoked_with) == "goon" and admin_context(ctx):
         await bot.invoke(ctx)
 
 
 async def load_startup_cogs():
-    for file in sorted(glob.glob(str(Path(__file__).resolve().parent / "cogs" / "*_cog.py"))):
-        ext = f"cogs.{os.path.splitext(os.path.basename(file))[0]}"
+    for name in GOON_COGS:
+        ext = f"cogs.{name}"
         try:
             await bot.load_extension(ext)
             logger.info("Loaded %s", ext)
