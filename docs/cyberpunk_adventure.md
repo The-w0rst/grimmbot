@@ -92,3 +92,36 @@ Start with any scenario seed and follow the choices. Each choice leads to a numb
 - **E10**: Sacrifice saves the city, but the crew is lost to history.
 
 Use these endings or create your own with ChatGPT. Mix scenarios freely—the more you shuffle, the wilder the adventure becomes.
+
+## Play the campaign in Discord
+
+Managed server setup creates **Side Quests** with **#neon-goon-city**, **#bot-playground**,
+and **Party Chat** voice, accessible to normal Members. Run the existing setup preview
+and apply only after reviewing it. The campaign commands belong in #neon-goon-city;
+neither Goon nor ordinary random character chatter interrupts the campaign.
+
+1. Type **?cyberstart** to start or resume a shared, saved campaign.
+2. Each participant types **?cybercreate netrunner <background>** (or solo, ghost, face,
+   medic, tech). Up to six players join the same campaign.
+3. **?cyberexplore** reveals a scene. **?cyberquest** shows the current objective.
+4. **?cyberact tech <action>** rolls a skill check; other skills are combat, stealth,
+   talk and medicine. Two successful actions or combat victories finish a chapter.
+5. **?cyberfight** resolves one attack and an enemy response. **?cyberparty** shows
+   whose turn it is. **?cyberheal** consumes a medkit; **?cyberrest** heals the party
+   once per chapter, outside combat.
+6. **?cyberstatus**, **?cyberinventory**, and **?cyberjournal** show saved progress,
+   and **?cyberleave** saves your character if you want to leave the party.
+7. **?cyberchat <message>** speaks to the narrator; **?cybertalk Curse <message>**
+   speaks to a squad character. **?cyberhelp** lists commands.
+
+Five quest chapters, d20 skill checks and turn-based combat work without an OpenAI
+key. With a configured key, Curse narrates the already-resolved turn with recent
+campaign events and authoritative stats. Dialogue and narration use the same
+installation-wide API budget, one bounded request per eligible command. AI cannot
+award XP, change items, decide rolls, or execute server commands. API failures do
+not erase a completed turn. The engine saves rules results in the ignored local
+`config/campaigns.sqlite3` database, per server and channel. Back up that database
+with the bots stopped before moving installs. No raw Discord chat history is
+collected for game memory. Voice is a place for players to talk; no voice processing
+is added. This is an original lightweight tabletop system, not a complete D&D rules
+implementation.

@@ -67,3 +67,6 @@ assets/server/*
 
 # Local per-server custom commands
 config/custom_commands.json
+
+# Private campaign save database (including SQLite sidecars)
+config/campaigns.sqlite3*

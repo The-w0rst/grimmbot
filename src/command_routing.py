@@ -113,7 +113,9 @@ def public_chatter_allowed(message):
     channel = getattr(message, 'channel', None)
     if not guild or not channel or getattr(message.author, 'bot', False):
         return False
-    if getattr(channel, 'name', '').casefold() == 'bot-logs':
+    if getattr(channel, 'name', '').casefold() in {'bot-logs', 'neon-goon-city'}:
+        return False
+    if matches_channel(channel, 'campaign', 'neon-goon-city'):
         return False
     logs = private_logs(guild)
     return (logs is None or channel.id != logs.id) and not message.content.startswith(COMMAND_PREFIXES)

@@ -45,6 +45,26 @@
         "access": "members"
       }
     ],
+    "Side Quests": [
+      {
+        "key": "campaign",
+        "name": "neon-goon-city",
+        "type": "text",
+        "access": "members"
+      },
+      {
+        "key": "bot-playground",
+        "name": "bot-playground",
+        "type": "text",
+        "access": "members"
+      },
+      {
+        "key": "party-chat",
+        "name": "party-chat",
+        "type": "voice",
+        "access": "members"
+      }
+    ],
     "Royalty": [
       {
         "key": "royalty-chat",
