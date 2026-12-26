@@ -19,11 +19,13 @@ import asyncio
 import openai
 import datetime
 import logging
-from config.settings import load_config, get_env_vars
-from src.api_utils import ApiKeyCycle
+from config.settings import load_config
+from src.api_utils import ApiKeyCycle, persona_keys
 from src import dj_preferences
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
+from src.command_routing import COMMAND_PREFIXES
+from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
@@ -48,15 +50,9 @@ if __name__ == "__main__":
     load_config({"BLOOM_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("BLOOM_DISCORD_TOKEN")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
-BLOOM_OPENAI_KEY = tuple(
-    get_env_vars(
-        "BLOOM_API_KEY_1",
-        "BLOOM_API_KEY_2",
-        "BLOOM_API_KEY_3",
-    )
-)
+BLOOM_OPENAI_KEY = persona_keys("BLOOM")
 BLOOM_GPT_ENABLED = os.getenv("BLOOM_GPT_ENABLED", "true").lower() == "true"
-BLOOM_OPENAI_MODEL = os.getenv("BLOOM_OPENAI_MODEL", "gpt-3.5-turbo")
+BLOOM_OPENAI_MODEL = os.getenv("BLOOM_OPENAI_MODEL", os.getenv("AI_MODEL", "gpt-4o-mini"))
 OPENAI_KEY_CYCLE = ApiKeyCycle(BLOOM_OPENAI_KEY) if any(BLOOM_OPENAI_KEY) else None
 
 
@@ -612,10 +608,7 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "You are Bloom, an energetic reaper who loves musicals,"
-                        " hugs and glitter. Respond with enthusiasm and emojis."
-                    ),
+                    "content": personality.prompt("bloom"),
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -674,6 +667,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
     logger.exception("Command error: %s", error)
     await ctx.send("Oops! Something went wrong.")
 
@@ -752,6 +747,8 @@ async def on_message(message):
     ctx = await bot.get_context(message)
     if ctx.valid:
         await bot.invoke(ctx)
+        return
+    if message.content.startswith(COMMAND_PREFIXES):
         return
 
     if bot.get_cog("BloomCog"):
@@ -987,6 +984,8 @@ async def setup_hook():
         if bot.get_command(command.name):
             bot.remove_command(command.name)
     await bot.add_cog(cog)
+    personality.add_lines("bloom", cog.bloom_responses, cog.keywords)
+    squad_events.start_listener(bot, "bloom")
 
 
 if __name__ == "__main__":

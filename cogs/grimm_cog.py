@@ -301,6 +301,8 @@ class GrimmCog(commands.Cog):
         self.user_interactions[message.author.id] = (
             self.user_interactions.get(message.author.id, 0) + 1
         )
+        if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+            return
         lowered = message.content.lower()
         keywords = {
             "bloom": [

@@ -174,6 +174,8 @@ def install_requirements(args):
         launch = [str(python), str(ROOT / "install.py"), "--skip-deps"]
         if args.configure_only:
             launch.append("--configure-only")
+        if getattr(args, "repair", False):
+            launch.append("--repair")
         if args.no_color:
             launch.append("--no-color")
         return subprocess.call(launch, cwd=ROOT)
@@ -296,11 +298,14 @@ def summary(values, profile, required, preview=False):
         if f"{key}_DISCORD_TOKEN" in required:
             lines.append(f"{name:7} {prefix}  Discord: {secret_status(values.get(f'{key}_DISCORD_TOKEN'))}")
             enabled = values.get(f"{key}_GPT_ENABLED", "").lower() == "true"
-            gpt = enabled and any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+            gpt = enabled and (bool(values.get("OPENAI_API_KEY")) if values.get("AI_KEY_MODE") == "shared"
+                               else any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4)))
             lines.append(f"           AI replies: {'ON' if gpt else 'OFF'}")
     if "DISCORD_TOKEN" in required:
         lines.append(f"Goon      Discord: {secret_status(values.get('DISCORD_TOKEN'))}")
     spotify = bool(values.get("SPOTIFY_CLIENT_ID") and values.get("SPOTIFY_CLIENT_SECRET"))
+    lines.append(f"AI key mode: {values.get('AI_KEY_MODE', 'legacy')}")
+    lines.append(f"AI model: {values.get('AI_MODEL', 'gpt-4o-mini')}")
     lines.append(f"AI daily request cap: {values.get('AI_DAILY_REQUESTS', '100')}")
     lines.append(f"AI estimated daily USD ceiling: {values.get('AI_ESTIMATED_DAILY_USD', '1.00')}")
     if "DISCORD_TOKEN" in required:
@@ -334,10 +339,68 @@ def write_config(values, path=None):
     os.replace(tmp, path)
 
 
+def run_discord_checks(values, required):
+    from src.install_preflight import check_token
+    print("  Read-only token verification with Discord. Nothing will be changed.")
+    all_valid = True
+    for field in sorted(required):
+        base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+        result = check_token(
+            values.get(field, ""), values.get(f"{base}_APPLICATION_ID", ""),
+            values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true",
+        )
+        status(f"{base}: {result.identity or 'not verified'}", result.valid)
+        for message in result.messages:
+            print("   " + message)
+        if result.valid and result.application_id:
+            values[f"{base}_APPLICATION_ID"] = result.application_id
+        all_valid = all_valid and result.valid
+    return all_valid
+
+
+def local_doctor(online=False):
+    check_python()
+    gaps = dependency_gaps()
+    status("All dependencies ready." if not gaps else f"Missing or mismatched dependencies: {', '.join(gaps)}", not gaps)
+    status("FFmpeg found." if shutil.which("ffmpeg") else "FFmpeg not found; audio features unavailable.", bool(shutil.which("ffmpeg")))
+    values = read_existing(SETUP_PATH)
+    required = next(
+        (fields for label, fields in PROFILES.values() if label == values.get("INSTALL_PROFILE")),
+        {key for key in REQUIRED_VARS if values.get(key)},
+    )
+    configured = sum(bool(values.get(key)) for key in required)
+    status(f"{configured}/{len(required)} required Discord tokens configured (not displayed).",
+           bool(required) and configured == len(required))
+    if online and required:
+        return 0 if run_discord_checks(values, required) and not gaps else 1
+    return 0 if not gaps and required and configured == len(required) else 1
+
+
 def configure_env(required=None, profile="Full squad", preset=None):
     required = REQUIRED_VARS if required is None else required
     existing = read_existing(SETUP_PATH)
     values = {**read_existing(TEMPLATE_PATH), **existing}
+    values["INSTALL_PROFILE"] = profile
+    shared_setup = preset is not None
+    if shared_setup:
+        panel("AI CREDENTIALS", [
+            "1  One shared OpenAI project key (recommended)",
+            "2  Separate persona keys (advanced, optional)",
+            "0  No AI — Discord commands still work",
+        ])
+        previous_mode = existing.get("AI_KEY_MODE")
+        if not previous_mode and any(existing.get(f"{key}_API_KEY_{i}") for key, *_ in PERSONAS for i in range(1, 4)):
+            previous_mode = "legacy"
+        default_mode = {"off": "0", "shared": "1", "legacy": "2"}.get(previous_mode, "1")
+        mode = prompt_choice("AI key mode", {"0", "1", "2"}, default_mode)
+        values["AI_KEY_MODE"] = {"0": "off", "1": "shared", "2": "legacy"}[mode]
+        if mode == "1":
+            values["OPENAI_API_KEY"] = ask_value(
+                "Shared OpenAI project key (optional)", values.get("OPENAI_API_KEY", ""), secret=True
+            )
+        elif mode == "0":
+            for key, *_ in PERSONAS:
+                values[f"{key}_GPT_ENABLED"] = "false"
     if preset:
         values["DISCORD_PERMISSION_PRESET"] = preset
         print("  Application IDs are public identifiers, not secret tokens.")
@@ -364,6 +427,12 @@ def configure_env(required=None, profile="Full squad", preset=None):
         if preset:
             app_field = f"{key}_APPLICATION_ID"
             values[app_field] = ask_value("Public application ID (optional invite link)", values.get(app_field, ""), numeric=True)
+        if shared_setup and values["AI_KEY_MODE"] != "legacy":
+            enabled = values["AI_KEY_MODE"] == "shared" and bool(values.get("OPENAI_API_KEY"))
+            values[f"{key}_GPT_ENABLED"] = str(
+                enabled and ask_yes(f"Enable AI replies for {name} using the shared key?", True)
+            ).lower()
+            continue
         existing_keys = any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
         enabled = ask_yes(f"Enable AI replies for {name}?", existing_keys)
         if enabled:
@@ -383,13 +452,15 @@ def configure_env(required=None, profile="Full squad", preset=None):
             values["GOON_APPLICATION_ID"] = ask_value(
                 "Public Goon application ID (optional invite link)", values.get("GOON_APPLICATION_ID", ""), numeric=True
             )
-        if ask_yes("Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))):
+        if (not shared_setup or values["AI_KEY_MODE"] == "legacy") and ask_yes(
+            "Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))
+        ):
             values["OPENAI_API_KEY"] = ask_value("Shared OpenAI key", values.get("OPENAI_API_KEY", ""), secret=True)
-    if values.get("OPENAI_API_KEY") or any(
+    if values.get("AI_KEY_MODE") != "off" and (values.get("OPENAI_API_KEY") or any(
         values.get(f"{key}_GPT_ENABLED", "").lower() == "true"
         and any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
         for key, *_ in PERSONAS
-    ):
+    )):
         configure_budget(values)
     print()
     panel("OPTIONAL INTEGRATIONS", [
@@ -414,12 +485,21 @@ def configure_env(required=None, profile="Full squad", preset=None):
             status(f"{field} is identical to {seen[values[field]]}; use distinct Discord bot tokens.", False)
             values[field] = ask_value(field, required=True, secret=True)
         seen[values[field]] = field
+    if shared_setup and ask_yes("Verify bot tokens and privileged intents with Discord before saving?", True):
+        if not run_discord_checks(values, required):
+            status("Discord preflight did not pass. Fix the reported entries before launching.", False)
+            if not ask_yes("Save configuration anyway, without launching?", False):
+                return None
+            values["_PREFLIGHT_FAILED"] = "true"
     step(4, "REVIEW", "Confirm the configuration before anything is written.")
     summary(values, profile, required)
     if not ask_yes("Save this configuration?"):
         status("Cancelled. Existing configuration was not changed.", False)
         return None
+    preflight_failed = values.pop("_PREFLIGHT_FAILED", "") == "true"
     write_config(values)
+    if preflight_failed:
+        values["_PREFLIGHT_FAILED"] = "true"
     missing = validate_env(SETUP_PATH, required)
     if missing:
         raise SystemExit("Missing required Discord tokens: " + ", ".join(missing))
@@ -486,6 +566,7 @@ def preview():
     panel("BLOOM   *", ["Discord bot token: [hidden]", "AI replies: optional"], "orange")
     panel("CURSE   ?", ["Discord bot token: [hidden]", "AI replies: optional"], "red")
     panel("AI COST SAFETY", [
+        "One shared OpenAI key is recommended; AI is optional.",
         "Shared daily budget: 100 requests / up to 25,000 tokens",
         "Estimated $1 daily ceiling (configurable)",
         "Independent account watchdog: optional",
@@ -505,6 +586,10 @@ def main():
     parser.add_argument("--configure-only", action="store_true", help="Save setup and exit without launching.")
     parser.add_argument("--preview", action="store_true", help="Show the wizard without changing files.")
     parser.add_argument("--monitor", action="store_true", help="Start the independent API-account watchdog, not the bots.")
+    parser.add_argument("--doctor", action="store_true", help="Check local dependencies and configured bot tokens.")
+    parser.add_argument("--online", action="store_true", help="With --doctor, verify bot tokens with Discord.")
+    parser.add_argument("--repair", action="store_true", help="Repair missing or mismatched dependencies without launching.")
+    parser.add_argument("--update", action="store_true", help="Fast-forward a clean Git checkout, then repair dependencies.")
     parser.add_argument("--no-color", action="store_true", help="Disable terminal colors.")
     parser.add_argument("--skip-deps", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -524,6 +609,19 @@ def main():
         print("Starting independent organization monitor. Its Admin key is never written to setup.env.")
         return subprocess.call([interpreter, str(ROOT / "usage_monitor.py"), "--watch"], cwd=ROOT)
     os.chdir(ROOT)
+    if args.doctor:
+        return local_doctor(args.online)
+    if args.update:
+        if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
+            print("Update refused: uncommitted files exist. Commit or stash them yourself first.")
+            return 1
+        subprocess.check_call(["git", "pull", "--ff-only"])
+        args.repair = True
+    if args.repair:
+        result = install_requirements(args)
+        if result is None:
+            status("Dependencies ready; no configuration or running bots changed.")
+        return result or 0
     welcome()
     try:
         step(1, "PREFLIGHT", "Check your Python environment.")
@@ -542,7 +640,7 @@ def main():
         status("Invite the bots to your Discord test server.")
         if "DISCORD_TOKEN" in required:
             print("  Fresh server: !setupserver preview fresh Goon Squad")
-        if args.configure_only:
+        if args.configure_only or config.get("_PREFLIGHT_FAILED"):
             status("Configuration-only mode: no bots started.")
         else:
             choose_bot(config)

@@ -372,6 +372,8 @@ class CurseCog(commands.Cog):
     async def on_message(self, message):
         if message.author == self.bot.user or message.author.bot:
             return
+        if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+            return
         lowered = message.content.lower()
         if message.author.id == self.cursed_user_id and random.random() < 0.2:
             await message.channel.send(

@@ -1,6 +1,6 @@
 import os
 from discord.ext import commands
-from src.api_utils import ApiKeyCycle
+from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 
@@ -8,7 +8,7 @@ COG_VERSION = "1.5"
 
 # Environment values are read from the parent process
 try:
-    OPENAI_KEY_CYCLE = ApiKeyCycle([os.getenv("OPENAI_API_KEY")])
+    OPENAI_KEY_CYCLE = ApiKeyCycle(persona_keys("GOON"))
 except ValueError:
     OPENAI_KEY_CYCLE = None
 
@@ -39,7 +39,7 @@ class GPTCog(commands.Cog):
         try:
             response = await chat_completion(
                 api_key, context=context, bot=self.bot,
-                model="gpt-3.5-turbo",
+                model=os.getenv("AI_MODEL", "gpt-4o-mini"),
                 messages=[
                     {"role": "system", "content": self._system_prompt()},
                     {"role": "user", "content": prompt},
@@ -62,6 +62,8 @@ class GPTCog(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message):
         if message.author.bot or self.bot.user not in message.mentions:
+            return
+        if message.content.startswith(("!", "*", "?", "~")) or (await self.bot.get_context(message)).valid:
             return
         prompt = message.content.replace(self.bot.user.mention, "").strip()
         if not prompt:

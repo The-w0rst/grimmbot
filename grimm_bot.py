@@ -19,10 +19,12 @@ import openai
 import datetime
 
 import logging
-from config.settings import load_config, get_env_vars
-from src.api_utils import ApiKeyCycle
+from config.settings import load_config
+from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
+from src.command_routing import COMMAND_PREFIXES
+from src import personality, squad_events
 import grimm_utils
 import random
 import socketio
@@ -47,15 +49,9 @@ logger = logging.getLogger(__name__)
 # Load shared configuration
 load_config({"GRIMM_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("GRIMM_DISCORD_TOKEN")
-GRIMM_OPENAI_KEY = tuple(
-    get_env_vars(
-        "GRIMM_API_KEY_1",
-        "GRIMM_API_KEY_2",
-        "GRIMM_API_KEY_3",
-    )
-)
+GRIMM_OPENAI_KEY = persona_keys("GRIMM")
 GRIMM_GPT_ENABLED = os.getenv("GRIMM_GPT_ENABLED", "true").lower() == "true"
-GRIMM_OPENAI_MODEL = os.getenv("GRIMM_OPENAI_MODEL", "gpt-3.5-turbo")
+GRIMM_OPENAI_MODEL = os.getenv("GRIMM_OPENAI_MODEL", os.getenv("AI_MODEL", "gpt-4o-mini"))
 OPENAI_KEY_CYCLE = ApiKeyCycle(GRIMM_OPENAI_KEY) if any(GRIMM_OPENAI_KEY) else None
 SOCKET_SERVER = os.getenv("SOCKET_SERVER_URL", "http://localhost:5000")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
@@ -252,6 +248,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
     """Handle command errors with a friendly message."""
     if isinstance(error, commands.CommandOnCooldown):
         await ctx.send(f"Slow down! Try again in {round(error.retry_after, 1)}s.")
@@ -280,10 +278,7 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "You are Grimm, a grumpy but protective skeleton. "
-                        "Keep replies short and sarcastic."
-                    ),
+                    "content": personality.prompt("grimm"),
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -651,6 +646,8 @@ async def on_message(message):
     if ctx.valid:
         await bot.invoke(ctx)
         return
+    if message.content.startswith(COMMAND_PREFIXES):
+        return
 
     lowered = message.content.lower()
 
@@ -681,8 +678,13 @@ async def on_message(message):
 
 
 # === RUN THE BOT ===
-check_required()
+async def setup_hook():
+    personality.add_lines("grimm", grimm_responses, keywords)
+    squad_events.start_listener(bot, "grimm")
 
+
+check_required()
+bot.setup_hook = setup_hook
 try:
     bot.run(DISCORD_TOKEN)
 finally:

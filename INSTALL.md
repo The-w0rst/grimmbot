@@ -130,3 +130,41 @@ into the bots' configuration. It watches reported OpenAI Platform usage/costs,
 not your ChatGPT subscription. Use --dry-run via usage_monitor.py to check
 without DMing, and --pause-on-alert only if you want automatic local AI pause.
 No voice recordings or transcripts are made.
+
+### One OpenAI key and preflight checks
+
+Choose **one shared OpenAI project key** in the installer (recommended). It
+can serve Grimm, Bloom, Curse and Goon; the shared budget still applies to all
+requests. Choose separate keys only for a deliberate advanced setup, or turn
+AI off entirely. Discord tokens remain separate for each Discord application.
+The installer can perform an optional read-only verification with Discord
+before saving and launching: it checks that each credential is a bot token,
+matches the supplied public application ID, and that the requested privileged
+intent flags are present when Discord exposes them. No actual Discord login
+or API-model test is performed. Missing checks are explicitly reported.
+
+Use these maintenance commands from the checkout:
+- `python install.py --doctor`: dependency, FFmpeg and local configuration checks.
+- `python install.py --doctor --online`: optionally verify tokens and Discord intents.
+- `python install.py --repair`: install/repair dependency versions without launching.
+- `python install.py --update`: fast-forward a clean Git checkout and repair dependencies.
+  This refuses dirty checkouts instead of overwriting changes.
+
+A single supervisor manages Grimm, Bloom and Curse, attempts up to three bounded
+backoff restarts when a child exits unexpectedly, and stops retrying if repeated
+failures continue. It never restarts a child that exits successfully.
+Use `~health` for supervisor status.
+
+The standalone bots own their own familiar commands (`!`, `*`, and `?`).
+Shared commands such as `!permissions` or `!setupserver` go to Goon.
+Use the `~` prefix to address Goon directly if a command also exists on a persona.
+`!squadchat` requests one short, scripted three-persona scene at most once per
+minute in the same server. No AI calls, user dialogue retention, or autonomous
+bot-to-bot conversation are needed.
+
+To edit the personalities without changing code, use
+`python personality_editor.py bloom --show`, or run the editor without
+`--show` to change the AI prompt and add a quip. Overrides are stored locally
+in ignored `config/personalities.local.json`; restart the relevant bot to
+load updated quips. The bots remain text-based for conversation (no voice
+listening, recording, or speech generation in this launch).

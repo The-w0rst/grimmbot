@@ -335,6 +335,8 @@ class BloomCog(commands.Cog):
         )
         if (await self.bot.get_context(message)).valid:
             return
+        if getattr(self.bot, "is_squad_supervisor", False) or message.content.startswith(("!", "*", "?", "~")):
+            return
         lowered = message.content.lower()
         if "epic" in lowered:
             await self.handle_epic(message)

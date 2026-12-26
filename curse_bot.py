@@ -19,10 +19,12 @@ import asyncio
 import openai
 import datetime
 import logging
-from config.settings import load_config, get_env_vars
-from src.api_utils import ApiKeyCycle
+from config.settings import load_config
+from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
+from src.command_routing import COMMAND_PREFIXES
+from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
@@ -47,15 +49,9 @@ if not ENV_PATH.exists():
 load_config({"CURSE_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("CURSE_DISCORD_TOKEN")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
-CURSE_OPENAI_KEY = tuple(
-    get_env_vars(
-        "CURSE_API_KEY_1",
-        "CURSE_API_KEY_2",
-        "CURSE_API_KEY_3",
-    )
-)
+CURSE_OPENAI_KEY = persona_keys("CURSE")
 CURSE_GPT_ENABLED = os.getenv("CURSE_GPT_ENABLED", "true").lower() == "true"
-CURSE_OPENAI_MODEL = os.getenv("CURSE_OPENAI_MODEL", "gpt-3.5-turbo")
+CURSE_OPENAI_MODEL = os.getenv("CURSE_OPENAI_MODEL", os.getenv("AI_MODEL", "gpt-4o-mini"))
 OPENAI_KEY_CYCLE = ApiKeyCycle(CURSE_OPENAI_KEY) if any(CURSE_OPENAI_KEY) else None
 
 
@@ -458,10 +454,7 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "You are Curse, a mischievous talking cat. "
-                        "Reply with playful snark."
-                    ),
+                    "content": personality.prompt("curse"),
                 },
                 {"role": "user", "content": prompt},
             ],
@@ -522,6 +515,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
     logger.exception("Command error: %s", error)
     await ctx.send("Something broke. Check the logs.")
 
@@ -602,6 +597,8 @@ async def on_message(message):
     ctx = await bot.get_context(message)
     if ctx.valid:
         await bot.invoke(ctx)
+        return
+    if message.content.startswith(COMMAND_PREFIXES):
         return
 
     lowered = message.content.lower()
@@ -874,7 +871,13 @@ async def nap(ctx):
     await ctx.send("😼 Curling up for a nap. Don't bother me.")
 
 
+async def setup_hook():
+    personality.add_lines("curse", curse_responses, curse_keywords)
+    squad_events.start_listener(bot, "curse")
+
+
 check_required()
+bot.setup_hook = setup_hook
 try:
     bot.run(DISCORD_TOKEN)
 finally:

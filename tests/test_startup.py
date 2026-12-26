@@ -70,7 +70,8 @@ def isolated_repo(tmp_path_factory):
     for dirname in ("cogs", "src", "config"):
         shutil.copytree(
             ROOT / dirname, checkout / dirname,
-            ignore=shutil.ignore_patterns("__pycache__", "setup.env"),
+            ignore=shutil.ignore_patterns("__pycache__", "setup.env", "*.sqlite3*", "*local.json",
+                                          "guild_layouts.json*", "dj_preferences.json", "account_monitor_state.json"),
         )
     for path in ROOT.glob("*.py"):
         shutil.copy2(path, checkout / path.name)

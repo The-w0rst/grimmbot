@@ -13,3 +13,19 @@ class ApiKeyCycle:
 
     def next(self) -> str:
         return next(self._cycle)
+
+
+def persona_keys(persona, environ=None):
+    """One shared key by default when configured; legacy separate keys still work."""
+    import os
+    env = os.environ if environ is None else environ
+    mode = env.get("AI_KEY_MODE", "legacy").lower()
+    shared = env.get("OPENAI_API_KEY")
+    if mode == "off":
+        return ()
+    if mode == "shared":
+        return (shared,) if shared else ()
+    if persona == "GOON":
+        return (shared,) if shared else ()
+    keys = tuple(env.get(f"{persona}_API_KEY_{i}") for i in range(1, 4))
+    return tuple(key for key in keys if key) or ((shared,) if shared else ())

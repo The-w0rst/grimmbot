@@ -328,3 +328,22 @@ size limits. Manual music and DJ playback use authorized local audio only.
 No voice recording/transcription is implemented, and edit/delete logs keep
 event metadata rather than message bodies. Playful roles continue to work but
 cannot carry privileged permissions.
+
+### First-run reliability and personality maintenance
+
+The recommended install mode uses one shared OpenAI project key (or no AI at
+all) under the shared limiter. GPT-4o mini is the default chat model; configure
+AI_MODEL and optional persona model overrides only if your project has access.
+A read-only token and intent check is optional
+before launch; `python install.py --doctor --online` repeats it later.
+Use `--repair` to repair dependencies or `--update` for a safe fast-forward
+update of a clean checkout. The Goon supervisor bounds recovery attempts after
+unexpected child crashes.
+
+Commands use their persona prefix when the corresponding child is running;
+use `~` to address Goon directly. `~health` shows the supervisor's child status.
+`!squadchat` creates a short, explicit scripted scene shared between the three
+bots, with an expiry and per-server cooldown, not autonomous AI chatter.
+Edit the text personalities locally with `python personality_editor.py bloom`
+(or grimm/curse). No Discord user can edit those files through chat.
+Voice interactions are deferred; voice playback is only for authorized local media.

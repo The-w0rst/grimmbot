@@ -52,3 +52,7 @@ config/ai_usage.sqlite3*
 config/account_monitor_state.json
 
 config/ai_paused.flag
+
+# Local personality overrides and short-lived inter-bot events
+config/personalities.local.json
+config/squad_events.sqlite3*

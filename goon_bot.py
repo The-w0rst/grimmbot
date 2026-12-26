@@ -2,8 +2,6 @@
 import os
 import glob
 import logging
-import subprocess
-import sys
 import discord
 from discord.ext import commands
 from pathlib import Path
@@ -11,30 +9,13 @@ import datetime
 from config.settings import load_config
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
+from src.supervisor import Supervisor
+from src.command_routing import owner_for
 
 setup_logging("goon_bot.log")
 logger = logging.getLogger(__name__)
 
-# Track subprocesses for the individual bots
-child_processes = []
-
-
-def launch_other_bots() -> None:
-    """Launch Grimm, Bloom, and Curse bots as subprocesses."""
-    scripts = ["grimm_bot.py", "bloom_bot.py", "curse_bot.py"]
-    for script in scripts:
-        path = Path(__file__).resolve().parent / script
-        if not path.exists():
-            logger.warning("%s missing", script)
-            continue
-        try:
-            bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
-            proc = subprocess.Popen([sys.executable, str(path)], env=bot_env)
-            child_processes.append(proc)
-            logger.info("Launched %s (PID %s)", script, proc.pid)
-        except Exception as exc:
-            logger.warning("Failed to launch %s: %s", script, exc)
-
+supervisor = Supervisor()
 
 # Load a single shared configuration file for all bots
 ENV_PATH = Path(__file__).resolve().parent / "config" / "setup.env"
@@ -55,7 +36,7 @@ def check_required() -> None:
 
 
 async def get_prefix(bot, message):
-    prefixes = ["!", "*", "?"]
+    prefixes = ["!", "*", "?", "~"]
     return commands.when_mentioned_or(*prefixes)(bot, message)
 
 
@@ -63,6 +44,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = os.getenv("GOON_MEMBERS_INTENT", "false").lower() == "true"
 bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
+bot.is_squad_supervisor = True
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 
@@ -79,6 +61,8 @@ async def on_ready():
 
 @bot.event
 async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
     if isinstance(error, (commands.BotMissingPermissions, commands.MissingPermissions)):
         subject = "I am" if isinstance(error, commands.BotMissingPermissions) else "You are"
         await ctx.send(f"{subject} missing permissions: {', '.join(error.missing_permissions)}. "
@@ -97,11 +81,24 @@ async def health(ctx):
         msg = (
             f"Uptime: {uptime}\n"
             f"Ping: {latency} ms\n"
-            f"Cogs: {len(bot.cogs)} loaded"
+            f"Cogs: {len(bot.cogs)} loaded\n"
+            f"{supervisor.report()}"
         )
         await ctx.send(msg)
     except Exception as exc:
         logger.exception("health command failed: %s", exc)
+
+
+@bot.event
+async def on_message(message):
+    if message.author.bot:
+        return
+    ctx = await bot.get_context(message)
+    owner = owner_for(ctx.prefix, ctx.invoked_with)
+    if owner != "goon" and supervisor.alive(owner):
+        return
+    if ctx.valid:
+        await bot.invoke(ctx)
 
 
 async def load_startup_cogs():
@@ -112,22 +109,15 @@ async def load_startup_cogs():
             logger.info("Loaded %s", ext)
         except Exception as e:
             logger.warning("Failed to load %s: %s", ext, e)
+    bot.loop.create_task(supervisor.watch())
 
 
 if __name__ == "__main__":
     check_required()
     bot.setup_hook = load_startup_cogs
-    launch_other_bots()
+    supervisor.start()
     try:
         bot.run(DISCORD_TOKEN)
     finally:
-        for proc in child_processes:
-            try:
-                proc.terminate()
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-            except Exception:
-                logger.exception("Failed to stop child bot")
+        supervisor.stop()
         log_message("Goon shutting down")
