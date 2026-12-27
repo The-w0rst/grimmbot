@@ -109,3 +109,19 @@ async def test_apply_requires_same_admin_and_matching_preview(monkeypatch):
     guild.edit.assert_not_awaited()
     guild.create_role.assert_not_awaited()
     assert "Preview again" in admin.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_champion_setup_role_is_additive_and_has_no_permissions():
+    guild = fake_guild()
+    template = {"server_name": "Goon Squad", "roles": ["Neon Champion"], "categories": {}}
+    assert "Neon Champion" in sl.read_template()["roles"]
+    plan = sl.plan_layout(guild, template, "existing")
+    assert [(step.kind, step.name) for step in plan] == [("role", "Neon Champion")]
+    guild.create_role.return_value = NS(id=15, name="Neon Champion")
+    created = await sl.apply_layout(guild, plan, "Approved setup", [])
+    kwargs = guild.create_role.call_args.kwargs
+    assert kwargs["permissions"].value == 0 and kwargs["mentionable"] is False
+    assert sl.capture_layout(guild, template, created)["roles"] == {"Neon Champion": 15}
+    guild.roles.append(created[("role", "Neon Champion")])
+    assert sl.plan_layout(guild, template, "existing") == []

@@ -9,9 +9,13 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview,
-                          attribute_summary, initiative_summary)
-from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary, catalog_entries, charge_summary
+                          attribute_summary, initiative_summary, progress_summary, length_summary)
+from src.campaign_progression import (route_summary, villain_summary, shop_summary, equipment_summary,
+                                      catalog_entries, charge_summary, class_catalog)
 from src.server_layout import configured_text_channel
+from src.campaign_trade import list_equipment_trades
+from src.campaign_champion import ChampionRoleError, enable_champion_role, grant_champion_role
+from src import server_layout
 from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
 
 COG_VERSION = "2.2"
@@ -39,6 +43,7 @@ class CyberpunkCampaignCog(commands.Cog):
         self.bot = bot
         self.store = store or CampaignStore()
         self.award_campaign = award_campaign
+        self.champion_locks = {}
         self.opponents = {
             "Grimm": "Grimm cracks his bony knuckles. \"Let's see what you've got.\"",
             "Bloom": 'Bloom twirls a neon scythe. "Time for dramatic heroics!"',
@@ -368,6 +373,7 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._say(ctx, "Start the campaign with ?cyberstart.")
         else:
             await self._flush_collection(ctx, state)
+            await self._flush_champions(ctx, state)
         return state
 
     def _award(self, guild_id, member_id, event_id, item, rarity):
@@ -406,6 +412,45 @@ class CyberpunkCampaignCog(commands.Cog):
             if remaining:
                 await self._say(ctx, "Some campaign collectibles remain queued and will retry on the next campaign interaction.")
 
+    def _setup_champion_role(self, guild_id):
+        try:
+            return server_layout.read_state().get(str(guild_id), {}).get("roles", {}).get("Neon Champion")
+        except (OSError, ValueError):
+            return None
+
+    async def _flush_champions(self, ctx, state):
+        if not any(not done for done in state.get("champion_awards", {}).values()):
+            return
+        guild, channel, user = self._ids(ctx)
+        lock = self.champion_locks.setdefault(guild, asyncio.Lock())
+        async with lock:
+            try:
+                latest = await asyncio.to_thread(self.store.load, guild, channel)
+                if not latest:
+                    return
+                role_id = latest.get("champion_role_id")
+                if role_id is None:
+                    captured = self._setup_champion_role(guild)
+                    if not captured:
+                        return
+                    _, latest = await asyncio.to_thread(self.store.apply, guild, channel, user,
+                                                        "championconfig", captured)
+                    role_id = latest["champion_role_id"]
+                if not role_id:
+                    return
+                delivered = 0
+                for member, done in latest.get("champion_awards", {}).items():
+                    if done:
+                        continue
+                    status = await grant_champion_role(ctx.guild, int(member), role_id)
+                    if status in {"success", "already"}:
+                        if await asyncio.to_thread(self.store.acknowledge_champion, guild, channel, member, role_id):
+                            delivered += 1
+                if delivered:
+                    await self._say(ctx, f"Neon Champion: {delivered} earned cosmetic title(s) delivered.")
+            except (OSError, sqlite3.Error, ChampionRoleError):
+                logger.warning("Champion role delivery deferred; earned titles are saved.")
+
     async def _action(self, ctx, action, *args, narrate=False):
         try:
             result, state = await asyncio.to_thread(self.store.apply, *self._ids(ctx), action, *args)
@@ -417,6 +462,7 @@ class CyberpunkCampaignCog(commands.Cog):
             return None
         await self._say(ctx, result)
         await self._flush_collection(ctx, state)
+        await self._flush_champions(ctx, state)
         if narrate or action in {"choose", "heal", "rest", "favor"}:
             reaction = action_reaction(state, action, result, actor_id=ctx.author.id)
             companion = companion_reaction(state, action, result)
@@ -448,7 +494,8 @@ class CyberpunkCampaignCog(commands.Cog):
     @commands.command(name="cyberhelp")
     async def cyber_help(self, ctx):
         await self._say(ctx, "**Neon Goon City** • six-player cooperative campaign\n"
-                        "?cyberstart [easy|medium|hard] — start or resume; difficulty locks once players join\n"
+                        "?cyberstart [easy|medium|hard] [short|medium|long] — select settings before players join, or resume unchanged\n"
+                        "Five chapters. Short/medium/long need 1/2/3 progress points each (Hard adds one).\n"
                         "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
                         "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
                         "?cyberexplore — reveal the next scene\n"
@@ -460,14 +507,49 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
                         "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
                         "?cyberheal / ?cyberrest — recover HP; ?cybercharge <item> — recharge gear outside combat\n"
-                        "?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
+                        "?cybergear <class> [page] / ?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
                         "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
+                        "?cybertrade @member <your item> <their item> / ?cybertrades / ?cyberaccept|cyberdecline|cybercancel <code>\n"
+                        "?cyberchampion [status|enable|disable] — cosmetic finale title; setup enables it.\n"
                         "?cyberleave — leave, keeping your character. Progress is saved each turn.")
 
+    @commands.command(name="cyberchampion")
+    async def cyber_champion(self, ctx, mode: str = "status"):
+        """Check the cosmetic title or configure it as server owner."""
+        guild, channel, user = self._ids(ctx)
+        mode = mode.casefold()
+        if mode not in {"status", "enable", "disable"}:
+            await self._say(ctx, "Use ?cyberchampion status, enable or disable.")
+            return
+        if mode != "status" and user != ctx.guild.owner_id:
+            await self._say(ctx, "Only the server owner can configure the Champion role.")
+            return
+        try:
+            state = await asyncio.to_thread(self.store.load, guild, channel)
+            if not state:
+                await self._say(ctx, "Start a campaign with ?cyberstart first.")
+                return
+            if mode == "status":
+                role = state.get("champion_role_id")
+                if role is None:
+                    role = self._setup_champion_role(guild)
+                earned = state.get("champion_awards", {}).get(str(user))
+                status = "delivered" if earned is True else "earned, pending role delivery" if earned is False else "not earned"
+                await self._say(ctx, f"Neon Champion awards {'enabled' if role else 'disabled'}; your title: {status}.")
+                return
+            lock = self.champion_locks.setdefault(guild, asyncio.Lock())
+            async with lock:
+                role = await enable_champion_role(ctx.guild) if mode == "enable" else None
+                result, state = await asyncio.to_thread(self.store.apply, guild, channel, user, "championconfig", role)
+            await self._say(ctx, result)
+            await self._flush_champions(ctx, state)
+        except (OSError, sqlite3.Error, ChampionRoleError) as exc:
+            await self._say(ctx, str(exc) if isinstance(exc, ChampionRoleError) else "Champion setup unavailable.")
+
     @commands.command(name="cyberstart")
-    async def cyber_start(self, ctx, difficulty: str = ""):
-        """Start or resume without resetting progress."""
-        await self._action(ctx, "start", difficulty)
+    async def cyber_start(self, ctx, difficulty: str = "", *, length: str = ""):
+        """Start or resume; choose easy/medium/hard and short/medium/long before characters join."""
+        await self._action(ctx, "start", difficulty, length)
 
     @commands.command(name="cybercreate", aliases=["cyberjoin"])
     async def cyber_create(self, ctx, char_class: str, *, background: str = ""):
@@ -555,6 +637,40 @@ class CyberpunkCampaignCog(commands.Cog):
         lines.extend(f"• ?cyberfavor {name} — {offer} ({'used' if name in used else 'available'})"
                      for name, offer in offerings.items())
         await self._say(ctx, "\n".join(lines))
+
+    @commands.command(name="cybertrade")
+    @commands.cooldown(3, 60, commands.BucketType.user)
+    async def cyber_trade(self, ctx, member: discord.Member, offered: str, requested: str):
+        """Offer an unequipped campaign item for another member's eligible gear."""
+        if member.bot or member.guild.id != ctx.guild.id:
+            await self._say(ctx, "Choose another human in this server.")
+            return
+        await self._action(ctx, "geartrade", member.id, offered, requested)
+
+    @commands.command(name="cybertrades")
+    async def cyber_trades(self, ctx):
+        """Show your own pending campaign gear exchanges."""
+        state = await self._load(ctx)
+        if state:
+            for line in list_equipment_trades(state, ctx.author.id).splitlines():
+                await self._say(ctx, line)
+
+    @commands.command(name="cyberaccept")
+    async def cyber_accept(self, ctx, token: str):
+        await self._action(ctx, "gearaccept", token)
+
+    @commands.command(name="cyberdecline")
+    async def cyber_decline(self, ctx, token: str):
+        await self._action(ctx, "geardecline", token)
+
+    @commands.command(name="cybercancel")
+    async def cyber_cancel(self, ctx, token: str):
+        await self._action(ctx, "gearcancel", token)
+
+    @commands.command(name="cybergear")
+    async def cyber_gear(self, ctx, role: str, page: int = 1):
+        """View class gear and legendary implant catalog."""
+        await self._say(ctx, class_catalog(role.casefold(), page))
 
     @commands.command(name="cybershop")
     async def cyber_shop(self, ctx):
@@ -676,7 +792,7 @@ class CyberpunkCampaignCog(commands.Cog):
         state = await self._load(ctx)
         if state:
             chapter = quest(state)
-            await self._say(ctx, (f"**{chapter[0]}** — {chapter[2]} ({state['progress']}/2)\n"
+            await self._say(ctx, (f"**{chapter[0]}** — {chapter[2]} ({progress_summary(state)})\n{length_summary(state)}\n"
                                   if chapter else "All chapters completed! ") + route_summary(state))
 
     @commands.command(name="cyberjournal")

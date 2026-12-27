@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 
-from src.campaign import quest
+from src.campaign import quest, progress_summary
 from src.campaign_progression import BOSSES, ROUTES, VILLAINS, selected_route, ending_for
 
 # Intent matching inspects only bounded ephemeral input. No player text,
@@ -370,7 +370,7 @@ def _district_line(state, persona, context):
 
 
 def _objective(state, context):
-    text = f"Current objective in {context.district} ({context.title}): {context.objective}"
+    text = f"Current objective in {context.district} ({context.title}): {context.objective} Progress: {progress_summary(state)}."
     if context.route_label and context.favored_skill:
         text += f" Chosen route: {context.route_label}; its favored skill is {context.favored_skill}."
     elif not state.get("progress") and not state.get("encounter") and state["chapter"] not in state.get("route_locks", []):
@@ -620,7 +620,7 @@ def action_reaction(state, action, result, actor_id=None, *, chapter_context=Non
         status, _ = _player_status(state, actor_id)
         return line + (" " + status if status else "")
     if outcome in {"success", "victory", "choose"}:
-        return line + f" Current objective: {context.objective}"
+        return line + f" Current objective: {context.objective} Progress: {progress_summary(state)}."
     return line
 
 

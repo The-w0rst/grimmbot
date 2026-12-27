@@ -299,8 +299,9 @@ async def apply_layout(guild, plan, reason, completed):
             perms = discord.Permissions.none()
             if step.kind == "staff-role":
                 perms.update(**dict.fromkeys(STAFF_PERMS, True))
+            options = {"colour": discord.Colour.gold(), "mentionable": False} if step.name == "Neon Champion" else {}
             created[("role", step.name)] = await guild.create_role(
-                name=step.name, permissions=perms, reason=reason
+                name=step.name, permissions=perms, reason=reason, **options
             )
         elif step.kind == "staff-position":
             # Refresh roles after creation; gateway role positions can be stale.

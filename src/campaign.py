@@ -8,6 +8,8 @@ import json
 import random
 import sqlite3
 import uuid
+from src.campaign_loot import award_chapter_gear
+from src.campaign_trade import offer_equipment_trade, resolve_equipment_trade
 
 from src.campaign_progression import (
     GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
@@ -21,6 +23,59 @@ DB_PATH = Path(__file__).resolve().parents[1] / "config" / "campaigns.sqlite3"
 MAX_PARTY = 6
 MAX_JOURNAL = 24
 DIFFICULTIES = ("easy", "medium", "hard")
+CAMPAIGN_LENGTHS = {"short": 1, "medium": 2, "long": 3}
+START_USAGE = "Choose ?cyberstart [easy|medium|hard] [short|medium|long]."
+
+
+def configured_progress_goal(difficulty, length):
+    """New campaigns retain five chapters; Hard adds one milestone per chapter."""
+    return CAMPAIGN_LENGTHS[length] + int(difficulty == "hard")
+
+
+def progress_goal(state):
+    """Use the saved target; legacy campaigns historically had exactly two points."""
+    return state.get("progress_goal", 2)
+
+
+def progress_summary(state):
+    return f"{state['progress']}/{progress_goal(state)}"
+
+
+def length_summary(state):
+    length = state.get("length", "medium").title()
+    goal = progress_goal(state)
+    return f"Length: {length} ({goal} progress point{'s' if goal != 1 else ''} per chapter)"
+
+
+def is_final_progress_point(state):
+    return state["progress"] == progress_goal(state) - 1
+
+
+def _start_settings(state, args):
+    """Apply explicitly supplied options only; no options means resume unchanged."""
+    if len(args) > 2:
+        raise CampaignError(START_USAGE)
+    difficulty = str(args[0]).strip().casefold() if args and args[0] else ""
+    length = str(args[1]).strip().casefold() if len(args) > 1 and args[1] else ""
+    # 'short' and 'long' are unambiguous by themselves; 'medium' alone is difficulty.
+    if difficulty in {"short", "long"} and not length:
+        difficulty, length = "", difficulty
+    if (difficulty and difficulty not in DIFFICULTIES) or (length and length not in CAMPAIGN_LENGTHS):
+        raise CampaignError(START_USAGE)
+    if not difficulty and not length:
+        return
+    mode = difficulty or state["difficulty"]
+    pacing = length or state["length"]
+    locked = state["players"] or state["chapter"] or state["progress"] or state["encounter"]
+    if locked:
+        if (mode, pacing) != (state["difficulty"], state["length"]):
+            raise CampaignError("Difficulty and length are locked once characters join. Resume with ?cyberstart.")
+        # A pre-upgrade Hard campaign preserves its original two-point goal even
+        # when the player explicitly repeats the same settings.
+        return
+    state["difficulty"] = mode
+    state["length"] = pacing
+    state["progress_goal"] = configured_progress_goal(mode, pacing)
 
 
 def difficulty_modifiers(state):
@@ -57,10 +112,11 @@ ATTRIBUTES = {
 def attributes(player):
     """Class attributes plus one owned cyberware bonus; values stay bounded."""
     values = dict(zip(("speed", "reflex", "intelligence"), ATTRIBUTES[player["class"].casefold()]))
-    for slot in ("armor", "cyberware"):
+    for slot in SLOTS:
         item = player.get("equipment", {}).get(slot)
         gear = GEAR.get(item)
-        if gear and gear.slot == slot and player["inventory"].get(item, 0):
+        if (gear and gear.slot == slot and player["inventory"].get(item, 0)
+                and (not gear.allowed_class or gear.allowed_class == player["class"].casefold())):
             for key, bonus in gear.attributes:
                 values[key] = max(0, min(5, values[key] + bonus))
     return values
@@ -122,16 +178,22 @@ def _clean(value, limit):
 
 
 def _new():
-    return {"version": 2, "difficulty": "medium", "revision": 0, "players": {}, "chapter": 0, "progress": 0,
+    return {"version": 3, "difficulty": "medium", "length": "medium", "progress_goal": 2,
+            "revision": 0, "players": {}, "chapter": 0, "progress": 0,
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
-            "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {}}
+            "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {},
+            "champion_role_id": None, "champion_awards": {}}
 
 
 def _upgrade(state):
     """Upgrade old saved sheets in place without changing rolls, HP or inventory."""
-    state["version"] = 2
+    state["version"] = 3
     state.setdefault("difficulty", "medium")
+    state.setdefault("length", "medium")
+    # Every previously saved campaign, including Hard, used two milestones.
+    # Preserve that exact pacing, progress and any encounter's saved HP/DC/boss.
+    state.setdefault("progress_goal", 2)
     state.setdefault("routes", {})
     state.setdefault("route_locks", [])
     if (state["progress"] or state["encounter"]) and state["chapter"] not in state["route_locks"]:
@@ -142,6 +204,8 @@ def _upgrade(state):
     state.setdefault("reward_outbox", [])
     state.setdefault("chapter_contributors", {})
     state.setdefault("companion_favors", {})
+    state.setdefault("champion_role_id", None)
+    state.setdefault("champion_awards", {})
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
         player["equipment"].setdefault("cyberware", None)
@@ -277,18 +341,32 @@ def _queue_boss_rewards(state, foe, finisher):
         _queue_reward(state, member, prefix + ":party", party_item, "rare")
     if finisher in eligible:
         _queue_reward(state, finisher, prefix + ":finisher", finisher_item, "legendary")
+    if state["chapter"] == 4:
+        for member in eligible:
+            state.setdefault("champion_awards", {}).setdefault(member, False)
     return (f" **Boss defeated: {boss}!** Collection rewards queued: {party_item} for {len(eligible)} contributing player(s); "
-            f"{finisher_item} for the finisher ({state['players'][finisher]['class']}).")
+            f"{finisher_item} for the finisher ({state['players'][finisher]['class']})."
+            + (" Neon Champion title earned by the contributing party." if state["chapter"] == 4 else ""))
 
 
-def _progress(state):
+def _progress(state, loot_rng=None):
     state["progress"] += 1
-    if state["progress"] < 2:
-        return "Quest progress: 1/2."
+    if state["progress"] < progress_goal(state):
+        result = f"Quest progress: {progress_summary(state)}."
+        if state["progress"] >= 2:
+            contributors = state["chapter_contributors"].get(str(state["chapter"]), [])
+            loot = award_chapter_gear(state, _eligible_contributors(state, contributors), GEAR,
+                                      loot_rng or random.SystemRandom(), milestone=state["progress"])
+            if loot:
+                result += "\nPersonal loot:\n" + loot
+        return result
     completed = quest(state)[0]
     route = selected_route(state)
     contributors = state["chapter_contributors"].get(str(state["chapter"]), [])
     collection = _queue_chapter_collectible(state, "route", contributors) if route else ""
+    gear_loot = award_chapter_gear(state, _eligible_contributors(state, contributors), GEAR, loot_rng or random.SystemRandom())
+    if gear_loot:
+        collection += "\nPersonal loot:\n" + gear_loot
     loot = route.loot if route else DEFAULT_LOOT[state["chapter"]]
     credits = 15 + (route.extra_credits if route else 0)
     _reward(state, 20, credits)
@@ -300,7 +378,8 @@ def _progress(state):
     state["progress"] = 0
     state["scene"] = ""
     state["rested"] = False
-    reward = f"+20 XP, +{credits} credits, a medkit (cap five) and {GEAR[loot].label} (if not owned) each."
+    reward = (f"Quest progress: {progress_goal(state)}/{progress_goal(state)}. "
+              f"+20 XP, +{credits} credits, a medkit (cap five) and {GEAR[loot].label} (if not owned) each.")
     if not quest(state):
         state["ending"] = ending_for(state)
         return f"**{completed} complete!** {reward} {state['ending']} Campaign finished." + collection
@@ -309,7 +388,7 @@ def _progress(state):
 
 def describe(state):
     chapter = quest(state)
-    objective = (f"{chapter[0]} — {chapter[1]}: {chapter[2]} ({state['progress']}/2)"
+    objective = (f"{chapter[0]} — {chapter[1]}: {chapter[2]} ({progress_summary(state)})"
                  if chapter else "All five chapters completed. " + (state.get("ending") or ""))
     party = "; ".join(
         f"{p['class']} Lv{p['level']} HP {p['hp']}/{p['max_hp']}" + (" (paused)" if p.get("paused", False) else "")
@@ -325,8 +404,20 @@ def describe(state):
         combat += f" | Next: {telegraph.label}"
     if enemy and enemy.get("villain") in VILLAINS:
         combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
-    return (f"Difficulty: {state.get('difficulty', 'medium').title()} | {objective}\nParty: {party}{combat}\n"
+    return (f"Difficulty: {state.get('difficulty', 'medium').title()} | {length_summary(state)} | {objective}\nParty: {party}{combat}\n"
             f"Victories: {state['wins']} | Retreats: {state['losses']}")
+
+
+def finale_bonus(state, player, boss):
+    if state["chapter"] != 4 or not boss:
+        return 0
+    for slot in ("weapon", "cyberware"):
+        item = player.get("equipment", {}).get(slot)
+        gear = GEAR.get(item)
+        if (gear and gear.bonded and gear.slot == slot and player["inventory"].get(item, 0)
+                and gear.allowed_class == player["class"].casefold()):
+            return 2
+    return 0
 
 
 def tactics_preview(state, user):
@@ -334,7 +425,7 @@ def tactics_preview(state, user):
     player = _player(state, user)
     chapter = _require_quest(state)
     foe = state["encounter"]
-    boss = foe.get("boss", False) if foe else state["progress"] == 1
+    boss = foe.get("boss", False) if foe else is_final_progress_point(state)
     dc = foe.get("dc", chapter[4]) if foe else (
         chapter[4] + min(2, state["villains"][villain_id(state)]["defeats"]) + int(boss)
     )
@@ -342,9 +433,12 @@ def tactics_preview(state, user):
     route = selected_route(state)
     bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
              + (2 if route and route.favored == "combat" else 0))
-    return tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
-                         dc, bonus, damage, guard, retaliation=difficulty_modifiers(state)[2],
-                         reflex_guard=int(attributes(player)["reflex"] >= 4)) + "\n" + charge_summary(player)
+    relic = finale_bonus(state, player, boss)
+    stage = ("Current encounter: " if foe else "Next fight: ") + ("chapter boss" if boss else "ordinary proxy")
+    return (f"{length_summary(state)} | Chapter progress: {progress_summary(state)} | {stage}\n"
+            + tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
+                            dc, bonus + relic, damage + relic, guard, retaliation=difficulty_modifiers(state)[2],
+                            reflex_guard=int(attributes(player)["reflex"] >= 4)) + "\n" + charge_summary(player))
 
 
 def context_summary(state):
@@ -359,9 +453,10 @@ def context_summary(state):
 
 
 class CampaignStore:
-    def __init__(self, path=None, rng=None):
+    def __init__(self, path=None, rng=None, loot_rng=None):
         self.path = Path(path or DB_PATH)
         self.rng = rng or random.SystemRandom()
+        self.loot_rng = loot_rng or random.SystemRandom()
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -434,17 +529,36 @@ class CampaignStore:
                     return True
             return False
 
+    def acknowledge_champion(self, guild, channel, member_id, role_id):
+        """Acknowledge only a queued title under the still-configured role."""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
+                               (str(guild), str(channel))).fetchone()
+            if not row:
+                return False
+            state = _upgrade(json.loads(row[0]))
+            if state["champion_role_id"] != role_id or state["champion_awards"].get(str(member_id)) is not False:
+                return False
+            state["champion_awards"][str(member_id)] = True
+            self._save(conn, guild, channel, state)
+            return True
+
     def _action(self, state, user, action, *args):
+        if action == "championconfig":
+            # Only the owner-authorized Discord command calls this with validated role ID.
+            state["champion_role_id"] = int(args[0]) if args and args[0] is not None else 0
+            return ("Neon Champion cosmetic awards enabled." if state["champion_role_id"]
+                    else "Neon Champion role awards disabled; existing earned titles are retained.")
+        if action in {"geartrade", "gearaccept", "geardecline", "gearcancel"}:
+            try:
+                if action == "geartrade":
+                    return offer_equipment_trade(state, user, str(args[0]), args[1], args[2])
+                return resolve_equipment_trade(state, user, args[0], action.removeprefix("gear"))
+            except ValueError as exc:
+                raise CampaignError(str(exc)) from exc
         if action == "start":
-            if args and args[0]:
-                mode = str(args[0]).casefold()
-                if mode not in DIFFICULTIES:
-                    raise CampaignError("Choose ?cyberstart easy, medium, or hard.")
-                if state["players"] or state["chapter"] or state["progress"] or state["encounter"]:
-                    if mode != state["difficulty"]:
-                        raise CampaignError("Difficulty is locked once characters join. Resume with ?cyberstart.")
-                else:
-                    state["difficulty"] = mode
+            _start_settings(state, args)
             return "Welcome to Neon Goon City. Your progress is saved. " + describe(state)
         if action == "create":
             kind = str(args[0]).casefold()
@@ -531,6 +645,8 @@ class CampaignStore:
                         raise CampaignError("You already carry the maximum five medkits.")
                     price = MEDKIT_PRICE
                 elif gear:
+                    if gear.allowed_class:
+                        raise CampaignError("Class gear is earned through campaign loot, not sold.")
                     if player["inventory"].get(item, 0):
                         raise CampaignError("You already own that gear.")
                     price = gear.price
@@ -545,6 +661,8 @@ class CampaignStore:
                 gear = GEAR.get(item)
                 if gear is None or not player["inventory"].get(item):
                     raise CampaignError("Equip an owned item from ?cyberinventory.")
+                if gear.allowed_class and gear.allowed_class != player["class"].casefold():
+                    raise CampaignError("That gear belongs to a different class.")
                 player["equipment"][gear.slot] = item
                 return f"Equipped {gear.label} in the {gear.slot} slot."
             if item not in SLOTS:
@@ -657,7 +775,7 @@ class CampaignStore:
             if success:
                 _record_chapter_contributors(state, [user])
                 collection = _queue_chapter_collectible(state, "objective", [user])
-                result += "success! " + _progress(state) + collection
+                result += "success! " + _progress(state, self.loot_rng) + collection
             else:
                 player["hp"] = max(1, player["hp"] - 2)
                 result += f"setback. HP {player['hp']}/{player['max_hp']}."
@@ -675,7 +793,7 @@ class CampaignStore:
                 history = state["villains"][rival]
                 hp_boost = min(4, 2 * history["defeats"])
                 dc_boost = min(2, history["defeats"])
-                boss = state["progress"] == 1
+                boss = is_final_progress_point(state)
                 hp = max(3, 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1)
                          + hp_boost + (3 if boss else 0) + difficulty_modifiers(state)[1])
                 name = BOSSES[state["chapter"]][0] if boss else chapter[3]
@@ -701,7 +819,9 @@ class CampaignStore:
             skill_bonus, damage_bonus, guard = gear_effects(player, "combat")
             bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
                      + (2 if route and route.favored == "combat" else 0))
-            bonus += style.accuracy
+            relic = finale_bonus(state, player, foe.get("boss", False))
+            bonus += style.accuracy + relic
+            damage_bonus += relic
             # Existing in-flight version-one encounters retain the old DC and HP.
             dc = foe.get("dc", chapter[4])
             hit = roll == 20 or (roll != 1 and roll + bonus >= dc)
@@ -721,7 +841,7 @@ class CampaignStore:
                 _record_chapter_contributors(state, foe["contributors"])
                 collection = _queue_chapter_collectible(state, "combat", foe["contributors"])
                 collection += _queue_boss_rewards(state, foe, user)
-                result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
+                result += "Victory! +10 XP and +5 credits each. " + _progress(state, self.loot_rng) + collection
             else:
                 raw = (self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
                        + difficulty_modifiers(state)[2]

@@ -422,3 +422,9 @@ overrides.
 The public personas share a deterministic 15% random-chatter roll per eligible
 human message; at most one persona wins that spontaneous-reply roll. Keyword
 responses and welcome messages are separate. Goon never participates.
+
+Server setup also creates a non-mentionable gold **Neon Champion** role with
+zero permissions. Actual final-boss contributors can earn it in the offline
+campaign; nothing is granted merely by setup. Use existing-server preview to
+add the role without changing existing permissions, and `?cyberchampion` to
+check award status.

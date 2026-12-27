@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 # Member gates and bot-awarded roles are not opt-in labels.
 PROTECTED_NAMES = {
+    "neon champion",
     "member", "staff", "royalty", "server booster", "grimm's shield",
     "bloom's blessing", "cursed",
 }

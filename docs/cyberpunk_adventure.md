@@ -103,12 +103,18 @@ and **Party Chat** voice, accessible to normal Members. Run the existing setup p
 and apply only after reviewing it. The campaign commands belong in #neon-goon-city;
 neither Goon nor ordinary random character chatter interrupts the campaign.
 
-1. Type **?cyberstart easy|medium|hard** to choose the difficulty of a new shared campaign; ordinary **?cyberstart** resumes it (default Medium). Difficulty locks when the first character joins. Existing saves retain Medium.
+1. Type **?cyberstart [easy|medium|hard] [short|medium|long]** to choose difficulty
+   and campaign length. For example, **?cyberstart hard long** is a longer,
+   tougher adventure. Both default to Medium for a new save; **?cyberstart**
+   without arguments resumes the exact saved settings. Choose or adjust them
+   before the first character joins. Existing saves retain their previous
+   difficulty, Medium length label and original two-point chapter targets.
 2. Each participant types **?cybercreate netrunner <background>** (or solo, ghost, face,
    medic, tech). Up to six players join the same campaign.
 3. **?cyberexplore** reveals a scene. **?cyberquest** shows the current objective.
 4. **?cyberact tech <action>** rolls a skill check; other skills are combat, stealth,
-   talk and medicine. Two successful actions or combat victories finish a chapter.
+   talk and medicine. Successful checks or combat victories each grant one
+   progress point; the selected length and difficulty determine the chapter target.
 5. **?cyberfight** resolves one attack and an enemy response. The final
    progress-point fight of each chapter is the chapter's boss (see below). **?cyberparty** shows
    whose turn it is. **?cyberheal** consumes a medkit; **?cyberrest** heals the party
@@ -129,8 +135,9 @@ neither Goon nor ordinary random character chatter interrupts the campaign.
 
 ### Routes, recurring villains and equipment
 
-The original five chapters and two successful checks or victories per chapter
-remain playable. At the start of any chapter, **?cyberquest** shows optional
+All five original chapters remain playable at every length.
+The default Medium difficulty and Medium length still require two successful
+checks or victories per chapter. At the start of any chapter, **?cyberquest** shows optional
 routes; the current turn's player can lock one route with **?cyberchoose
 <route>** before the first skill check or fight. If the party simply plays,
 the classic route stays available. Every chosen route changes the actual
@@ -147,8 +154,10 @@ and sometimes extra credits. The finale also remembers earlier decisions.
 
 **?cybervillains** reveals recurring rivals Switchback and Velvet Relay.
 Their defeated proxies return with bounded stronger defenses; each new
-encounter uses their persisted history. The second progress-point fight in
-a chapter is a distinct boss proxy, with extra HP and difficulty. A skill
+encounter uses their persisted history. A fight at the final required progress
+point in a chapter is a distinct boss proxy, with extra HP and difficulty
+(e.g. the second point on the default pace, the first on Easy Short, and the
+fourth on Hard Long). A skill
 check can complete the chapter without fighting its boss. Random exploration
 scenes are story flavor; only the rules engine awards actual loot or credits.
 
@@ -219,9 +228,12 @@ reward is awarded at most once per eligible member in a saved campaign:
 | 4 — The Sushi Signal | Harbor Tide Tag | Sushi Signal Marker | Salvage Proxy Bearing | Dockworker's Route Flag | Harbor Beacon Trophy | Harbor Last Light |
 | 5 — The City Beneath | Forgotten Metro Token | Network Handshake Seal | Guardian Proxy Lens | City Charter Emblem | Neon City Core Trophy | Neon City Final Spark |
 
-All 30 are obtainable in one solo campaign: choose a route, explore, pass
-one skill check, then defeat the chapter's boss as the second progress
-point. In multiplayer campaigns the actual contributors earn their own
+All 30 are obtainable in one solo campaign at the default pace or longer:
+choose a route, explore, pass at least one skill check, then defeat the
+chapter's boss as the final progress point. On Easy or Medium Short there
+is only one available progress point per chapter, so a skill-check finish
+or a boss finish earns different souvenirs; not all 30 can be earned in
+one such short run. In multiplayer campaigns the actual contributors earn their own
 eligible items. Paused or inactive players do not receive combat, route or
 boss awards while inactive. Earned reward IDs prevent claiming another copy
 merely by trading the original.
@@ -306,10 +318,41 @@ storytelling takes over; saved progress, inventories, and turn order stay author
 - **Medium:** original balanced rules with no changes to existing saves.
 - **Hard:** target numbers rise by 1 and enemy HP rises by 1–3 as chapters advance. Retaliation remains unchanged to avoid overwhelming weaker classes.
 
-All difficulties retain routes, gear, boss identity, collectible rewards, and
-party-size scaling. The tactics preview uses the actual difficulty. New
-characters have the same starting resources on every mode. No difficulty
-change mid-campaign; use another campaign channel to start fresh.
+All difficulties retain routes, gear, boss identity and party-size scaling.
+New characters have the same starting resources on every mode.
+
+### Campaign length
+
+All five chapters are always available. Difficulty still controls the
+challenge of a check or fight; length separately controls how many successful
+progress points advance a chapter. New Hard campaigns require one additional
+milestone per chapter.
+
+| Difficulty | Short | Medium | Long |
+| --- | ---: | ---: | ---: |
+| Easy | 1 / 5 total | 2 / 10 total | 3 / 15 total |
+| Medium | 1 / 5 total | 2 / 10 total | 3 / 15 total |
+| Hard | 2 / 10 total | 3 / 15 total | 4 / 20 total |
+
+Cells show required successful progress points per chapter / across all five
+chapters, not combat turns or a guaranteed duration. A failed check or
+incomplete fight does not advance the objective. The final progress-point
+fight is always the chapter boss, but a successful skill check at that point
+is a valid alternative. Status, quest, narration, and tactics preview use
+the saved target.
+
+Before anyone joins, a party may run **?cyberstart easy short** or any of the
+nine combinations. **?cyberstart short** and **?cyberstart long** change just
+the length; a single **medium** is interpreted as difficulty. Use two words
+to choose Medium length explicitly. **?cyberstart** alone never resets
+progress or settings. Both settings lock permanently after a character
+joins, including inactive characters retained in the save. Use another
+campaign channel for a fresh campaign.
+
+Older saves keep their exact prior two-point chapter target, even if they
+were Hard, and their in-flight foe, initiative, HP and existing rewards are
+unchanged. A new Hard Medium campaign uses three points per chapter; that
+new pacing does not retroactively alter a saved campaign.
 
 ### Initiative, attributes and rechargeable armor
 
@@ -345,3 +388,60 @@ absorbs damage. At zero charges, it provides no protection. Its battery persists
 through restart and equipment swapping; a safehouse rest recharges it or use
 `?cybercharge pulse_shield` outside combat for 4 campaign credits. Full batteries
 cannot be charged again. The inventory and tactics preview show live charge.
+
+### Class-specific equipment, rare drops and trades
+
+The campaign now has 113 usable equipment choices: 17 universal pieces in
+the shop, plus 96 class-specific earned pieces (16 per class). Medkits and
+the separate 30 collectible trophies are not counted as equipment. Use
+`?cybergear <solo|netrunner|ghost|face|medic|tech> [1|2]` to inspect builds.
+The first page lists five common, three uncommon and two rare pieces; page two
+shows five legendary implants and one legendary weapon. They offer different weapon, armor, tool and
+cyberware combinations instead of a single class best-in-slot weapon.
+
+Each active contributor receives one personal class-item roll per completed
+chapter: common 60%, uncommon 30%, rare 10%. Items are not shared rolls or
+bought in the shop; players cannot farm an earlier award by trading it.
+If every unearned item of a rolled rarity is unavailable, another available
+tier is used. Universal route loot continues independently.
+
+At the end of chapter four, the story awards exactly one legendary item to
+a random participating contributor, chosen from their six class-specific
+legendaries (five implants and a weapon). It synchronizes with their neural signature and is permanently
+bound to that character. It can be unequipped and re-equipped but never
+traded. When equipped, it grants +2 hit accuracy and +2 damage against the
+City Core Guardian; every build can defeat the boss without it. No earlier
+awards are retroactively generated for migrated saves.
+
+Outside combat, `?cybertrade @member <your_item_key> <their_item_key>` creates
+a one-for-one trade offer with a 24-hour expiry. Both players must be active
+and unpaused, and both items must be owned, distinct, unequipped, unbound, and
+compatible with their recipients' classes. Check item keys in
+`?cyberinventory` and pending offers with `?cybertrades`. The recipient uses
+`?cyberaccept <code>` or `?cyberdecline <code>`; the sender can use
+`?cybercancel <code>`. Acceptance rechecks both items and swaps them atomically
+including exact shield battery charge; no equipment changes until acceptance.
+Offer codes do not unlock other players' data or allow an outsider to accept.
+
+Longer campaigns award an additional personal gear roll at each intermediate
+milestone after the first, provided unearned class gear remains. XP and levels
+remain uncapped. All six legendary weapons are neural-bound just like the
+five implants per class, and can occupy the weapon slot without becoming tradable.
+
+### Cosmetic Neon Champion title
+
+Confirmed initial/server setup creates a gold **Neon Champion** role with no
+permissions and no channel access overrides, and captures its ID. No role is
+granted merely for setup. Every participating contributor to the actual final
+boss victory earns the title, even if they did not land the last hit. It is
+queued in the campaign save and delivered through the verified role if the bot
+has Manage Roles and the hierarchy permits. A missing/unsafe role or absent
+member leaves the title pending without disrupting the game. No role is
+created automatically during combat.
+
+Use `?cyberchampion` to check your title or, as the actual server owner,
+`?cyberchampion enable` to create/verify the cosmetic role if needed and
+`?cyberchampion disable` to stop future role grants without removing earned
+titles. Existing saves that already finished before this update are not
+retroactively awarded titles. The title grants no access, powers, currency,
+or game advantage.

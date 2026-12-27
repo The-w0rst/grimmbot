@@ -1,5 +1,6 @@
 """Original, data-driven Neon Goon City routes, gear and recurring rivals."""
 from dataclasses import dataclass
+from src.campaign_loot import class_gear
 
 
 @dataclass(frozen=True)
@@ -12,6 +13,9 @@ class Gear:
     guard: int = 0
     attributes: tuple = ()
     capacity: int = 0
+    allowed_class: str | None = None
+    rarity: str = "common"
+    bonded: bool = False
 
 
 GEAR = {
@@ -33,6 +37,7 @@ GEAR = {
     "reflex_dampener": Gear("Reflex Dampener", "cyberware", 20, guard=1),
     "pulse_shield": Gear("Pulse Shield", "armor", 22, guard=2, capacity=3),
 }
+GEAR.update(class_gear(Gear))
 SLOTS = ("weapon", "armor", "tool", "cyberware")
 DEFAULT_LOOT = ("arc_baton", "coil_glove", "holo_badge", "padded_vest", "signal_core")
 MEDKIT_PRICE = 6
@@ -48,13 +53,14 @@ def gear_effects(player, skill=None):
     skill_bonus = damage = guard = 0
     for slot, item in player.get("equipment", {}).items():
         gear = GEAR.get(item)
-        if not gear or gear.slot != slot or player["inventory"].get(item, 0) < 1:
+        if (not gear or gear.slot != slot or player["inventory"].get(item, 0) < 1
+                or (gear.allowed_class and gear.allowed_class != player["class"].casefold())):
             continue
         skill_bonus += sum(bonus for name, bonus in gear.skills if name == skill)
         damage += gear.damage
         if not gear.capacity or charge_remaining(player, item) > 0:
             guard += gear.guard
-    return skill_bonus, damage, guard
+    return min(5, skill_bonus), min(4, damage), min(4, guard)
 
 
 def charge_remaining(player, item):
@@ -82,8 +88,20 @@ def gear_summary(gear):
 def shop_summary():
     return "Gear shop (credits)\n" + "\n".join(
         f"{item} — {gear.label}, {gear.slot}, {gear.price} credits; {gear_summary(gear)}"
-        for item, gear in GEAR.items()
+        for item, gear in GEAR.items() if not gear.allowed_class
     ) + f"\nmedkit — {MEDKIT_PRICE} credits; heals 6 HP, maximum five.\nBuy with ?cyberbuy <item>; equip with ?cyberequip <item>."
+
+
+def class_catalog(role, page=1):
+    entries = [(item, gear) for item, gear in GEAR.items() if gear.allowed_class == role]
+    if not entries or page not in (1, 2):
+        return "Choose solo, netrunner, ghost, face, medic or tech and page 1 or 2."
+    selected = entries[(page - 1) * 10:page * 10]
+    lines = [f"**{role.title()} campaign gear** — page {page}/2 (earned, not sold)"]
+    for item, gear in selected:
+        bound = " • neural-bound" if gear.bonded else ""
+        lines.append(f"{item} — {gear.label} [{gear.rarity.title()}{bound}], {gear.slot}; {gear_summary(gear)}")
+    return "\n".join(lines)
 
 
 def equipment_summary(player):
