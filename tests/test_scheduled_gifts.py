@@ -115,6 +115,8 @@ async def test_registered_gift_callbacks_deliver_per_guild_once(monkeypatch, tmp
         await restarted.daily_gift.coro(restarted)
         for g in [one, two]:
             g.channel.send.assert_awaited_once()
+            rows = gs.GiftSchedule().collection(g.id, g.members[0].id, cls.__name__.replace("Cog", "").lower())
+            assert len(rows) == 1 and rows[0][1] == "a QA charm" and rows[0][-1] == 1
 
 
 @pytest.mark.asyncio

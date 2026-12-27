@@ -7,9 +7,11 @@ The next occurrence remains scheduled. Dry runs never claim or write anything.
 
 from contextlib import closing
 import datetime as dt
+import hashlib
 import logging
 from pathlib import Path
 import random
+import secrets
 import sqlite3
 
 import discord
@@ -20,6 +22,9 @@ from src.server_layout import public_announcement_channel
 
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "gift_schedule.sqlite3"
 DAY = 24 * 60 * 60
+PERSONAS = ("grimm", "bloom", "curse")
+COLLECTION_SOURCES = (*PERSONAS, "cyber")
+RARITIES = ("common", "rare", "legendary")
 logger = logging.getLogger(__name__)
 
 
@@ -53,9 +58,39 @@ class GiftSchedule:
                 PRIMARY KEY (guild_id, event)
             )
         """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS gift_collection (
+                guild_id INTEGER NOT NULL,
+                event TEXT NOT NULL,
+                occurrence REAL NOT NULL,
+                member_id INTEGER NOT NULL,
+                gift_id TEXT NOT NULL UNIQUE,
+                persona TEXT NOT NULL,
+                item TEXT NOT NULL,
+                rarity TEXT NOT NULL,
+                positive INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, event, occurrence)
+            )
+        """)
+        con.execute("""
+            CREATE INDEX IF NOT EXISTS gift_collection_owner
+            ON gift_collection(guild_id, member_id, persona)
+        """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS gift_trade (
+                trade_id TEXT PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                maker_id INTEGER NOT NULL,
+                taker_id INTEGER NOT NULL,
+                offered TEXT NOT NULL,
+                requested TEXT NOT NULL,
+                expires REAL NOT NULL,
+                status TEXT NOT NULL
+            )
+        """)
         return con
 
-    def claim(self, guild_id, event, *, noon=False, daily_curse=None, now=None):
+    def claim(self, guild_id, event, *, noon=False, daily_curse=None, award=None, now=None):
         now = _timestamp(now)
         if noon:
             due, next_due = noon_bounds(now)
@@ -82,6 +117,16 @@ class GiftSchedule:
                     next_due=excluded.next_due, member_id=excluded.member_id,
                     display_name=excluded.display_name, curse_name=excluded.curse_name
             """, (guild_id, event, next_due, member_id, display_name, curse_name))
+            if award is not None:
+                recipient_id, persona, item, rarity, positive = award
+                if (persona not in PERSONAS or event != f"{persona}-gift"
+                        or rarity not in RARITIES or not item):
+                    raise ValueError("Invalid collectible gift")
+                con.execute("""
+                    INSERT INTO gift_collection
+                        (guild_id, event, occurrence, member_id, gift_id, persona, item, rarity, positive)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                """, (guild_id, event, next_due, recipient_id, secrets.token_hex(8), persona, item, rarity, int(positive)))
             return True
 
     def get(self, guild_id, *, now=None):
@@ -98,6 +143,124 @@ class GiftSchedule:
         except (sqlite3.Error, OSError):
             logger.warning("Daily curse state unavailable; skipping daily effect.")
             return None
+
+    def collection(self, guild_id, member_id, persona=None):
+        """Read only this member's collectible gifts in this guild."""
+        if not self.path.exists():
+            return []
+        with closing(sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as con:
+            if not con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gift_collection'"
+            ).fetchone():
+                return []
+            return con.execute("""
+                SELECT persona, item, rarity, positive, MIN(gift_id), COUNT(*) FROM gift_collection
+                WHERE guild_id=? AND member_id=? AND (? IS NULL OR persona=?)
+                GROUP BY persona, item, rarity, positive
+                ORDER BY persona, item, rarity, positive
+            """, (guild_id, member_id, persona, persona)).fetchall()
+
+    def award_campaign(self, guild_id, member_id, event_id, item, rarity="rare"):
+        """Grant a persistent campaign souvenir exactly once, including after a trade."""
+        if not event_id or not item or rarity not in RARITIES:
+            raise ValueError("Invalid campaign reward")
+        key = hashlib.sha256(f"{member_id}:{event_id}".encode("utf-8")).hexdigest()
+        event = f"campaign:{key}"
+        with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            existing = con.execute("""
+                SELECT persona, item, rarity, positive FROM gift_collection
+                WHERE guild_id=? AND event=? AND occurrence=0
+            """, (guild_id, event)).fetchone()
+            if existing is not None:
+                if existing != ("cyber", item, rarity, 1):
+                    raise ValueError("Campaign reward event conflicts with its earlier award")
+                return True
+            con.execute("""
+                INSERT INTO gift_collection
+                    (guild_id, event, occurrence, member_id, gift_id, persona, item, rarity, positive)
+                VALUES (?,?,0,?,?,?,?,?,1)
+            """, (guild_id, event, member_id, secrets.token_hex(8), "cyber", item, rarity))
+            return True
+
+    def offer_trade(self, guild_id, maker, taker, offered, requested, now=None):
+        """Create a private, expiring offer without transferring either item."""
+        now = _timestamp(now)
+        if maker == taker or offered == requested:
+            return None
+        with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("UPDATE gift_trade SET status='expired' WHERE status='pending' AND expires<=?", (now,))
+            count = con.execute("""
+                SELECT COUNT(*) FROM gift_trade WHERE guild_id=? AND maker_id=? AND status='pending'
+            """, (guild_id, maker)).fetchone()[0]
+            if count >= 3:
+                return None
+            rows = []
+            for owner, code in ((maker, offered), (taker, requested)):
+                row = con.execute("""
+                    SELECT item, rarity FROM gift_collection WHERE guild_id=? AND member_id=? AND gift_id=?
+                """, (guild_id, owner, code)).fetchone()
+                if row is None:
+                    return None
+                rows.append(row)
+            token = secrets.token_hex(6)
+            con.execute("""
+                INSERT INTO gift_trade VALUES (?,?,?,?,?,?,?,'pending')
+            """, (token, guild_id, maker, taker, offered, requested, now + DAY))
+            return token, rows[0], rows[1]
+
+    def resolve_trade(self, guild_id, actor, token, action, now=None):
+        """Only the actual participants can act. Accept transfers both items atomically."""
+        now = _timestamp(now)
+        if action not in {"accept", "decline", "cancel"}:
+            return "unavailable"
+        with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("""
+                SELECT maker_id, taker_id, offered, requested, expires, status FROM gift_trade
+                WHERE guild_id=? AND trade_id=?
+            """, (guild_id, token)).fetchone()
+            if row is None:
+                return "unavailable"
+            maker, taker, offered, requested, expires, status = row
+            if actor != (maker if action == "cancel" else taker):
+                return "unavailable"
+            if status != "pending":
+                return status
+            if expires <= now:
+                result = "expired"
+            elif action != "accept":
+                result = "declined" if action == "decline" else "cancelled"
+            else:
+                offered_owner = con.execute(
+                    "SELECT member_id FROM gift_collection WHERE guild_id=? AND gift_id=?", (guild_id, offered)
+                ).fetchone()
+                requested_owner = con.execute(
+                    "SELECT member_id FROM gift_collection WHERE guild_id=? AND gift_id=?", (guild_id, requested)
+                ).fetchone()
+                if offered_owner != (maker,) or requested_owner != (taker,):
+                    result = "unavailable"
+                else:
+                    con.execute("UPDATE gift_collection SET member_id=? WHERE guild_id=? AND gift_id=?",
+                                (taker, guild_id, offered))
+                    con.execute("UPDATE gift_collection SET member_id=? WHERE guild_id=? AND gift_id=?",
+                                (maker, guild_id, requested))
+                    result = "accepted"
+            con.execute("UPDATE gift_trade SET status=? WHERE trade_id=?", (result, token))
+            return result
+
+
+def choose_rarity():
+    """Rarity is independent of the good/mischievous outcome."""
+    draw = random.random()
+    return "common" if draw < 0.70 else "rare" if draw < 0.95 else "legendary"
+
+
+def gift_badge(gift):
+    if gift.get("rarity") in RARITIES:
+        return f" **[{gift['rarity'].title()} collectible]**"
+    return ""
 
 
 def eligible_members(guild):
@@ -125,7 +288,7 @@ def eligible_role_effect_members(guild):
     ]
 
 
-async def run_gifts(bot, persona, deliver, *, schedule=None):
+async def run_gifts(bot, persona, deliver, *, schedule=None, select=None):
     """Poll all guilds; a durable claim prevents duplicates after any restart."""
     await bot.wait_until_ready()
     schedule = schedule or GiftSchedule()
@@ -135,9 +298,18 @@ async def run_gifts(bot, persona, deliver, *, schedule=None):
             members = eligible_members(guild) if channel is not None else []
             if not members:
                 continue
-            if not schedule.claim(guild.id, f"{persona}-gift", noon=(persona == "curse")):
+            recipient = random.choice(members)
+            if select is None:
+                if not schedule.claim(guild.id, f"{persona}-gift", noon=(persona == "curse")):
+                    continue
+                await deliver(guild, channel, recipient)
                 continue
-            await deliver(guild, channel, random.choice(members))
+            gift = dict(select(guild, recipient))
+            gift["rarity"] = choose_rarity()
+            award = (recipient.id, persona, gift["name"], gift["rarity"], gift["positive"])
+            if not schedule.claim(guild.id, f"{persona}-gift", noon=(persona == "curse"), award=award):
+                continue
+            await deliver(guild, channel, recipient, gift=gift)
         except (discord.HTTPException, sqlite3.Error, OSError):
             # One inaccessible server must not disable future gifts in others.
             logger.warning("%s scheduled gift could not be delivered to one server.", persona)

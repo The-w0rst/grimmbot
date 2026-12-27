@@ -26,7 +26,7 @@ from src.custom_emoji import character_line, send_character
 from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
 from src.persona_responses import ResponsePool
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
-from src.gift_schedule import GiftSchedule, gift_preview, run_daily_curses, run_gifts
+from src.gift_schedule import GiftSchedule, gift_badge, gift_preview, run_daily_curses, run_gifts
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -118,14 +118,18 @@ async def pick_daily_cursed():
 @tasks.loop(minutes=1)
 async def daily_gift():
     """Give each guild a random gift at noon UTC once per day."""
-    await run_gifts(bot, "curse", _deliver_daily_gift, schedule=daily_curse_schedule)
+    await run_gifts(bot, "curse", _deliver_daily_gift, schedule=daily_curse_schedule, select=_select_daily_gift)
 
 
-async def _deliver_daily_gift(guild, channel, recipient):
-    gift = random.choice(gifts)
+def _select_daily_gift(guild, recipient):
+    return random.choice(gifts)
+
+
+async def _deliver_daily_gift(guild, channel, recipient, gift=None):
+    gift = gift if gift is not None else _select_daily_gift(guild, recipient)
     line = random.choice(positive_gift_responses if gift["positive"] else negative_gift_responses)
     await channel.send(
-        f"🎁 {recipient.display_name}, " + line.format(gift["name"]),
+        f"🎁 {recipient.display_name}, " + line.format(gift["name"]) + gift_badge(gift),
         allowed_mentions=discord.AllowedMentions.none(),
     )
 

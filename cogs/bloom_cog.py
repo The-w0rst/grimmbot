@@ -1,4 +1,4 @@
-from src.gift_schedule import eligible_role_effect_members, gift_preview, run_gifts
+from src.gift_schedule import eligible_role_effect_members, gift_badge, gift_preview, run_gifts
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.role_safety import safe_fun_role
@@ -280,21 +280,23 @@ class BloomCog(commands.Cog):
     @tasks.loop(minutes=1)
     async def daily_gift(self):
         """Poll every minute for a durable, once-per-24-hour guild gift."""
-        await run_gifts(self.bot, "bloom", self._deliver_gift)
+        await run_gifts(self.bot, "bloom", self._deliver_gift, select=self._select_gift)
 
-    async def _deliver_gift(self, guild, channel, recipient):
+    def _select_gift(self, guild, recipient):
         interactions = self.user_interactions.get((guild.id, recipient.id), 0)
-        positive = interactions >= 5
-        choices = [g for g in self.gifts if g["positive"] == positive]
-        gift = random.choice(choices)
-        if positive:
+        choices = [g for g in self.gifts if g["positive"] == (interactions >= 5)]
+        return random.choice(choices)
+
+    async def _deliver_gift(self, guild, channel, recipient, gift=None):
+        gift = gift if gift is not None else self._select_gift(guild, recipient)
+        if gift["positive"]:
             line = random.choice(self.positive_gift_responses)
             await self.apply_positive_effect(recipient)
         else:
             line = random.choice(self.negative_gift_responses)
             await self.apply_negative_effect(recipient)
         await channel.send(
-            f"{gift_emoji(guild, 'bloom')} {recipient.display_name}, " + line.format(gift=gift["name"]),
+            f"{gift_emoji(guild, 'bloom')} {recipient.display_name}, " + line.format(gift=gift["name"]) + gift_badge(gift),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

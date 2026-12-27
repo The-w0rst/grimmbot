@@ -1,4 +1,4 @@
-from src.gift_schedule import GiftSchedule, gift_preview, run_daily_curses, run_gifts
+from src.gift_schedule import GiftSchedule, gift_badge, gift_preview, run_daily_curses, run_gifts
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.curse_effects import CURSE_RESPONSES, CURSE_KEYWORDS
@@ -220,7 +220,7 @@ class CurseCog(commands.Cog):
     @tasks.loop(minutes=1)
     async def daily_gift(self):
         """Give each guild a random gift at noon UTC once per day."""
-        await run_gifts(self.bot, "curse", self._deliver_gift, schedule=self.daily_curses)
+        await run_gifts(self.bot, "curse", self._deliver_gift, schedule=self.daily_curses, select=self._select_gift)
 
     @commands.command()
     @commands.guild_only()
@@ -230,14 +230,17 @@ class CurseCog(commands.Cog):
         await gift_preview(ctx, "curse", self.gifts,
                            curse_names=self.admin_curses, protected=is_protected)
 
-    async def _deliver_gift(self, guild, channel, recipient):
-        gift = random.choice(self.gifts)
+    def _select_gift(self, guild, recipient):
+        return random.choice(self.gifts)
+
+    async def _deliver_gift(self, guild, channel, recipient, gift=None):
+        gift = gift if gift is not None else self._select_gift(guild, recipient)
         if gift["positive"]:
             line = random.choice(self.positive_gift_responses)
         else:
             line = random.choice(self.negative_gift_responses)
         await channel.send(
-            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"]),
+            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"]) + gift_badge(gift),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

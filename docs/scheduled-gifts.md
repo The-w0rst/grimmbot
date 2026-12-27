@@ -39,3 +39,26 @@ Bloom lists all 40 released tracks in nine sagas, in the order of the
 The menu is text-only, not audio playback. Supply authorized local text in
 `localtracks/epic_lyrics`; new files are recognized without restarting the
 bot, and remain local. No external lyrics or audio are fetched.
+
+## Collectible gifts
+
+New scheduled gifts from Grimm, Bloom and Curse are saved to each recipient's
+server-specific collection. A collectible receives common (70%), rare (25%)
+or legendary (5%) rarity independently of favorable/mischievous flavor. The
+award and daily claim are in the same SQLite transaction; a restart cannot
+duplicate the item. If a Discord announcement fails, the item remains saved.
+No prior gift is retroactively fabricated, and preview commands never award items.
+
+Use `!collection`, `*collection` or `?collection` to view your own collection in Bot Playground or Gooning.
+Optional arguments: `*collection curse 2` filters to Curse and shows page 2.
+Collections are cosmetic and have no real-money value, permission changes,
+or AI/API requirement. The campaign inventory and Grimm's stash joke remain separate.
+
+Members can share individual item codes from their collections to make voluntary
+one-for-one trades: `!gifttrade @member <your-code> <their-code>`. The invited
+member accepts with `!giftaccept <offer-code>` or declines with
+`!giftdecline <offer-code>`. The offer maker can cancel or wait for its 24-hour
+expiry. Both ownership checks and the exchange occur in one transaction; there
+is no server currency, auto-transfer, or wagering.
+
+Neon Goon City milestone trophies appear under the `cyber` collection filter.
