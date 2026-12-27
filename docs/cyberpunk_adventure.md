@@ -162,6 +162,27 @@ damage/accuracy, armor reduces incoming damage (minimum 1), and tools
 improve skill checks. Gear is unique and does not stack; medkits cap at five.
 All gear, credits, choices, rival history and campaign state survive restarts.
 
+### Optional companion favors
+
+Use **?cyberfavor** to see current availability, explicit costs and limits.
+These are optional, self-only rules actions outside combat, available once
+per companion per party per chapter:
+
+- **?cyberfavor curse** — the selfish cat demands **5 campaign credits** for
+  emergency sushi that restores up to 6 HP. No credits or favor are spent if
+  the character is already at full HP or cannot pay.
+- **?cyberfavor bloom** — Bloom offers free encouragement and care, restoring
+  up to 4 HP when injured.
+- **?cyberfavor grimm** — Grimm reluctantly puts a protective ward on you.
+  It reduces the next incoming hit that can be reduced by up to 2 damage
+  (minimum damage 1), persists across a restart, and expires at chapter end.
+
+A full-HP healing request, paused character, unavailable favor, or
+in-combat request cannot consume a favor or cost credits. Using a favor
+does not complete an objective, earn XP, advance turns, or award collectible
+souvenirs. The mechanic changes saved state only when a player explicitly
+requests the favor; ordinary character dialogue never applies it.
+
 ### 30 campaign-only collectibles
 
 The shared member collectible inventory contains 30 distinct Neon Goon City

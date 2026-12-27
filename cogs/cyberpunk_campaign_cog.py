@@ -440,6 +440,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberexplore — reveal the next scene\n"
                         "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
                         "?cybervillains — view recurring rivals and battle history\n"
+                        "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
                         "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                         "?cyberfight — one round of combat when it is your turn\n"
@@ -518,6 +519,29 @@ class CyberpunkCampaignCog(commands.Cog):
         for page in pages:
             await self._say(ctx, page)
 
+    @commands.command(name="cyberfavor")
+    async def cyber_favor(self, ctx, companion: str | None = None):
+        """Request or inspect a once-per-party, per-chapter companion favor."""
+        if companion is not None:
+            await self._action(ctx, "favor", companion)
+            return
+        state = await self._load(ctx)
+        if not state:
+            return
+        if quest(state) is None:
+            await self._say(ctx, "Campaign complete; no new companion favors remain.")
+            return
+        used = state["companion_favors"].get(str(state["chapter"]), {})
+        offerings = {
+            "curse": "Spends 5 campaign credits for up to 6 HP.",
+            "bloom": "Free supportive care: up to 4 HP.",
+            "grimm": "Free ward: reduces your next reducible incoming hit by up to 2 damage this chapter.",
+        }
+        lines = ["Optional companion favors: once each per party this chapter, self only, outside combat."]
+        lines.extend(f"• ?cyberfavor {name} — {offer} ({'used' if name in used else 'available'})"
+                     for name, offer in offerings.items())
+        await self._say(ctx, "\n".join(lines))
+
     @commands.command(name="cybershop")
     async def cyber_shop(self, ctx):
         """List gear, prices and equipment effects."""
@@ -593,6 +617,8 @@ class CyberpunkCampaignCog(commands.Cog):
             sheet = (f"\nYour character: {player['class']} Lv{player['level']}, "
                      f"{player['xp']} XP, {player['credits']} credits."
                      if player else "\nCreate your character with ?cybercreate.")
+            if player and quest(state) and player.get("grimm_guard_chapter") == state["chapter"]:
+                sheet += " Grimm's ward is active."
             await self._say(ctx, describe(state) + sheet)
 
     @commands.command(name="cyberparty")

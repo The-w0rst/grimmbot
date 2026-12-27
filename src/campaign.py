@@ -49,7 +49,7 @@ def _new():
     return {"version": 2, "revision": 0, "players": {}, "chapter": 0, "progress": 0,
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
-            "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}}
+            "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {}}
 
 
 def _upgrade(state):
@@ -64,8 +64,10 @@ def _upgrade(state):
     state.setdefault("campaign_id", None)
     state.setdefault("reward_outbox", [])
     state.setdefault("chapter_contributors", {})
+    state.setdefault("companion_favors", {})
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
+        player.setdefault("grimm_guard_chapter", None)
     return state
 
 
@@ -360,6 +362,7 @@ class CampaignStore:
                 "class": kind.title(), "background": _clean(args[1] if len(args) > 1 else "", 100),
                 "hp": hp, "max_hp": hp, "level": 1, "xp": 0, "credits": 10,
                 "inventory": {"medkit": 2}, "equipment": new_equipment(), "active": True, "paused": False,
+                "grimm_guard_chapter": None,
             }
             if state["turn"] is None:
                 state["turn"] = user
@@ -429,6 +432,38 @@ class CampaignStore:
             player["equipment"][item] = None
             return f"Unequipped your {item}; the item remains in your inventory."
         chapter = _require_quest(state)
+        if action == "favor":
+            if state["encounter"]:
+                raise CampaignError("Companion favors must be requested outside combat.")
+            companion = str(args[0]).casefold()
+            if companion not in {"curse", "bloom", "grimm"}:
+                raise CampaignError("Choose ?cyberfavor curse, bloom or grimm.")
+            used = state["companion_favors"].setdefault(str(state["chapter"]), {})
+            if companion in used:
+                raise CampaignError(f"{companion.title()}'s favor has already been used by the party this chapter.")
+            if companion == "grimm":
+                if player["hp"] <= 0:
+                    raise CampaignError("Regain HP before asking Grimm to guard you.")
+                player["grimm_guard_chapter"] = state["chapter"]
+                result = "Grimm grumbles, then raises a ward. Your next incoming hit that can be reduced is softened by up to 2 damage."
+            else:
+                if player["hp"] >= player["max_hp"]:
+                    raise CampaignError("You're already at full HP. No favor spent.")
+                if companion == "curse" and player["credits"] < 5:
+                    raise CampaignError("Curse demands 5 campaign credits for his emergency sushi. No favor spent.")
+                old_hp = player["hp"]
+                if companion == "curse":
+                    player["credits"] -= 5
+                    player["hp"] = min(player["max_hp"], old_hp + 6)
+                    result = (f"Curse: 'Five credits, nonnegotiable.' His emergency sushi restored {player['hp'] - old_hp} HP. "
+                              f"Balance: {player['credits']}.")
+                else:
+                    player["hp"] = min(player["max_hp"], old_hp + 4)
+                    result = f"Bloom: 'I've got you!' She restored {player['hp'] - old_hp} HP, no charge."
+                if state["turn"] not in ready(state):
+                    state["turn"] = next(iter(ready(state)), None)
+            used[companion] = user
+            return result
         if action == "choose":
             _require_turn(state, user)
             if state["chapter"] in state["route_locks"]:
@@ -545,9 +580,15 @@ class CampaignStore:
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
                 damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard)
+                ward_line = ""
+                if player.get("grimm_guard_chapter") == state["chapter"] and damage > 1:
+                    reduced = max(1, damage - 2)
+                    ward_line = f" Grimm's ward absorbs {damage - reduced} damage and fades."
+                    damage = reduced
+                    player["grimm_guard_chapter"] = None
                 player["hp"] = max(0, player["hp"] - damage)
                 result += (f"Foe HP {foe['hp']}/{foe['max_hp']}; it strikes back for {damage}. "
-                           f"Your HP {player['hp']}/{player['max_hp']}.")
+                           f"Your HP {player['hp']}/{player['max_hp']}." + ward_line)
                 if not ready(state):
                     state["losses"] += 1
                     if foe.get("villain") in VILLAINS:
