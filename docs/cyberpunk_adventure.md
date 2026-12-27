@@ -246,3 +246,56 @@ with the bots stopped before moving installs. No raw Discord chat history is
 collected for game memory. Voice is a place for players to talk; no voice processing
 is added. This is an original lightweight tabletop system, not a complete D&D rules
 implementation.
+
+### Tactical exchanges (optional, offline)
+
+`?cyberfight` still uses the original standard D20 attack: 2–6 damage on a
+hit, +2 on a natural 20; a surviving foe returns 1–3 + chapter-index/2
+(rounded down) damage, minus armor, minimum 1. Character skill, level,
+route and properly equipped gear continue to modify the rolls.
+`?cybertactics` previews the next enemy pattern, exact hit probability,
+outgoing damage and possible retaliation for your character. It does not
+spend a turn. A natural 1 always misses and a natural 20 always hits.
+
+Choose a style on your turn with `?cyberfight <style>`:
+
+| Style | Accuracy | Damage on hit | Incoming damage |
+|---|---:|---:|---:|
+| standard | unchanged | unchanged | unchanged |
+| aimed | +2 | −1 | unchanged |
+| guarded | −1 | −1 | −2 (min 1) |
+| burst | −2 | +2 | +1 |
+
+The next exchange's holographic telegraph is displayed in status and after
+each non-final attack. Three distinct patterns rotate according to chapter
+and proxy/boss phase: Exposed Hologram cancels aimed's −1 damage penalty;
+Charged Pulse gives guarded another point of protection; Fractured Ward
+restores one point of burst's accuracy penalty. No pattern changes standard
+combat; these are optional tactical opportunities rather than mandatory new
+penalties. Bosses start one phase further into each chapter's pattern.
+Pattern state is saved per encounter and restores after restart. A medkit
+uses the existing healing turn; it does not advance the enemy pattern.
+
+Three optional sidegrades expand the original nine gear items:
+
+- Focus Prism (tool, 16 credits): +1 combat, giving up a non-combat skill tool.
+- Spectral Wand (weapon, 20 credits): +2 combat, no damage bonus; more
+  reliable than the Neon Blade, but less damaging on a successful hit.
+- Veil Weave (armor, 20 credits): −1 incoming damage (minimum 1), +1 stealth;
+  a less protective alternative to the heavier Mirror Coat.
+
+Purchased gear still must be equipped, each character has only one slot of
+each type, and equipment cannot be changed mid-fight. There are no real-world
+weapon specifications, extra API calls or paid currencies involved.
+
+### API-free narrator and supporting characters
+
+Curse narrates committed scenes with varied, selfish and playful local lines.
+Use ?cyberchat <question> for advice or ?cybertalk Grimm|Bloom|Curse <question>
+to speak to the supporting characters. Their scripted answers depend on the
+current chapter, route, encounter, HP, and question type. A brief supportive or
+dry companion reaction can follow consequential actions. Dialogue itself never
+changes the rules engine; only explicit campaign commands resolve mechanics.
+The journal records a controlled dialogue topic instead of raw questions.
+When optional AI narration is configured but unavailable, the same local
+storytelling takes over; saved progress, inventories, and turn order stay authoritative.

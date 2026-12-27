@@ -14,6 +14,8 @@ from src.campaign_progression import (
     new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
 )
 
+from src.campaign_tactics import STYLES, pattern_for, style_for, tactics_lines
+
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "campaigns.sqlite3"
 MAX_PARTY = 6
 MAX_JOURNAL = 24
@@ -240,9 +242,29 @@ def describe(state):
         objective += f" | Route: {route.label}"
     enemy = state["encounter"]
     combat = f" | Foe: {enemy['name']} ({enemy['hp']}/{enemy['max_hp']} HP)" if enemy else ""
+    if enemy:
+        telegraph = pattern_for(state["chapter"], enemy.get("boss", False), enemy.get("exchange", 0))
+        combat += f" | Next: {telegraph.label}"
     if enemy and enemy.get("villain") in VILLAINS:
         combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
     return f"{objective}\nParty: {party}{combat}\nVictories: {state['wins']} | Retreats: {state['losses']}"
+
+
+def tactics_preview(state, user):
+    """Read-only personalized odds, including the next saved enemy telegraph."""
+    player = _player(state, user)
+    chapter = _require_quest(state)
+    foe = state["encounter"]
+    boss = foe.get("boss", False) if foe else state["progress"] == 1
+    dc = foe.get("dc", chapter[4]) if foe else (
+        chapter[4] + min(2, state["villains"][villain_id(state)]["defeats"]) + int(boss)
+    )
+    skill_bonus, damage, guard = gear_effects(player, "combat")
+    route = selected_route(state)
+    bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
+             + (2 if route and route.favored == "combat" else 0))
+    return tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
+                         dc, bonus, damage, guard)
 
 
 def context_summary(state):
@@ -535,6 +557,9 @@ class CampaignStore:
             _advance(state, user)
             return result
         if action == "fight":
+            mode = str(args[0]).casefold() if args else "standard"
+            if mode not in STYLES:
+                raise CampaignError("Choose standard, aimed, guarded, or burst with ?cyberfight. See ?cybertactics.")
             if state["chapter"] not in state["route_locks"]:
                 state["route_locks"].append(state["chapter"])
             intro = ""
@@ -547,23 +572,27 @@ class CampaignStore:
                 hp = 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1) + hp_boost + (3 if boss else 0)
                 name = BOSSES[state["chapter"]][0] if boss else chapter[3]
                 state["encounter"] = {"name": name, "hp": hp, "max_hp": hp, "villain": rival,
-                                      "dc": chapter[4] + dc_boost + (1 if boss else 0), "boss": boss, "contributors": []}
+                                      "dc": chapter[4] + dc_boost + (1 if boss else 0), "boss": boss, "contributors": [], "exchange": 0}
                 defenses = f" with improved defenses (+{hp_boost} HP, +{dc_boost} DC)" if hp_boost else ""
                 intro = f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
                 history["encounters"] += 1
             foe = state["encounter"]
+            pattern = pattern_for(state["chapter"], foe.get("boss", False), foe.get("exchange", 0))
+            style = style_for(mode, pattern)
+            foe["exchange"] = foe.get("exchange", 0) + 1
             _contribute(foe, user)
             roll = self.rng.randint(1, 20)
             route = selected_route(state)
             skill_bonus, damage_bonus, guard = gear_effects(player, "combat")
             bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
                      + (2 if route and route.favored == "combat" else 0))
+            bonus += style.accuracy
             # Existing in-flight version-one encounters retain the old DC and HP.
             dc = foe.get("dc", chapter[4])
             hit = roll == 20 or (roll != 1 and roll + bonus >= dc)
-            result = intro + f"{player['class']} attacks {foe['name']}. d20 {roll}+{bonus} vs DC {dc}: "
+            result = intro + f"{player['class']} attacks {foe['name']} ({mode}; {pattern.label}). d20 {roll}+{bonus} vs DC {dc}: "
             if hit:
-                damage = self.rng.randint(2, 6) + (2 if roll == 20 else 0) + damage_bonus
+                damage = max(1, self.rng.randint(2, 6) + (2 if roll == 20 else 0) + damage_bonus + style.damage)
                 foe["hp"] = max(0, foe["hp"] - damage)
                 result += f"hit for {damage}. "
             else:
@@ -579,7 +608,7 @@ class CampaignStore:
                 collection += _queue_boss_rewards(state, foe, user)
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
-                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard)
+                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection)
                 ward_line = ""
                 if player.get("grimm_guard_chapter") == state["chapter"] and damage > 1:
                     reduced = max(1, damage - 2)
@@ -598,6 +627,9 @@ class CampaignStore:
                         p = state["players"][key]
                         p["hp"] = max(1, p["max_hp"] // 2)
                     result += " The party retreats, recovering half HP; quest progress is retained."
+            if state["encounter"]:
+                upcoming = pattern_for(state["chapter"], foe.get("boss", False), foe["exchange"])
+                result += f" Next: {upcoming.label}. {upcoming.explanation}"
             _advance(state, user)
             return result
         raise CampaignError("Unknown campaign action.")

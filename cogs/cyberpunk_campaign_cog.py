@@ -8,9 +8,10 @@ from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.campaign import CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest
+from src.campaign import CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview
 from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary, catalog_entries
 from src.server_layout import configured_text_channel
+from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
 
 COG_VERSION = "2.2"
 logger = logging.getLogger(__name__)
@@ -24,6 +25,10 @@ except ValueError:
 
 def ai_enabled():
     return OPENAI_KEY_CYCLE is not None and os.getenv("CURSE_GPT_ENABLED", "true").casefold() == "true"
+
+
+class NarrationUnavailable(str):
+    """Preserve a readable status while distinguishing API failure from narration."""
 
 
 class CyberpunkCampaignCog(commands.Cog):
@@ -318,7 +323,7 @@ class CyberpunkCampaignCog(commands.Cog):
 
     async def _ask(self, system, prompt, context):
         if not ai_enabled():
-            return "AI narration is disabled or an API key is not configured."
+            return NarrationUnavailable("AI narration is disabled or an API key is not configured.")
         try:
             response = await chat_completion(
                 OPENAI_KEY_CYCLE.next(), context=context, bot=self.bot,
@@ -329,9 +334,9 @@ class CyberpunkCampaignCog(commands.Cog):
             )
             return response.choices[0].message.content.strip()
         except BudgetExceeded as exc:
-            return str(exc)
+            return NarrationUnavailable(str(exc))
         except Exception:
-            return "Sorry, I couldn't reach ChatGPT."
+            return NarrationUnavailable("Sorry, I couldn't reach ChatGPT.")
 
     async def cog_check(self, ctx):
         if not ctx.guild:
@@ -411,25 +416,33 @@ class CyberpunkCampaignCog(commands.Cog):
             return None
         await self._say(ctx, result)
         await self._flush_collection(ctx, state)
-        if narrate and ai_enabled():
-            await self._narrate(ctx, state, result)
+        if narrate or action in {"choose", "heal", "rest", "favor"}:
+            reaction = action_reaction(state, action, result, actor_id=ctx.author.id)
+            companion = companion_reaction(state, action, result)
+            local = "\n".join(line for line in (reaction, companion) if line)
+            if narrate and ai_enabled():
+                await self._narrate(ctx, state, result, fallback=local)
+            elif local:
+                await self._say(ctx, local)
         return state
 
-    async def _narrate(self, ctx, state, prompt, character=None):
+    async def _narrate(self, ctx, state, prompt, character=None, *, fallback=None):
         if character:
             reply = await self._character_chat(character, "the party", prompt, ctx, state)
         else:
             reply = await self._chatgpt(state, "the party", prompt, ctx)
-        if not reply:
+        if not reply or isinstance(reply, NarrationUnavailable):
+            local = fallback if fallback is not None else local_dialogue(state, prompt, character, ctx.author.id)
+            await self._say(ctx, "AI narration unavailable; using offline storytelling.")
+            if local:
+                await self._say(ctx, local)
             return
         await self._say(ctx, reply)
-        if reply not in {"OpenAI API key not configured.", "AI narration is disabled or an API key is not configured.",
-                         "Sorry, I couldn't reach ChatGPT."}:
-            guild, channel, _ = self._ids(ctx)
-            try:
-                await asyncio.to_thread(self.store.remember, guild, channel, state["revision"], reply)
-            except (OSError, sqlite3.Error):
-                await self._say(ctx, "The turn is saved, but the extra narration could not be added to the journal.")
+        guild, channel, _ = self._ids(ctx)
+        try:
+            await asyncio.to_thread(self.store.remember, guild, channel, state["revision"], reply)
+        except (OSError, sqlite3.Error):
+            await self._say(ctx, "The turn is saved, but the extra narration could not be added to the journal.")
 
     @commands.command(name="cyberhelp")
     async def cyber_help(self, ctx):
@@ -443,7 +456,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
                         "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
-                        "?cyberfight — one round of combat when it is your turn\n"
+                        "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
                         "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
                         "?cyberheal / ?cyberrest — recover HP\n"
                         "?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
@@ -563,8 +576,19 @@ class CyberpunkCampaignCog(commands.Cog):
         await self._action(ctx, "unequip", slot)
 
     @commands.command(name="cyberfight")
-    async def cyber_fight(self, ctx):
-        await self._action(ctx, "fight", narrate=True)
+    async def cyber_fight(self, ctx, mode: str = "standard"):
+        """Take one turn using a fictional attack style; standard retains the original rules."""
+        await self._action(ctx, "fight", mode, narrate=True)
+
+    @commands.command(name="cybertactics")
+    async def cyber_tactics(self, ctx):
+        """Preview the next enemy pattern, your odds, damage and protection without spending a turn."""
+        state = await self._load(ctx)
+        if state:
+            try:
+                await self._say(ctx, tactics_preview(state, ctx.author.id))
+            except CampaignError as exc:
+                await self._say(ctx, str(exc))
 
     @commands.command(name="cyberexplore")
     async def cyber_explore(self, ctx):
@@ -584,13 +608,13 @@ class CyberpunkCampaignCog(commands.Cog):
 
     @commands.command(name="cyberchat")
     async def cyber_chat(self, ctx, *, prompt: str):
-        state = await self._action(ctx, "dialogue", prompt)
+        state = await self._action(ctx, "dialogue", dialogue_journal_label(prompt))
         if state:
+            local = local_dialogue(state, prompt, actor_id=ctx.author.id)
             if ai_enabled():
-                await self._narrate(ctx, state, prompt)
+                await self._narrate(ctx, state, prompt, fallback=local)
             else:
-                await self._say(ctx, "The city lights flicker. Curse flicks his tail toward your objective: "
-                                + (quest(state)[2] if quest(state) else "The city is safe."))
+                await self._say(ctx, local)
 
     @commands.command(name="cybertalk")
     async def cyber_talk(self, ctx, character: str, *, prompt: str):
@@ -598,16 +622,13 @@ class CyberpunkCampaignCog(commands.Cog):
         if char not in self.character_prompts:
             await self._say(ctx, "Choose Grimm, Bloom, or Curse.")
             return
-        state = await self._action(ctx, "dialogue", char + ": " + prompt)
+        state = await self._action(ctx, "dialogue", dialogue_journal_label(prompt, char))
         if state:
+            local = local_dialogue(state, prompt, char, ctx.author.id)
             if ai_enabled():
-                await self._narrate(ctx, state, prompt, char)
+                await self._narrate(ctx, state, prompt, char, fallback=local)
             else:
-                await self._say(ctx, {
-                    "Grimm": "Grimm: The city isn't going to save itself, mortal.",
-                    "Bloom": "Bloom: We've got this! One little step at a time!",
-                    "Curse": "Curse: Fine. But the sushi tax is non-negotiable.",
-                }[char])
+                await self._say(ctx, local)
 
     @commands.command(name="cyberstatus")
     async def cyber_status(self, ctx):

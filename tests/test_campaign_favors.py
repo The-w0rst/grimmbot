@@ -125,8 +125,9 @@ async def test_actual_favor_command_shows_cost_and_runs_offline(tmp_path, monkey
     await cog.cyber_favor.callback(cog, ctx)
     assert "5 campaign credits" in ctx.send.call_args.args[0]
     await cog.cyber_act.callback(cog, ctx, "combat", action="try relay")
+    ctx.send.reset_mock()
     await cog.cyber_favor.callback(cog, ctx, "curse")
-    assert "Five credits" in ctx.send.call_args.args[0]
+    assert any("Five credits" in call.args[0] for call in ctx.send.await_args_list)
     await cog.cyber_favor.callback(cog, ctx, "grimm")
     await cog.cyber_status.callback(cog, ctx)
     assert "Grimm's ward is active" in ctx.send.call_args.args[0]

@@ -22,6 +22,9 @@ GEAR = {
     "med_patch": Gear("Med Patch", "tool", 12, skills=(("medicine", 2),)),
     "holo_badge": Gear("Holo Badge", "tool", 12, skills=(("talk", 2),)),
     "signal_core": Gear("Signal Core", "tool", 35, skills=(("tech", 2), ("talk", 1))),
+    "focus_prism": Gear("Focus Prism", "tool", 16, skills=(("combat", 1),)),
+    "spectral_wand": Gear("Spectral Wand", "weapon", 20, skills=(("combat", 2),)),
+    "veil_weave": Gear("Veil Weave", "armor", 20, skills=(("stealth", 1),), guard=1),
 }
 SLOTS = ("weapon", "armor", "tool")
 DEFAULT_LOOT = ("arc_baton", "coil_glove", "holo_badge", "padded_vest", "signal_core")
