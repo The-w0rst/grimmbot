@@ -156,7 +156,7 @@ Each completed chapter gives equipment loot alongside the existing XP,
 credits and medkit rewards. **?cybershop** shows available gear and prices.
 Use **?cyberbuy medkit** or **?cyberbuy <item>** to spend saved credits,
 **?cyberequip <item>** to equip owned gear, and **?cyberunequip
-<weapon|armor|tool>** to remove it. Manage gear outside combat. Inventory
+<weapon|armor|tool|cyberware>** to remove it. Manage gear outside combat. Inventory
 lists the exact item keys and currently equipped gear. Weapons improve
 damage/accuracy, armor reduces incoming damage (minimum 1), and tools
 improve skill checks. Gear is unique and does not stack; medkits cap at five.
@@ -188,7 +188,7 @@ requests the favor; ordinary character dialogue never applies it.
 The shared member collectible inventory contains 30 distinct Neon Goon City
 items (source `cyber`): four chapter souvenirs plus two boss trophies in
 each of the five chapters. They are fictional keepsakes, not usable gear,
-and do not change character stats or credits. The twelve shop equipment items
+and do not change character stats or credits. The seventeen shop equipment items
 remain separate in **?cyberinventory**.
 
 **?cybercatalog [chapter number]** lists names, rarities and unlocks. Each
@@ -310,3 +310,38 @@ All difficulties retain routes, gear, boss identity, collectible rewards, and
 party-size scaling. The tactics preview uses the actual difficulty. New
 characters have the same starting resources on every mode. No difficulty
 change mid-campaign; use another campaign channel to start fresh.
+
+### Initiative, attributes and rechargeable armor
+
+At the beginning of each multiplayer battle the engine rolls d20 + Speed +
+Reflex (bonus capped at 8) for each participating character. Higher totals act
+first; ties favor higher Reflex and then the current party rotation. If the
+initiating player is not first, the battle starts without consuming an attack.
+The order is displayed in the encounter and `?cyberparty`, persists through
+restarts, and skips paused/downed characters. Solo play still proceeds directly.
+Existing in-flight encounters keep their original order; skill checks outside
+battle use ordinary party rotation.
+
+| Class | Speed | Reflex | Intelligence |
+| --- | ---: | ---: | ---: |
+| Solo | 2 | 3 | 1 |
+| Netrunner | 2 | 2 | 3 |
+| Ghost | 3 | 3 | 1 |
+| Face | 2 | 2 | 2 |
+| Medic | 1 | 2 | 3 |
+| Tech | 1 | 2 | 3 |
+
+Intelligence above 2 gives +1 Tech per two points. Reflex of 4+ reduces
+guarded retaliation by an additional point; minimum incoming damage remains 1.
+The new cyberware slot accepts one item: Synaptic Accelerator (+2 Reflex),
+Kinetic Leg Augments (+2 Speed), Neural Coprocessor (+2 Intelligence), or
+Reflex Dampener (-1 incoming damage). Each costs 20 campaign credits; attributes
+are capped at 5. Mirror Coat trades one Speed for reliable protection.
+The other ordinary armor remains unchanged.
+
+Pulse Shield is an alternative armor (22 credits) with three charges.
+It reduces a hit by up to two damage, consuming one charge only if it actually
+absorbs damage. At zero charges, it provides no protection. Its battery persists
+through restart and equipment swapping; a safehouse rest recharges it or use
+`?cybercharge pulse_shield` outside combat for 4 campaign credits. Full batteries
+cannot be charged again. The inventory and tactics preview show live charge.

@@ -10,13 +10,15 @@ class Gear:
     skills: tuple = ()
     damage: int = 0
     guard: int = 0
+    attributes: tuple = ()
+    capacity: int = 0
 
 
 GEAR = {
     "arc_baton": Gear("Arc Baton", "weapon", 12, damage=1),
     "neon_blade": Gear("Neon Blade", "weapon", 28, skills=(("combat", 1),), damage=2),
     "padded_vest": Gear("Padded Vest", "armor", 12, guard=1),
-    "mirror_coat": Gear("Mirror Coat", "armor", 28, guard=2),
+    "mirror_coat": Gear("Mirror Coat", "armor", 28, guard=2, attributes=(("speed", -1),)),
     "coil_glove": Gear("Coil Glove", "tool", 12, skills=(("tech", 2),)),
     "ghost_key": Gear("Ghost Key", "tool", 12, skills=(("stealth", 2),)),
     "med_patch": Gear("Med Patch", "tool", 12, skills=(("medicine", 2),)),
@@ -25,10 +27,16 @@ GEAR = {
     "focus_prism": Gear("Focus Prism", "tool", 16, skills=(("combat", 1),)),
     "spectral_wand": Gear("Spectral Wand", "weapon", 20, skills=(("combat", 2),)),
     "veil_weave": Gear("Veil Weave", "armor", 20, skills=(("stealth", 1),), guard=1),
+    "synaptic_accelerator": Gear("Synaptic Accelerator", "cyberware", 20, attributes=(("reflex", 2),)),
+    "kinetic_leg_augments": Gear("Kinetic Leg Augments", "cyberware", 20, attributes=(("speed", 2),)),
+    "neural_coprocessor": Gear("Neural Coprocessor", "cyberware", 20, attributes=(("intelligence", 2),)),
+    "reflex_dampener": Gear("Reflex Dampener", "cyberware", 20, guard=1),
+    "pulse_shield": Gear("Pulse Shield", "armor", 22, guard=2, capacity=3),
 }
-SLOTS = ("weapon", "armor", "tool")
+SLOTS = ("weapon", "armor", "tool", "cyberware")
 DEFAULT_LOOT = ("arc_baton", "coil_glove", "holo_badge", "padded_vest", "signal_core")
 MEDKIT_PRICE = 6
+RECHARGE_PRICE = 4
 
 
 def new_equipment():
@@ -44,16 +52,30 @@ def gear_effects(player, skill=None):
             continue
         skill_bonus += sum(bonus for name, bonus in gear.skills if name == skill)
         damage += gear.damage
-        guard += gear.guard
+        if not gear.capacity or charge_remaining(player, item) > 0:
+            guard += gear.guard
     return skill_bonus, damage, guard
 
 
+def charge_remaining(player, item):
+    gear = GEAR.get(item)
+    if not gear or not gear.capacity or not player["inventory"].get(item, 0):
+        return 0
+    return max(0, min(gear.capacity, player.get("charges", {}).get(item, gear.capacity)))
+
+
+def charge_summary(player):
+    return " | ".join(f"{g.label}: {charge_remaining(player, item)}/{g.capacity} charge"
+                      for item, g in GEAR.items() if g.capacity and player["inventory"].get(item, 0))
+
+
 def gear_summary(gear):
-    effects = [f"{skill} +{bonus}" for skill, bonus in gear.skills]
+    effects = [f"{skill} {bonus:+d}" for skill, bonus in (*gear.skills, *gear.attributes)]
     if gear.damage:
         effects.append(f"damage +{gear.damage}")
     if gear.guard:
-        effects.append(f"incoming damage -{gear.guard} (minimum 1)")
+        effects.append(f"incoming damage -{gear.guard} (minimum 1)"
+                       + (f"; {gear.capacity} rechargeable charges" if gear.capacity else ""))
     return ", ".join(effects)
 
 

@@ -8,8 +8,9 @@ from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.campaign import CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview
-from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary, catalog_entries
+from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview,
+                          attribute_summary, initiative_summary)
+from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary, catalog_entries, charge_summary
 from src.server_layout import configured_text_channel
 from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
 
@@ -458,7 +459,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                         "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
                         "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
-                        "?cyberheal / ?cyberrest — recover HP\n"
+                        "?cyberheal / ?cyberrest — recover HP; ?cybercharge <item> — recharge gear outside combat\n"
                         "?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
                         "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
                         "?cyberleave — leave, keeping your character. Progress is saved each turn.")
@@ -565,6 +566,11 @@ class CyberpunkCampaignCog(commands.Cog):
         """Spend credits on gear or a medkit outside combat."""
         await self._action(ctx, "buy", item)
 
+    @commands.command(name="cybercharge")
+    async def cyber_charge(self, ctx, item: str = "pulse_shield"):
+        """Recharge owned powered armor outside combat."""
+        await self._action(ctx, "charge", item)
+
     @commands.command(name="cyberequip")
     async def cyber_equip(self, ctx, item: str):
         """Equip an owned item outside combat."""
@@ -636,7 +642,7 @@ class CyberpunkCampaignCog(commands.Cog):
         if state:
             player = state["players"].get(str(ctx.author.id))
             sheet = (f"\nYour character: {player['class']} Lv{player['level']}, "
-                     f"{player['xp']} XP, {player['credits']} credits."
+                     f"{player['xp']} XP, {player['credits']} credits.\n{attribute_summary(player)}"
                      if player else "\nCreate your character with ?cybercreate.")
             if player and quest(state) and player.get("grimm_guard_chapter") == state["chapter"]:
                 sheet += " Grimm's ward is active."
@@ -651,7 +657,7 @@ class CyberpunkCampaignCog(commands.Cog):
                  (" • paused" if p.get("paused", False) else "") +
                  (" • current turn" if uid == state["turn"] else "")
                  for uid, p in state["players"].items() if p["active"]]
-        await self._say(ctx, "**Party**\n" + ("\n".join(lines) or "No players yet."))
+        await self._say(ctx, "**Party**\n" + ("\n".join(lines) or "No players yet.") + "\n" + initiative_summary(state))
 
     @commands.command(name="cyberinventory")
     async def cyber_inventory(self, ctx):
@@ -662,7 +668,8 @@ class CyberpunkCampaignCog(commands.Cog):
                 await self._say(ctx, "Create your character first.")
                 return
             items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items())
-            await self._say(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}")
+            await self._say(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}"
+                                 + "\n" + charge_summary(player))
 
     @commands.command(name="cyberquest", aliases=["cyberquests"])
     async def cyber_quest(self, ctx):

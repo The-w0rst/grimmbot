@@ -12,6 +12,7 @@ import uuid
 from src.campaign_progression import (
     GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
     new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
+    charge_remaining, charge_summary, RECHARGE_PRICE,
 )
 
 from src.campaign_tactics import STYLES, pattern_for, style_for, tactics_lines
@@ -42,6 +43,65 @@ CLASSES = {
     "medic": {"combat": 1, "tech": 1, "stealth": 0, "talk": 1, "medicine": 4},
     "tech": {"combat": 1, "tech": 4, "stealth": 0, "talk": 0, "medicine": 2},
 }
+
+ATTRIBUTES = {
+    "solo": (2, 3, 1),
+    "netrunner": (2, 2, 3),
+    "ghost": (3, 3, 1),
+    "face": (2, 2, 2),
+    "medic": (1, 2, 3),
+    "tech": (1, 2, 3),
+}
+
+
+def attributes(player):
+    """Class attributes plus one owned cyberware bonus; values stay bounded."""
+    values = dict(zip(("speed", "reflex", "intelligence"), ATTRIBUTES[player["class"].casefold()]))
+    for slot in ("armor", "cyberware"):
+        item = player.get("equipment", {}).get(slot)
+        gear = GEAR.get(item)
+        if gear and gear.slot == slot and player["inventory"].get(item, 0):
+            for key, bonus in gear.attributes:
+                values[key] = max(0, min(5, values[key] + bonus))
+    return values
+
+
+def attribute_summary(player):
+    return " | ".join(f"{key.title()}: {value}" for key, value in attributes(player).items())
+
+
+def initiative_order(state):
+    encounter = state.get("encounter") or {}
+    return [entry["member"] for entry in encounter.get("initiative", [])] or active(state)
+
+
+def initiative_summary(state):
+    records = (state.get("encounter") or {}).get("initiative", [])
+    if not records:
+        return ""
+    return "Initiative: " + " → ".join(
+        f"<@{row['member']}> {row['roll']}+{row['bonus']}={row['total']}" for row in records
+    )
+
+
+def roll_initiative(state, rng):
+    # Roll once per encounter. Paused players keep their original place.
+    order = active(state)
+    if len(order) < 2:
+        return []
+    if state["turn"] in order:
+        offset = order.index(state["turn"])
+        order = order[offset:] + order[:offset]
+    rows = []
+    for member in order:
+        stats = attributes(state["players"][member])
+        roll = rng.randint(1, 20)
+        bonus = min(8, stats["speed"] + stats["reflex"])
+        rows.append({"member": member, "roll": roll, "bonus": bonus, "total": roll + bonus,
+                     "reflex": stats["reflex"]})
+    return sorted(rows, key=lambda row: (-row["total"], -row["reflex"]))
+
+
 ALIASES = {"fighter": "solo", "warrior": "solo", "hacker": "netrunner", "rogue": "ghost",
            "bard": "face", "cleric": "medic", "engineer": "tech", "runner": "solo"}
 QUESTS = (
@@ -84,6 +144,8 @@ def _upgrade(state):
     state.setdefault("companion_favors", {})
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
+        player["equipment"].setdefault("cyberware", None)
+        player.setdefault("charges", {})
         player.setdefault("grimm_guard_chapter", None)
     return state
 
@@ -133,7 +195,7 @@ def _require_turn(state, user):
     player = _player(state, user)
     if player["hp"] <= 0:
         raise CampaignError("You're down. Use a medkit or rest when combat is over.")
-    allowed = ready(state)
+    allowed = [key for key in initiative_order(state) if key in ready(state)]
     if state["turn"] not in allowed:
         state["turn"] = allowed[0]
     if state["turn"] != str(user):
@@ -143,7 +205,7 @@ def _require_turn(state, user):
 
 
 def _advance(state, user):
-    order = active(state)
+    order = initiative_order(state)
     candidates = ready(state)
     if not candidates:
         state["turn"] = None
@@ -281,7 +343,8 @@ def tactics_preview(state, user):
     bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
              + (2 if route and route.favored == "combat" else 0))
     return tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
-                         dc, bonus, damage, guard, retaliation=difficulty_modifiers(state)[2])
+                         dc, bonus, damage, guard, retaliation=difficulty_modifiers(state)[2],
+                         reflex_guard=int(attributes(player)["reflex"] >= 4)) + "\n" + charge_summary(player)
 
 
 def context_summary(state):
@@ -410,7 +473,7 @@ class CampaignStore:
                 "class": kind.title(), "background": _clean(args[1] if len(args) > 1 else "", 100),
                 "hp": hp, "max_hp": hp, "level": 1, "xp": 0, "credits": 10,
                 "inventory": {"medkit": 2}, "equipment": new_equipment(), "active": True, "paused": False,
-                "grimm_guard_chapter": None,
+                "grimm_guard_chapter": None, "charges": {},
             }
             if state["turn"] is None:
                 state["turn"] = user
@@ -433,7 +496,7 @@ class CampaignStore:
                 raise CampaignError("That character is already participating.")
             player["paused"] = False
             if state["turn"] not in ready(state):
-                state["turn"] = next(iter(ready(state)), None)
+                state["turn"] = next((key for key in initiative_order(state) if key in ready(state)), None)
             return f"{player['class']} resumed with their saved sheet. Check ?cyberparty for turn order."
         player = _player(state, user, allow_paused=action == "leave")
         if action == "leave":
@@ -446,10 +509,21 @@ class CampaignStore:
             return f"{player['class']} left the party; their sheet is saved."
         if action == "dialogue":
             return f"{player['class']} asks: {_clean(args[0], 200)}"
-        if action in {"buy", "equip", "unequip"}:
+        if action in {"buy", "equip", "unequip", "charge"}:
             if state["encounter"]:
                 raise CampaignError("Manage equipment outside combat.")
             item = str(args[0]).casefold()
+            if action == "charge":
+                gear = GEAR.get(item)
+                if not gear or not gear.capacity or not player["inventory"].get(item, 0):
+                    raise CampaignError("Choose an owned rechargeable item, such as pulse_shield.")
+                if charge_remaining(player, item) == gear.capacity:
+                    raise CampaignError("That item is already fully charged.")
+                if player["credits"] < RECHARGE_PRICE:
+                    raise CampaignError("Not enough credits to recharge.")
+                player["credits"] -= RECHARGE_PRICE
+                player.setdefault("charges", {})[item] = gear.capacity
+                return f"{gear.label} recharged to {gear.capacity}/{gear.capacity} for {RECHARGE_PRICE} credits."
             if action == "buy":
                 gear = GEAR.get(item)
                 if item == "medkit":
@@ -474,7 +548,7 @@ class CampaignStore:
                 player["equipment"][gear.slot] = item
                 return f"Equipped {gear.label} in the {gear.slot} slot."
             if item not in SLOTS:
-                raise CampaignError("Use ?cyberunequip <weapon|armor|tool>.")
+                raise CampaignError("Use ?cyberunequip <weapon|armor|tool|cyberware>.")
             if player["equipment"][item] is None:
                 raise CampaignError("That equipment slot is already empty.")
             player["equipment"][item] = None
@@ -537,14 +611,20 @@ class CampaignStore:
                 raise CampaignError("You cannot rest during an encounter.")
             if state["rested"]:
                 raise CampaignError("The party has already rested this chapter. Try a medkit.")
-            if all(state["players"][k]["hp"] == state["players"][k]["max_hp"] for k in participating(state)):
-                raise CampaignError("The party is already at full HP.")
+            if all(state["players"][k]["hp"] == state["players"][k]["max_hp"] and
+                   all(charge_remaining(state["players"][k], item) == g.capacity
+                       for item, g in GEAR.items() if g.capacity and state["players"][k]["inventory"].get(item, 0))
+                   for k in participating(state)):
+                raise CampaignError("The party is already at full HP and equipment charge.")
             for key in participating(state):
                 p = state["players"][key]
                 p["hp"] = p["max_hp"]
+                for item, gear in GEAR.items():
+                    if gear.capacity and p["inventory"].get(item, 0):
+                        p.setdefault("charges", {})[item] = gear.capacity
             state["rested"] = True
             state["turn"] = next(iter(ready(state)), None)
-            return "The party rests in a safehouse. Everyone recovered HP."
+            return "The party rests in a safehouse. Everyone recovered HP and equipment charge."
         if action == "heal":
             if state["encounter"]:
                 _require_turn(state, user)
@@ -570,7 +650,8 @@ class CampaignStore:
             roll = self.rng.randint(1, 20)
             route = selected_route(state)
             bonus = (CLASSES[player["class"].casefold()][skill] + player["level"] - 1 + gear_effects(player, skill)[0]
-                     + (2 if route and route.favored == skill else 0))
+                     + (2 if route and route.favored == skill else 0)
+                     + (max(0, attributes(player)["intelligence"] - 2) // 2 if skill == "tech" else 0))
             success = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
             result = f"{player['class']} attempts {intention}. d20 {roll}+{bonus} vs DC {chapter[4]}: "
             if success:
@@ -603,6 +684,13 @@ class CampaignStore:
                 defenses = f" with improved defenses (+{hp_boost} HP, +{dc_boost} DC)" if hp_boost else ""
                 intro = f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
                 history["encounters"] += 1
+                initiative = roll_initiative(state, self.rng)
+                if initiative:
+                    state["encounter"]["initiative"] = initiative
+                    state["turn"] = next(key for key in initiative_order(state) if key in ready(state))
+                    intro += initiative_summary(state) + ". "
+                    if state["turn"] != user:
+                        return intro + f"<@{state['turn']}> acts first. Use ?cyberfight on your turn."
             foe = state["encounter"]
             pattern = pattern_for(state["chapter"], foe.get("boss", False), foe.get("exchange", 0))
             style = style_for(mode, pattern)
@@ -635,12 +723,23 @@ class CampaignStore:
                 collection += _queue_boss_rewards(state, foe, user)
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
-                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
-                             + difficulty_modifiers(state)[2])
+                raw = (self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
+                       + difficulty_modifiers(state)[2]
+                       - int(mode == "guarded" and attributes(player)["reflex"] >= 4))
+                damage = max(1, raw)
                 ward_line = ""
+                shield = player["equipment"].get("armor")
+                shield_gear = GEAR.get(shield)
+                if shield_gear and shield_gear.capacity and charge_remaining(player, shield):
+                    absorbed = max(1, raw + shield_gear.guard) - damage
+                    if absorbed > 0:
+                        remaining = charge_remaining(player, shield) - 1
+                        player.setdefault("charges", {})[shield] = remaining
+                        ward_line = f" {shield_gear.label} absorbed {absorbed}; charge {remaining}/{shield_gear.capacity}."
+
                 if player.get("grimm_guard_chapter") == state["chapter"] and damage > 1:
                     reduced = max(1, damage - 2)
-                    ward_line = f" Grimm's ward absorbs {damage - reduced} damage and fades."
+                    ward_line += f" Grimm's ward absorbs {damage - reduced} damage and fades."
                     damage = reduced
                     player["grimm_guard_chapter"] = None
                 player["hp"] = max(0, player["hp"] - damage)

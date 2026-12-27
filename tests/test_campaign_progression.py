@@ -85,7 +85,7 @@ def test_gear_purchase_and_equipment_have_mechanical_effect(tmp_path):
     state = store.load(1, 10)
     player = state["players"]["100"]
     assert player["credits"] == 25 - GEAR["padded_vest"].price
-    assert player["equipment"] == {"weapon": "arc_baton", "armor": "padded_vest", "tool": None}
+    assert player["equipment"] == {"weapon": "arc_baton", "armor": "padded_vest", "tool": None, "cyberware": None}
     with pytest.raises(CampaignError, match="already own"):
         store.apply(1, 10, 100, "buy", "padded_vest")
     with pytest.raises(CampaignError, match="Not enough credits"):
@@ -181,7 +181,7 @@ def test_version_one_save_keeps_sheet_and_existing_fight(tmp_path):
     migrated = reopened.load(1, 10)
     assert migrated["encounter"] == state["encounter"]
     assert migrated["players"]["100"]["credits"] == 53
-    assert migrated["players"]["100"]["equipment"] == {"weapon": None, "armor": None, "tool": None}
+    assert migrated["players"]["100"]["equipment"] == {"weapon": None, "armor": None, "tool": None, "cyberware": None}
     out, after = reopened.apply(1, 10, 100, "fight")
     assert "old foe" in out and "DC 11" in out
     assert after["chapter"] == 1 and after["campaign_id"]

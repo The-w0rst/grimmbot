@@ -56,3 +56,29 @@ async def test_grant_rejects_bots_cross_guild_and_invalid_gifts(tmp_path, monkey
     await cog.giftgrant.callback(cog, ctx, member, "rare", item="x" * 66)
     await cog.giftgrant.callback(cog, ctx, member, "rare", item="bad\nline")
     assert not store.path.exists()
+
+
+@pytest.mark.asyncio
+async def test_owner_collection_is_private_and_scoped(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "admin_context", lambda ctx: ctx.channel.name == "bot-logs")
+    store = GiftSchedule(tmp_path / "gifts.sqlite3")
+    store.grant_owner(1, 12, 1, "Moon Token", "rare")
+    store.grant_owner(2, 12, 2, "Other Server", "common")
+    guild = NS(id=1, owner_id=10)
+    ctx = NS(guild=guild, author=NS(id=11, bot=False, send=AsyncMock()),
+             channel=NS(name="bot-logs"), send=AsyncMock())
+    member = NS(guild=guild, id=12, display_name="Test member", bot=False)
+    cog = mod.OwnerGiftCog(None, store)
+    await cog.ownercollection.callback(cog, ctx, member)
+    assert not ctx.author.send.called
+    ctx.author.id = 10
+    ctx.channel.name = "bot-playground"
+    await cog.ownercollection.callback(cog, ctx, member)
+    assert not ctx.author.send.called
+    ctx.channel.name = "bot-logs"
+    await cog.ownercollection.callback(cog, ctx, member, "owner")
+    result = ctx.author.send.call_args.args[0]
+    assert "Moon Token" in result and "Other Server" not in result
+    assert store.collection(1, 12)[0][4] not in result
+    assert "Moon Token" not in ctx.send.call_args.args[0]
+    assert "server owner only" in _restrictions(cog.ownercollection, "goon")

@@ -73,3 +73,9 @@ collection filter. Each command grants one item at most; no roles or schedules
 change, and Goon acknowledges the award only in Bot Logs. The audit stores numeric
 actor/recipient/message identifiers, not the gift name. The owner can also grant
 an item to themselves intentionally. These items are cosmetic, not campaign gear.
+
+The Discord server owner can use `~ownercollection @member [source] [page]`
+in Bot Logs. The read-only result is sent privately to the owner, never the
+channel; it lists collectible names, rarities and quantities from this server
+only. Other administrators cannot use it. Trade codes remain private to their
+holders until voluntarily shared.
