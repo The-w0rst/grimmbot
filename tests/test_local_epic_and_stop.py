@@ -12,7 +12,7 @@ from cogs.music_cog import MusicCog
 def library(tmp_path, monkeypatch):
     monkeypatch.setattr(bloom_bot, "EPIC_LYRICS_DIR", tmp_path)
     monkeypatch.setattr(bloom_bot, "epic_songs", {
-        "QA Saga": ["Ready", "Missing", "Empty", "Unreadable"]
+        "QA Saga": ["Ready", "Missing Song", "Empty", "Unreadable"]
     })
     monkeypatch.setattr(bloom_bot, "epic_lyrics", {})
     monkeypatch.setattr(bloom_bot.asyncio, "sleep", AsyncMock())
@@ -30,12 +30,12 @@ async def test_epic_catalog_and_missing_selection(library):
     await bloom_bot.perform_drama(bot, ctx, "list")
     response = "\n".join(c.args[0] for c in ctx.send.await_args_list)
     assert "✅ Ready" in response
-    for title in ("Missing", "Empty", "Unreadable"):
+    for title in ("Missing Song", "Empty", "Unreadable"):
         assert f"❌ {title}" in response
     assert all(len(c.args[0]) < 2000 for c in ctx.send.await_args_list)
     ctx.send.reset_mock()
-    await bloom_bot.perform_drama(bot, ctx, "Missing")
-    assert "Local lyrics for **Missing** are missing" in ctx.send.call_args.args[0]
+    await bloom_bot.perform_drama(bot, ctx, "Missing Song")
+    assert "Local lyrics for **Missing Song** are missing" in ctx.send.call_args.args[0]
     ctx.send.assert_awaited_once()
     bot.wait_for.assert_not_awaited()
 
@@ -77,3 +77,42 @@ async def test_music_stop_messages_disconnected_and_connected():
     await cog.stop.callback(cog, ctx)
     ctx.voice_client.disconnect.assert_awaited_once()
     assert ctx.send.call_args.args[0] == "Disconnected."
+
+
+def test_complete_official_epic_catalog():
+    assert [len(tracks) for tracks in bloom_bot.epic_songs.values()] == [5, 4, 4, 4, 3, 5, 5, 5, 5]
+    all_titles = [title for tracks in bloom_bot.epic_songs.values() for title in tracks]
+    assert len({bloom_bot.epic_song_slug(title) for title in all_titles}) == 40
+    assert all_titles[0] == "The Horse and the Infant"
+    assert all_titles[-1] == "Would You Fall in Love with Me Again"
+
+
+@pytest.mark.asyncio
+async def test_available_missing_views_and_live_file_discovery(library):
+    ctx = NS(send=AsyncMock())
+    bot = NS(wait_for=AsyncMock())
+    await bloom_bot.perform_drama(bot, ctx, "available")
+    text = "\n".join(call.args[0] for call in ctx.send.await_args_list)
+    assert "1/4" in text and "✅ Ready" in text and "❌ Missing" not in text
+    ctx.send.reset_mock()
+    await bloom_bot.perform_drama(bot, ctx, "missing")
+    text = "\n".join(call.args[0] for call in ctx.send.await_args_list)
+    assert "1/4" in text and "❌ Missing Song (`missing_song.txt`)" in text and "✅ Ready" not in text
+    (library / "missing_song.txt").write_text("Synthetic authorized test content", encoding="utf-8")
+    ctx.send.reset_mock()
+    await bloom_bot.perform_drama(bot, ctx, "available")
+    text = "\n".join(call.args[0] for call in ctx.send.await_args_list)
+    assert "2/4" in text and "✅ Missing Song" in text
+    bot.wait_for.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_epic_title_matching_normalizes_apostrophes_and_underscores(library, monkeypatch):
+    monkeypatch.setattr(bloom_bot, "epic_songs", {"QA": ["We’ll Be Fine"]})
+    ctx = NS(send=AsyncMock())
+    bot = NS(wait_for=AsyncMock())
+    for title in ("WE'LL BE FINE", "we’ll be fine", "well_be_fine"):
+        ctx.send.reset_mock()
+        await bloom_bot.perform_drama(bot, ctx, title)
+        assert "well_be_fine.txt" in ctx.send.call_args.args[0]
+    bot.wait_for.assert_not_awaited()

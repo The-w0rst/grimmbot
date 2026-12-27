@@ -430,10 +430,14 @@ EPIC_LYRICS_DIR = Path(__file__).resolve().parent / "localtracks" / "epic_lyrics
 EPIC_LYRICS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def epic_song_slug(song: str) -> str:
+    """Normalize case, apostrophe styles, underscores and whitespace."""
+    return "_".join(song.casefold().replace("’", "'").replace("'", "").replace("_", " ").split())
+
+
 def load_epic_lyrics(song: str) -> list[str]:
     """Read authorized local lyric lines; missing/unreadable files are unavailable."""
-    slug = song.lower().replace("'", "").replace("’", "").replace(" ", "_")
-    path = EPIC_LYRICS_DIR / f"{slug}.txt"
+    path = EPIC_LYRICS_DIR / f"{epic_song_slug(song)}.txt"
     try:
         if not path.resolve().is_relative_to(EPIC_LYRICS_DIR.resolve()) or not path.is_file():
             return []
@@ -450,35 +454,49 @@ async def perform_drama(
     all_songs = [s for songs in epic_songs.values() for s in songs]
     requested = song.strip().casefold() if song else ""
 
-    if requested == "list":
-        pages = []
-        current = "**EPIC catalog** — ✅ local lyrics available; ❌ local lyrics missing.\n"
+    if requested in {"list", "available", "missing"}:
+        ready = {title: bool(epic_lyrics.get(title) or load_epic_lyrics(title)) for title in all_songs}
+        count = sum(ready.values())
+        header = f"**EPIC catalog — {count}/{len(all_songs)} official tracks with local text.**\n"
+        header += "✅ available text sing-along; ❌ missing local text. No audio playback.\n"
+        if requested == "available":
+            header += "Showing only available tracks.\n"
+        elif requested == "missing":
+            header += "Showing missing tracks with expected local filenames.\n"
+        pages, current = [], header
         for saga, songs in epic_songs.items():
-            lines = [f"__{saga}__"]
+            lines = []
             for title in songs:
-                available = epic_lyrics.get(title) or load_epic_lyrics(title)
+                available = ready[title]
+                if (requested == "available" and not available) or (requested == "missing" and available):
+                    continue
                 marker = "✅" if available else "❌"
-                lines.append(f"{marker} {title}")
-            section = "\n".join(lines)
+                filename = f" (`{epic_song_slug(title)}.txt`)" if requested == "missing" else ""
+                lines.append(f"{marker} {title}{filename}")
+            if not lines:
+                continue
+            section = f"__{saga}__\n" + "\n".join(lines)
             if len(current) + len(section) + 1 > 1900:
                 pages.append(current.rstrip())
-                current = ""
+                current = header
             current += section + "\n"
+        if current == header:
+            current += "No tracks in this view.\n"
         pages.append(current.rstrip())
         for page in pages:
             await ctx.send(page)
         return
 
     if requested:
-        chosen = next((s for s in all_songs if s.casefold() == requested), None)
+        chosen = next((s for s in all_songs if epic_song_slug(s) == epic_song_slug(requested)), None)
         if not chosen:
             await ctx.send("Song not found. Use `*drama list` to see options.")
             return
         lyrics = epic_lyrics.get(chosen) or load_epic_lyrics(chosen)
         if not lyrics:
             await ctx.send(
-                f"Local lyrics for **{chosen}** are missing. Use `*drama list` to see available songs, "
-                "or provide authorized lyrics in `localtracks/epic_lyrics`."
+                f"Local lyrics for **{chosen}** are missing. Use `*drama available` to see ready tracks, "
+                f"or provide authorized text as `localtracks/epic_lyrics/{epic_song_slug(chosen)}.txt`."
             )
             return
     else:
@@ -838,7 +856,7 @@ async def sparkle(ctx):
 
 @bot.command()
 async def drama(ctx, *, song: str | None = None):
-    """Interactive EPIC song performance."""
+    """EPIC text sing-along; use list, available, missing, or a song title."""
     await perform_drama(bot, ctx, song)
 
 

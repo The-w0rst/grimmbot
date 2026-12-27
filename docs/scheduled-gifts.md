@@ -27,7 +27,15 @@
 
 ## Bloom's local EPIC catalog
 
-Use `*drama list` to see which songs have usable authorized local lyric text
-and which are not installed. Calling `*drama` without a song picks only from
-available local files. You can supply authorized text in
-`localtracks/epic_lyrics`; no external lyrics or audio are fetched.
+Bloom lists all 40 released tracks in nine sagas, in the order of the
+[creator's official concept album playlist](https://open.spotify.com/playlist/3sdEH7HfFE3d4xry5RnnLr).
+- `*drama list` shows the full catalog and the number with local text.
+- `*drama available` lists only usable local text sing-alongs.
+- `*drama missing` lists unavailable official titles with expected filenames.
+- `*drama <song title>` selects a song, accepting straight or curly apostrophes
+  and underscore-separated filenames. Calling `*drama` without a title picks
+  only from available local files.
+
+The menu is text-only, not audio playback. Supply authorized local text in
+`localtracks/epic_lyrics`; new files are recognized without restarting the
+bot, and remain local. No external lyrics or audio are fetched.

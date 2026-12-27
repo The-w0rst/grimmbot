@@ -462,7 +462,7 @@ class BloomCog(commands.Cog):
 
     @commands.command()
     async def drama(self, ctx, *, song: str | None = None):
-        """Perform an EPIC song with interactive prompts."""
+        """EPIC text sing-along; use list, available, missing, or a song title."""
         await perform_drama(self.bot, ctx, song)
 
     @commands.command()
