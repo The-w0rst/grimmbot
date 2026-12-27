@@ -1,6 +1,9 @@
 # Expanded Cyberpunk Campaign
 
-Below are fifty modular scenario prompts for **Neon Goon City**. Shuffle or mix them to build unique sessions. Use the prompts as starting points for ChatGPT to elaborate on in character.
+Below are fifty optional tabletop scenario seeds for **Neon Goon City**. These
+older freeform ideas and decision-tree prompts are not the implemented
+Discord campaign rules. See **Play the campaign in Discord** below for the
+actual persistent branches, equipment, bosses and collectible rewards.
 
 ## Scenario Seeds
 1. You wake to blaring sirens as a corporate raid sweeps the district.
@@ -106,7 +109,8 @@ neither Goon nor ordinary random character chatter interrupts the campaign.
 3. **?cyberexplore** reveals a scene. **?cyberquest** shows the current objective.
 4. **?cyberact tech <action>** rolls a skill check; other skills are combat, stealth,
    talk and medicine. Two successful actions or combat victories finish a chapter.
-5. **?cyberfight** resolves one attack and an enemy response. **?cyberparty** shows
+5. **?cyberfight** resolves one attack and an enemy response. The final
+   progress-point fight of each chapter is the chapter's boss (see below). **?cyberparty** shows
    whose turn it is. **?cyberheal** consumes a medkit; **?cyberrest** heals the party
    once per chapter, outside combat.
    If a player needs to step away, **?cyberpause** removes them from turn order
@@ -121,8 +125,61 @@ neither Goon nor ordinary random character chatter interrupts the campaign.
 7. **?cyberchat <message>** speaks to the narrator; **?cybertalk Curse <message>**
    speaks to a squad character. **?cyberhelp** lists commands.
 
+### Routes, recurring villains and equipment
+
+The original five chapters and two successful checks or victories per chapter
+remain playable. At the start of any chapter, **?cyberquest** shows optional
+routes; the current turn's player can lock one route with **?cyberchoose
+<route>** before the first skill check or fight. If the party simply plays,
+the classic route stays available. Every chosen route changes the actual
+quest objective, featured rival, difficulty, favored skill (+2), chapter loot
+and sometimes extra credits. The finale also remembers earlier decisions.
+
+| Chapter | Branch choices |
+| --- | --- |
+| The Midnight Blackout | `community` (clinic power) or `broker` (fixer contract) |
+| Ghosts on the Wire | `witness` (escort) or `splice` (relay infiltration) |
+| The Last Encore | `liberate` (free performers) or `deal` (backstage bargain) |
+| The Sushi Signal | `rescue` (save dockworkers) or `hunt` (intercept a rival) |
+| The City Beneath | `commons` (shared network) or `accord` (public charter) |
+
+**?cybervillains** reveals recurring rivals Switchback and Velvet Relay.
+Their defeated proxies return with bounded stronger defenses; each new
+encounter uses their persisted history. The second progress-point fight in
+a chapter is a distinct boss proxy, with extra HP and difficulty. A skill
+check can complete the chapter without fighting its boss. Random exploration
+scenes are story flavor; only the rules engine awards actual loot or credits.
+
+Each completed chapter gives equipment loot alongside the existing XP,
+credits and medkit rewards. **?cybershop** shows available gear and prices.
+Use **?cyberbuy medkit** or **?cyberbuy <item>** to spend saved credits,
+**?cyberequip <item>** to equip owned gear, and **?cyberunequip
+<weapon|armor|tool>** to remove it. Manage gear outside combat. Inventory
+lists the exact item keys and currently equipped gear. Weapons improve
+damage/accuracy, armor reduces incoming damage (minimum 1), and tools
+improve skill checks. Gear is unique and does not stack; medkits cap at five.
+All gear, credits, choices, rival history and campaign state survive restarts.
+
+### Boss collectible trophies
+
+Defeating each chapter's boss adds a distinctive, one-off party trophy to the
+shared member collectible collection for each participating player who
+actually attacked or consumed a medkit during the fight. The player landing
+the decisive blow receives a separate legendary finisher trophy. Paused
+players, noncontributors, ordinary proxy victories, retreats and skill-only
+chapter completions do not award boss collectibles. Equipment and credits
+earned in the game remain separate and usable only in the campaign.
+
+Trophy rewards are committed first to the campaign's private durable outbox.
+If the shared collection is temporarily unavailable, pending rewards retry
+on later campaign interactions. Delivery uses stable per-campaign, boss and
+member reward IDs to avoid granting the same item again after a restart.
+Old in-progress battles keep their original enemy HP/difficulty and do not
+retroactively become trophy bosses. Existing character sheets and progress
+are preserved; newly introduced gear/route fields start empty in old saves.
+
 Five quest chapters, d20 skill checks and turn-based combat work without an OpenAI
-key. With a configured key, Curse narrates the already-resolved turn with recent
+key. With a configured key and Curse AI explicitly enabled, Curse narrates the already-resolved turn with recent
 campaign events and authoritative stats. Dialogue and narration use the same
 installation-wide API budget, one bounded request per eligible command. AI cannot
 award XP, change items, decide rolls, or execute server commands. API failures do

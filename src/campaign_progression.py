@@ -1,0 +1,182 @@
+"""Original, data-driven Neon Goon City routes, gear and recurring rivals."""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Gear:
+    label: str
+    slot: str
+    price: int
+    skills: tuple = ()
+    damage: int = 0
+    guard: int = 0
+
+
+GEAR = {
+    "arc_baton": Gear("Arc Baton", "weapon", 12, damage=1),
+    "neon_blade": Gear("Neon Blade", "weapon", 28, skills=(("combat", 1),), damage=2),
+    "padded_vest": Gear("Padded Vest", "armor", 12, guard=1),
+    "mirror_coat": Gear("Mirror Coat", "armor", 28, guard=2),
+    "coil_glove": Gear("Coil Glove", "tool", 12, skills=(("tech", 2),)),
+    "ghost_key": Gear("Ghost Key", "tool", 12, skills=(("stealth", 2),)),
+    "med_patch": Gear("Med Patch", "tool", 12, skills=(("medicine", 2),)),
+    "holo_badge": Gear("Holo Badge", "tool", 12, skills=(("talk", 2),)),
+    "signal_core": Gear("Signal Core", "tool", 35, skills=(("tech", 2), ("talk", 1))),
+}
+SLOTS = ("weapon", "armor", "tool")
+DEFAULT_LOOT = ("arc_baton", "coil_glove", "holo_badge", "padded_vest", "signal_core")
+MEDKIT_PRICE = 6
+
+
+def new_equipment():
+    return dict.fromkeys(SLOTS)
+
+
+def gear_effects(player, skill=None):
+    """Add only benefits of owned, actually equipped gear."""
+    skill_bonus = damage = guard = 0
+    for slot, item in player.get("equipment", {}).items():
+        gear = GEAR.get(item)
+        if not gear or gear.slot != slot or player["inventory"].get(item, 0) < 1:
+            continue
+        skill_bonus += sum(bonus for name, bonus in gear.skills if name == skill)
+        damage += gear.damage
+        guard += gear.guard
+    return skill_bonus, damage, guard
+
+
+def gear_summary(gear):
+    effects = [f"{skill} +{bonus}" for skill, bonus in gear.skills]
+    if gear.damage:
+        effects.append(f"damage +{gear.damage}")
+    if gear.guard:
+        effects.append(f"incoming damage -{gear.guard} (minimum 1)")
+    return ", ".join(effects)
+
+
+def shop_summary():
+    return "Gear shop (credits)\n" + "\n".join(
+        f"{item} — {gear.label}, {gear.slot}, {gear.price} credits; {gear_summary(gear)}"
+        for item, gear in GEAR.items()
+    ) + f"\nmedkit — {MEDKIT_PRICE} credits; heals 6 HP, maximum five.\nBuy with ?cyberbuy <item>; equip with ?cyberequip <item>."
+
+
+def equipment_summary(player):
+    return " | ".join(f"{slot}: {GEAR[item].label if item in GEAR else 'empty'}"
+                      for slot, item in player.get("equipment", new_equipment()).items())
+
+
+@dataclass(frozen=True)
+class Route:
+    label: str
+    objective: str
+    foe: str
+    villain: str
+    favored: str
+    dc_delta: int
+    loot: str
+    extra_credits: int = 0
+
+
+ROUTES = (
+    {
+        "community": Route("Community rescue", "Repair the relay and divert emergency power to the market clinic.",
+                           "clinic perimeter proxy", "switchback", "medicine", -1, "med_patch"),
+        "broker": Route("Broker's bargain", "Accept a fixer contract and recover the relay before the blackout spreads.",
+                        "contract sentinel", "velvet", "tech", 1, "coil_glove", 5),
+    },
+    {
+        "witness": Route("Protect the witness", "Escort the courier and recover the memory shard intact.",
+                         "courier interceptor", "switchback", "talk", -1, "holo_badge"),
+        "splice": Route("Intercept the signal", "Slip into the corporate relay and copy the hidden records before they vanish.",
+                        "encrypted relay proxy", "velvet", "stealth", 1, "ghost_key", 5),
+    },
+    {
+        "liberate": Route("Free the performers", "Help the trapped holographic performers leave the theater safely.",
+                          "stage warden", "velvet", "talk", -1, "mirror_coat"),
+        "deal": Route("Cut a backstage deal", "Recover the stage controller by negotiating access to corporate equipment.",
+                      "backstage automaton", "switchback", "tech", 1, "arc_baton", 5),
+    },
+    {
+        "rescue": Route("Harbor rescue", "Guide the dockworkers to safety and trace Curse's signal together.",
+                        "dock salvage proxy", "switchback", "medicine", -1, "padded_vest"),
+        "hunt": Route("Chase the rival", "Intercept the rival's escape transport and seize the harbor signal.",
+                      "harbor interceptor", "velvet", "combat", 1, "neon_blade", 5),
+    },
+    {
+        "commons": Route("Open city network", "Place the restored network under shared community stewardship.",
+                         "network guardian", "velvet", "tech", 0, "signal_core"),
+        "accord": Route("Negotiated accord", "Bring the rival factions to an agreement and restore the network under a public charter.",
+                        "charter guardian", "switchback", "talk", 0, "mirror_coat", 5),
+    },
+)
+
+VILLAINS = {
+    "switchback": ("Switchback", "A slippery relay hijacker who rebuilds defeated proxies."),
+    "velvet": ("Velvet Relay", "A corporate hologram broker who remembers every setback."),
+}
+DEFAULT_VILLAINS = ("switchback", "switchback", "velvet", "switchback", "velvet")
+# Every chapter has a distinct boss encounter and collectible set. These are fictional
+# trophies, separate from usable campaign equipment.
+BOSSES = (
+    ("Midnight Relay Prime", "Midnight Relay Trophy", "Midnight Relay Final Spark"),
+    ("Wireghost Sentinel", "Wireghost Memory Trophy", "Wireghost Final Signal"),
+    ("Encore Prism Avatar", "Encore Prism Trophy", "Encore Standing Ovation"),
+    ("Harbor Beacon Colossus", "Harbor Beacon Trophy", "Harbor Last Light"),
+    ("City Core Guardian", "Neon City Core Trophy", "Neon City Final Spark"),
+)
+
+
+def new_villains():
+    return {name: {"encounters": 0, "defeats": 0, "retreats": 0} for name in VILLAINS}
+
+
+def selected_route(state):
+    chapter = state["chapter"]
+    if chapter >= len(ROUTES):
+        return None
+    return ROUTES[chapter].get(state.get("routes", {}).get(str(chapter)))
+
+
+def villain_id(state):
+    route = selected_route(state)
+    return route.villain if route else DEFAULT_VILLAINS[state["chapter"]]
+
+
+def route_summary(state):
+    chapter = state["chapter"]
+    if chapter >= len(ROUTES):
+        return state.get("ending") or "The city is safe."
+    route = selected_route(state)
+    if route:
+        return f"Route: {route.label} • {route.favored} +2 • {route.dc_delta:+d} DC • loot: {GEAR[route.loot].label}"
+    if state["progress"] or state["encounter"] or chapter in state.get("route_locks", []):
+        return "Classic route in progress. Choose another route at the start of the next chapter."
+    lines = ["Classic route is available automatically. Choose an alternative before your first action:"]
+    for key, option in ROUTES[chapter].items():
+        lines.append(f"?cyberchoose {key} — {option.label}; {option.favored} +2, {option.dc_delta:+d} DC, "
+                     f"loot {GEAR[option.loot].label}" + (f", +{option.extra_credits} credits" if option.extra_credits else ""))
+    return "\n".join(lines)
+
+
+def villain_summary(state):
+    lines = []
+    for key, (label, description) in VILLAINS.items():
+        record = state["villains"][key]
+        lines.append(f"{label} — {description} Encounters {record['encounters']}, defeats {record['defeats']}, "
+                     f"party retreats {record['retreats']}.")
+    return "\n".join(lines)
+
+
+def ending_for(state):
+    choices = state.get("routes", {})
+    community = sum(choices.get(str(i)) == name for i, name in enumerate(("community", "witness", "liberate", "rescue")))
+    if choices.get("4") == "commons":
+        if community >= 2:
+            return "Community dawn: trusted allies open the network to every district."
+        return "Community dawn: the public network opens, with the crew helping rebuild trust."
+    if choices.get("4") == "accord":
+        if community >= 2:
+            return "The people's accord: community voices secure a lasting seat at the negotiating table."
+        return "Negotiated accord: the factions restore the grid under a shared public charter."
+    return "Classic resolution: the network is restored and Neon Goon City is safe."

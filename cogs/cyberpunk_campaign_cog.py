@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import random
 import sqlite3
@@ -8,9 +9,11 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.campaign import CampaignStore, CampaignError, CLASSES, describe, context_summary, quest
+from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary
 from src.server_layout import configured_text_channel
 
-COG_VERSION = "2.0"
+COG_VERSION = "2.1"
+logger = logging.getLogger(__name__)
 
 # Environment values are read from the parent process
 try:
@@ -19,12 +22,17 @@ except ValueError:
     OPENAI_KEY_CYCLE = None
 
 
+def ai_enabled():
+    return OPENAI_KEY_CYCLE is not None and os.getenv("CURSE_GPT_ENABLED", "true").casefold() == "true"
+
+
 class CyberpunkCampaignCog(commands.Cog):
     """Persistent multiplayer cyberpunk tabletop campaign with optional AI narration."""
 
-    def __init__(self, bot: commands.Bot, store=None):
+    def __init__(self, bot: commands.Bot, store=None, award_campaign=None):
         self.bot = bot
         self.store = store or CampaignStore()
+        self.award_campaign = award_campaign
         self.opponents = {
             "Grimm": "Grimm cracks his bony knuckles. \"Let's see what you've got.\"",
             "Bloom": 'Bloom twirls a neon scythe. "Time for dramatic heroics!"',
@@ -309,8 +317,8 @@ class CyberpunkCampaignCog(commands.Cog):
         return await self._ask(system, prompt, context)
 
     async def _ask(self, system, prompt, context):
-        if OPENAI_KEY_CYCLE is None:
-            return "OpenAI API key not configured."
+        if not ai_enabled():
+            return "AI narration is disabled or an API key is not configured."
         try:
             response = await chat_completion(
                 OPENAI_KEY_CYCLE.next(), context=context, bot=self.bot,
@@ -352,7 +360,45 @@ class CyberpunkCampaignCog(commands.Cog):
             return None
         if not state:
             await self._say(ctx, "Start the campaign with ?cyberstart.")
+        else:
+            await self._flush_collection(ctx, state)
         return state
+
+    def _award(self, guild_id, member_id, event_id, item, rarity):
+        if self.award_campaign is not None:
+            return self.award_campaign(guild_id, member_id, event_id, item, rarity)
+        # Keep collection storage independent of the rules engine and imported only as needed.
+        from src.gift_schedule import GiftSchedule
+        return GiftSchedule().award_campaign(guild_id, member_id, event_id, item, rarity)
+
+    async def _flush_collection(self, ctx, state):
+        pending = [row for row in state.get("reward_outbox", []) if not row["delivered"]]
+        if not pending:
+            return
+        guild, channel, _ = self._ids(ctx)
+        delivered = 0
+        for reward in pending[:20]:
+            try:
+                ok = await asyncio.to_thread(
+                    self._award, guild, int(reward["member_id"]), reward["event_id"], reward["item"], reward["rarity"]
+                )
+                if ok is True:
+                    if await asyncio.to_thread(self.store.acknowledge_award, guild, channel,
+                                               reward["event_id"], reward["member_id"]):
+                        delivered += 1
+            except Exception as exc:
+                # Preserve the durable outbox, never log IDs or private inventory state.
+                logger.warning("Campaign collectible delivery deferred (%s).", type(exc).__name__)
+        if delivered:
+            await self._say(ctx, f"Collection: {delivered} queued boss trophy reward(s) delivered.")
+        if delivered < len(pending):
+            try:
+                latest = await asyncio.to_thread(self.store.load, guild, channel)
+                remaining = bool(latest and any(not row["delivered"] for row in latest["reward_outbox"]))
+            except (OSError, sqlite3.Error):
+                remaining = True
+            if remaining:
+                await self._say(ctx, "Some boss trophy rewards remain queued and will retry on the next campaign interaction.")
 
     async def _action(self, ctx, action, *args, narrate=False):
         try:
@@ -364,7 +410,8 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._say(ctx, "Campaign storage is unavailable; no turn was confirmed.")
             return None
         await self._say(ctx, result)
-        if narrate and OPENAI_KEY_CYCLE is not None:
+        await self._flush_collection(ctx, state)
+        if narrate and ai_enabled():
             await self._narrate(ctx, state, result)
         return state
 
@@ -376,7 +423,8 @@ class CyberpunkCampaignCog(commands.Cog):
         if not reply:
             return
         await self._say(ctx, reply)
-        if reply not in {"OpenAI API key not configured.", "Sorry, I couldn't reach ChatGPT."}:
+        if reply not in {"OpenAI API key not configured.", "AI narration is disabled or an API key is not configured.",
+                         "Sorry, I couldn't reach ChatGPT."}:
             guild, channel, _ = self._ids(ctx)
             try:
                 await asyncio.to_thread(self.store.remember, guild, channel, state["revision"], reply)
@@ -390,10 +438,13 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
                         "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
                         "?cyberexplore — reveal the next scene\n"
+                        "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
+                        "?cybervillains — view recurring rivals and battle history\n"
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                         "?cyberfight — one round of combat when it is your turn\n"
                         "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
                         "?cyberheal / ?cyberrest — recover HP\n"
+                        "?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
                         "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
                         "?cyberleave — leave, keeping your character. Progress is saved each turn.")
 
@@ -432,6 +483,38 @@ class CyberpunkCampaignCog(commands.Cog):
         """Manager: resume a paused player without changing their saved sheet."""
         await self._action(ctx, "resume", member.id)
 
+    @commands.command(name="cyberchoose")
+    async def cyber_choose(self, ctx, route: str):
+        """Lock the party's chapter route; current player chooses before the first roll."""
+        await self._action(ctx, "choose", route)
+
+    @commands.command(name="cybervillains")
+    async def cyber_villains(self, ctx):
+        """See recurring rivals and their saved encounter history."""
+        state = await self._load(ctx)
+        if state:
+            await self._say(ctx, villain_summary(state))
+
+    @commands.command(name="cybershop")
+    async def cyber_shop(self, ctx):
+        """List gear, prices and equipment effects."""
+        await self._say(ctx, shop_summary())
+
+    @commands.command(name="cyberbuy")
+    async def cyber_buy(self, ctx, item: str):
+        """Spend credits on gear or a medkit outside combat."""
+        await self._action(ctx, "buy", item)
+
+    @commands.command(name="cyberequip")
+    async def cyber_equip(self, ctx, item: str):
+        """Equip an owned item outside combat."""
+        await self._action(ctx, "equip", item)
+
+    @commands.command(name="cyberunequip")
+    async def cyber_unequip(self, ctx, slot: str):
+        """Remove gear from a weapon, armor or tool slot outside combat."""
+        await self._action(ctx, "unequip", slot)
+
     @commands.command(name="cyberfight")
     async def cyber_fight(self, ctx):
         await self._action(ctx, "fight", narrate=True)
@@ -456,10 +539,10 @@ class CyberpunkCampaignCog(commands.Cog):
     async def cyber_chat(self, ctx, *, prompt: str):
         state = await self._action(ctx, "dialogue", prompt)
         if state:
-            if OPENAI_KEY_CYCLE is not None:
+            if ai_enabled():
                 await self._narrate(ctx, state, prompt)
             else:
-                await self._say(ctx, "The city lights flicker. Grimm points toward your objective: "
+                await self._say(ctx, "The city lights flicker. Curse flicks his tail toward your objective: "
                                 + (quest(state)[2] if quest(state) else "The city is safe."))
 
     @commands.command(name="cybertalk")
@@ -470,7 +553,7 @@ class CyberpunkCampaignCog(commands.Cog):
             return
         state = await self._action(ctx, "dialogue", char + ": " + prompt)
         if state:
-            if OPENAI_KEY_CYCLE is not None:
+            if ai_enabled():
                 await self._narrate(ctx, state, prompt, char)
             else:
                 await self._say(ctx, {
@@ -509,15 +592,15 @@ class CyberpunkCampaignCog(commands.Cog):
                 await self._say(ctx, "Create your character first.")
                 return
             items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items())
-            await self._say(ctx, f"Inventory: {items}. Credits: {player['credits']}.")
+            await self._say(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}")
 
     @commands.command(name="cyberquest", aliases=["cyberquests"])
     async def cyber_quest(self, ctx):
         state = await self._load(ctx)
         if state:
             chapter = quest(state)
-            await self._say(ctx, f"**{chapter[0]}** — {chapter[2]} ({state['progress']}/2)"
-                            if chapter else "All chapters completed!")
+            await self._say(ctx, (f"**{chapter[0]}** — {chapter[2]} ({state['progress']}/2)\n"
+                                  if chapter else "All chapters completed! ") + route_summary(state))
 
     @commands.command(name="cyberjournal")
     async def cyber_journal(self, ctx):

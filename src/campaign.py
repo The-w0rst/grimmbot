@@ -7,6 +7,12 @@ from pathlib import Path
 import json
 import random
 import sqlite3
+import uuid
+
+from src.campaign_progression import (
+    GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES,
+    new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
+)
 
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "campaigns.sqlite3"
 MAX_PARTY = 6
@@ -40,9 +46,26 @@ def _clean(value, limit):
 
 
 def _new():
-    return {"version": 1, "revision": 0, "players": {}, "chapter": 0, "progress": 0,
+    return {"version": 2, "revision": 0, "players": {}, "chapter": 0, "progress": 0,
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
-            "wins": 0, "losses": 0}
+            "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
+            "campaign_id": uuid.uuid4().hex, "reward_outbox": []}
+
+
+def _upgrade(state):
+    """Upgrade old saved sheets in place without changing rolls, HP or inventory."""
+    state["version"] = 2
+    state.setdefault("routes", {})
+    state.setdefault("route_locks", [])
+    if (state["progress"] or state["encounter"]) and state["chapter"] not in state["route_locks"]:
+        state["route_locks"].append(state["chapter"])
+    state.setdefault("villains", new_villains())
+    state.setdefault("ending", None)
+    state.setdefault("campaign_id", None)
+    state.setdefault("reward_outbox", [])
+    for player in state["players"].values():
+        player.setdefault("equipment", new_equipment())
+    return state
 
 
 def _log(state, message):
@@ -52,7 +75,9 @@ def _log(state, message):
 def quest(state):
     if state["chapter"] >= len(QUESTS):
         return None
-    return QUESTS[state["chapter"]]
+    chapter = QUESTS[state["chapter"]]
+    route = selected_route(state)
+    return (chapter[0], chapter[1], route.objective, route.foe, chapter[4] + route.dc_delta) if route else chapter
 
 
 def active(state):
@@ -119,34 +144,72 @@ def _reward(state, xp, credits):
             p["hp"] = min(p["max_hp"], p["hp"] + 3 * (p["level"] - old))
 
 
+def _contribute(foe, user):
+    if foe.get("boss") and user not in foe["contributors"]:
+        foe["contributors"].append(user)
+
+
+def _queue_boss_rewards(state, foe, finisher):
+    """Queue collectible rewards inside the same atomic victory commit."""
+    if not foe.get("boss"):
+        return ""
+    boss, party_item, finisher_item = BOSSES[state["chapter"]]
+    contributors = set(foe["contributors"])
+    eligible = [key for key in participating(state) if key in contributors]
+    prefix = f"campaign:{state['campaign_id']}:boss:{state['chapter'] + 1}"
+    queued = state["reward_outbox"]
+
+    def enqueue(member, event, item, rarity):
+        if not any(row["event_id"] == event and row["member_id"] == member for row in queued):
+            queued.append({"event_id": event, "member_id": member, "item": item, "rarity": rarity, "delivered": False})
+
+    for member in eligible:
+        enqueue(member, prefix + ":party", party_item, "rare")
+    if finisher in eligible:
+        enqueue(finisher, prefix + ":finisher", finisher_item, "legendary")
+    return (f" **Boss defeated: {boss}!** Collection rewards queued: {party_item} for {len(eligible)} contributing player(s); "
+            f"{finisher_item} for the finisher ({state['players'][finisher]['class']}).")
+
+
 def _progress(state):
     state["progress"] += 1
     if state["progress"] < 2:
         return "Quest progress: 1/2."
     completed = quest(state)[0]
-    _reward(state, 20, 15)
+    route = selected_route(state)
+    loot = route.loot if route else DEFAULT_LOOT[state["chapter"]]
+    credits = 15 + (route.extra_credits if route else 0)
+    _reward(state, 20, credits)
     for key in participating(state):
         p = state["players"][key]
         p["inventory"]["medkit"] = min(5, p["inventory"].get("medkit", 0) + 1)
+        p["inventory"][loot] = 1  # Unique gear, never stack or farm a duplicate.
     state["chapter"] += 1
     state["progress"] = 0
     state["scene"] = ""
     state["rested"] = False
+    reward = f"+20 XP, +{credits} credits, a medkit (cap five) and {GEAR[loot].label} (if not owned) each."
     if not quest(state):
-        return f"**{completed} complete!** Neon Goon City is saved. Campaign finished."
-    return f"**{completed} complete!** +20 XP, +15 credits and a medkit each. Next: {quest(state)[0]}."
+        state["ending"] = ending_for(state)
+        return f"**{completed} complete!** {reward} {state['ending']} Campaign finished."
+    return f"**{completed} complete!** {reward} Next: {quest(state)[0]}."
 
 
 def describe(state):
     chapter = quest(state)
     objective = (f"{chapter[0]} — {chapter[1]}: {chapter[2]} ({state['progress']}/2)"
-                 if chapter else "All five chapters completed.")
+                 if chapter else "All five chapters completed. " + (state.get("ending") or ""))
     party = "; ".join(
         f"{p['class']} Lv{p['level']} HP {p['hp']}/{p['max_hp']}" + (" (paused)" if p.get("paused", False) else "")
         for p in state["players"].values() if p["active"]
     ) or "No players yet"
+    route = selected_route(state)
+    if route:
+        objective += f" | Route: {route.label}"
     enemy = state["encounter"]
     combat = f" | Foe: {enemy['name']} ({enemy['hp']}/{enemy['max_hp']} HP)" if enemy else ""
+    if enemy and enemy.get("villain") in VILLAINS:
+        combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
     return f"{objective}\nParty: {party}{combat}\nVictories: {state['wins']} | Retreats: {state['losses']}"
 
 
@@ -154,7 +217,10 @@ def context_summary(state):
     """Only concise in-game state; never Discord message history or account IDs."""
     if state is None:
         return "No saved scene yet."
-    return (describe(state) + "\nScene: " + state.get("scene", "")[:350] +
+    gear = "; ".join(f"{p['class']}: {equipment_summary(p)}" for p in state["players"].values() if p["active"])
+    rivals = ", ".join(f"{VILLAINS[key][0]}: {record['defeats']} defeats"
+                       for key, record in state.get("villains", {}).items())
+    return (describe(state) + "\nGear: " + gear[:340] + "\nRivals: " + rivals + "\nScene: " + state.get("scene", "")[:350] +
             "\nRecent events:\n" + "\n".join(state.get("journal", [])[-6:]))[:1800]
 
 
@@ -174,7 +240,7 @@ class CampaignStore:
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
                                (str(guild), str(channel))).fetchone()
-        return json.loads(row[0]) if row else None
+        return _upgrade(json.loads(row[0])) if row else None
 
     def _save(self, conn, guild, channel, state):
         conn.execute("INSERT INTO campaigns(guild,channel,data) VALUES(?,?,?) "
@@ -187,11 +253,13 @@ class CampaignStore:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
                                (str(guild), str(channel))).fetchone()
-            state = json.loads(row[0]) if row else None
+            state = _upgrade(json.loads(row[0])) if row else None
             if state is None:
                 if action not in {"start", "create"}:
                     raise CampaignError("Start with ?cyberstart and create your character.")
                 state = _new()
+            if state["campaign_id"] is None:
+                state["campaign_id"] = uuid.uuid4().hex
             result = self._action(state, str(user), action, *args)
             state["revision"] += 1
             _log(state, result)
@@ -206,13 +274,31 @@ class CampaignStore:
                                (str(guild), str(channel))).fetchone()
             if not row:
                 return False
-            state = json.loads(row[0])
+            state = _upgrade(json.loads(row[0]))
             if state["revision"] != revision:
                 return False
             _log(state, "Narration: " + _clean(line, 280))
             state["revision"] += 1
             self._save(conn, guild, channel, state)
             return True
+
+    def acknowledge_award(self, guild, channel, event_id, member_id):
+        """Mark delivery in the latest state without changing the gameplay revision."""
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
+                               (str(guild), str(channel))).fetchone()
+            if not row:
+                return False
+            state = _upgrade(json.loads(row[0]))
+            for reward in state["reward_outbox"]:
+                if reward["event_id"] == event_id and reward["member_id"] == str(member_id):
+                    if reward["delivered"]:
+                        return False
+                    reward["delivered"] = True
+                    self._save(conn, guild, channel, state)
+                    return True
+            return False
 
     def _action(self, state, user, action, *args):
         if action == "start":
@@ -243,7 +329,7 @@ class CampaignStore:
             state["players"][user] = {
                 "class": kind.title(), "background": _clean(args[1] if len(args) > 1 else "", 100),
                 "hp": hp, "max_hp": hp, "level": 1, "xp": 0, "credits": 10,
-                "inventory": {"medkit": 2}, "active": True, "paused": False,
+                "inventory": {"medkit": 2}, "equipment": new_equipment(), "active": True, "paused": False,
             }
             if state["turn"] is None:
                 state["turn"] = user
@@ -279,7 +365,53 @@ class CampaignStore:
             return f"{player['class']} left the party; their sheet is saved."
         if action == "dialogue":
             return f"{player['class']} asks: {_clean(args[0], 200)}"
+        if action in {"buy", "equip", "unequip"}:
+            if state["encounter"]:
+                raise CampaignError("Manage equipment outside combat.")
+            item = str(args[0]).casefold()
+            if action == "buy":
+                gear = GEAR.get(item)
+                if item == "medkit":
+                    if player["inventory"].get(item, 0) >= 5:
+                        raise CampaignError("You already carry the maximum five medkits.")
+                    price = MEDKIT_PRICE
+                elif gear:
+                    if player["inventory"].get(item, 0):
+                        raise CampaignError("You already own that gear.")
+                    price = gear.price
+                else:
+                    raise CampaignError("Unknown item. Use ?cybershop for available gear.")
+                if player["credits"] < price:
+                    raise CampaignError("Not enough credits.")
+                player["credits"] -= price
+                player["inventory"][item] = player["inventory"].get(item, 0) + 1
+                return f"Purchased {gear.label if gear else item} for {price} credits. Balance: {player['credits']}."
+            if action == "equip":
+                gear = GEAR.get(item)
+                if gear is None or not player["inventory"].get(item):
+                    raise CampaignError("Equip an owned item from ?cyberinventory.")
+                player["equipment"][gear.slot] = item
+                return f"Equipped {gear.label} in the {gear.slot} slot."
+            if item not in SLOTS:
+                raise CampaignError("Use ?cyberunequip <weapon|armor|tool>.")
+            if player["equipment"][item] is None:
+                raise CampaignError("That equipment slot is already empty.")
+            player["equipment"][item] = None
+            return f"Unequipped your {item}; the item remains in your inventory."
         chapter = _require_quest(state)
+        if action == "choose":
+            _require_turn(state, user)
+            if state["chapter"] in state["route_locks"]:
+                raise CampaignError("Choose a route before the first skill check or battle in a chapter.")
+            key = str(args[0]).casefold()
+            route = ROUTES[state["chapter"]].get(key)
+            if route is None:
+                raise CampaignError("Choose: " + ", ".join(ROUTES[state["chapter"]]) + ". Use ?cyberquest to compare.")
+            if selected_route(state) is not None:
+                raise CampaignError("This chapter's route is already chosen; it cannot be changed.")
+            state["routes"][str(state["chapter"])] = key
+            state["scene"] = ""
+            return f"Route chosen: **{route.label}**. {route.objective} {route.favored} checks gain +2."
         if action == "explore":
             if state["encounter"]:
                 raise CampaignError("An encounter is underway. Use ?cyberfight.")
@@ -309,6 +441,7 @@ class CampaignStore:
             player["inventory"]["medkit"] -= 1
             player["hp"] = min(player["max_hp"], player["hp"] + 6)
             if state["encounter"]:
+                _contribute(state["encounter"], user)
                 _advance(state, user)
             return f"{player['class']} used a medkit; HP {player['hp']}/{player['max_hp']}."
         player = _require_turn(state, user)
@@ -318,8 +451,12 @@ class CampaignStore:
             skill, intention = str(args[0]).casefold(), _clean(args[1], 180)
             if skill not in SKILLS or not intention:
                 raise CampaignError("Use ?cyberact <combat|tech|stealth|talk|medicine> <action>.")
+            if state["chapter"] not in state["route_locks"]:
+                state["route_locks"].append(state["chapter"])
             roll = self.rng.randint(1, 20)
-            bonus = CLASSES[player["class"].casefold()][skill] + player["level"] - 1
+            route = selected_route(state)
+            bonus = (CLASSES[player["class"].casefold()][skill] + player["level"] - 1 + gear_effects(player, skill)[0]
+                     + (2 if route and route.favored == skill else 0))
             success = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
             result = f"{player['class']} attempts {intention}. d20 {roll}+{bonus} vs DC {chapter[4]}: "
             if success:
@@ -330,32 +467,56 @@ class CampaignStore:
             _advance(state, user)
             return result
         if action == "fight":
+            if state["chapter"] not in state["route_locks"]:
+                state["route_locks"].append(state["chapter"])
+            intro = ""
             if not state["encounter"]:
-                hp = 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1)
-                state["encounter"] = {"name": chapter[3], "hp": hp, "max_hp": hp}
+                rival = villain_id(state)
+                history = state["villains"][rival]
+                hp_boost = min(4, 2 * history["defeats"])
+                dc_boost = min(2, history["defeats"])
+                boss = state["progress"] == 1
+                hp = 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1) + hp_boost + (3 if boss else 0)
+                name = BOSSES[state["chapter"]][0] if boss else chapter[3]
+                state["encounter"] = {"name": name, "hp": hp, "max_hp": hp, "villain": rival,
+                                      "dc": chapter[4] + dc_boost + (1 if boss else 0), "boss": boss, "contributors": []}
+                defenses = f" with improved defenses (+{hp_boost} HP, +{dc_boost} DC)" if hp_boost else ""
+                intro = f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
+                history["encounters"] += 1
             foe = state["encounter"]
+            _contribute(foe, user)
             roll = self.rng.randint(1, 20)
-            bonus = CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1
-            hit = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
-            result = f"{player['class']} attacks {foe['name']}. d20 {roll}+{bonus}: "
+            route = selected_route(state)
+            skill_bonus, damage_bonus, guard = gear_effects(player, "combat")
+            bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
+                     + (2 if route and route.favored == "combat" else 0))
+            # Existing in-flight version-one encounters retain the old DC and HP.
+            dc = foe.get("dc", chapter[4])
+            hit = roll == 20 or (roll != 1 and roll + bonus >= dc)
+            result = intro + f"{player['class']} attacks {foe['name']}. d20 {roll}+{bonus} vs DC {dc}: "
             if hit:
-                damage = self.rng.randint(2, 6) + (2 if roll == 20 else 0)
+                damage = self.rng.randint(2, 6) + (2 if roll == 20 else 0) + damage_bonus
                 foe["hp"] = max(0, foe["hp"] - damage)
                 result += f"hit for {damage}. "
             else:
                 result += "miss. "
             if foe["hp"] == 0:
                 state["wins"] += 1
+                if foe.get("villain") in VILLAINS:
+                    state["villains"][foe["villain"]]["defeats"] += 1
                 state["encounter"] = None
                 _reward(state, 10, 5)
-                result += "Victory! +10 XP and +5 credits each. " + _progress(state)
+                collection = _queue_boss_rewards(state, foe, user)
+                result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
-                damage = self.rng.randint(1, 3) + state["chapter"] // 2
+                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard)
                 player["hp"] = max(0, player["hp"] - damage)
                 result += (f"Foe HP {foe['hp']}/{foe['max_hp']}; it strikes back for {damage}. "
                            f"Your HP {player['hp']}/{player['max_hp']}.")
                 if not ready(state):
                     state["losses"] += 1
+                    if foe.get("villain") in VILLAINS:
+                        state["villains"][foe["villain"]]["retreats"] += 1
                     state["encounter"] = None
                     for key in participating(state):
                         p = state["players"][key]
