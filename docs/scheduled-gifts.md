@@ -14,9 +14,12 @@
   (for example a crash after claiming), the bot waits until the next scheduled
   occurrence instead of risking a duplicate.
 - The server's configured Gooning channel (or legacy General) is the only
-  scheduled gift channel. Bots, the server owner, Staff, Royalty, privileged
-  members, and members above the bot in Discord's role hierarchy are excluded.
-  Daily curse selection also respects Grimm's Shield and Bloom's Blessing.
+  scheduled gift channel. All human members, including the owner, Staff,
+  Royalty, and higher-role members, can receive a cosmetic gift. Real gift
+  role changes remain restricted to safe, non-privileged targets below the
+  bot; a permission to mention everyone inherited from the default role
+  does not make an ordinary member staff. Daily cosmetic curses may target
+  any human except members protected by Grimm's Shield or Bloom's Blessing.
 - In Discord, administrators may run `!giftpreview`, `*giftpreview`, or
   `?giftpreview` to preview each character's current cadence, destination,
   eligible count, and a random example gift. The preview sends no real gift,

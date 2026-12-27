@@ -14,7 +14,7 @@ import sqlite3
 
 import discord
 
-from src.role_safety import privileged
+from src.role_safety import SENSITIVE_ROLE_FLAGS, privileged
 from src.server_layout import public_announcement_channel
 
 
@@ -101,15 +101,27 @@ class GiftSchedule:
 
 
 def eligible_members(guild):
-    """No scheduled gift or daily prank may target protected or staff members."""
+    """Every human can receive a purely cosmetic gift or daily prank."""
+    return [member for member in guild.members if not member.bot]
+
+
+def _privileged_for_gift_effect(guild, role):
+    """An ordinary default mention permission isn't staff-level trust."""
+    if getattr(role, "id", None) == guild.id or role.name == "@everyone":
+        return any(getattr(role.permissions, flag, False)
+                   for flag in SENSITIVE_ROLE_FLAGS if flag != "mention_everyone")
+    return privileged(role)
+
+
+def eligible_role_effect_members(guild):
+    """Keep real role grants/removals separate from cosmetic eligibility."""
     me = guild.me
     if me is None:
         return []
     return [
-        m for m in guild.members
-        if not m.bot and m.id != guild.owner_id
-        and m.top_role < me.top_role
-        and not any(privileged(role) for role in m.roles)
+        m for m in eligible_members(guild)
+        if m.id != guild.owner_id and m.top_role < me.top_role
+        and not any(_privileged_for_gift_effect(guild, role) for role in m.roles)
     ]
 
 

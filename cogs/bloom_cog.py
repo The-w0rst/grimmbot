@@ -1,4 +1,4 @@
-from src.gift_schedule import eligible_members, gift_preview, run_gifts
+from src.gift_schedule import eligible_role_effect_members, gift_preview, run_gifts
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.role_safety import safe_fun_role
@@ -307,7 +307,7 @@ class BloomCog(commands.Cog):
 
     async def apply_positive_effect(self, member: discord.Member):
         guild = member.guild
-        if member not in eligible_members(guild):
+        if member not in eligible_role_effect_members(guild):
             return
         role = discord.utils.get(guild.roles, name="Bloom's Blessing")
         if role is None and guild.me.guild_permissions.manage_roles:
@@ -322,7 +322,7 @@ class BloomCog(commands.Cog):
             pass
 
     async def apply_negative_effect(self, member: discord.Member):
-        if member not in eligible_members(member.guild):
+        if member not in eligible_role_effect_members(member.guild):
             return
         role = discord.utils.get(member.guild.roles, name="Bloom's Blessing")
         if safe_fun_role(member.guild, role):
