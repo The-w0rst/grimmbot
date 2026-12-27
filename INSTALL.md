@@ -65,14 +65,18 @@ a Discord server layout merely by saving config or updating its code.
 
 When confirmed onboarding can safely enforce gated access, new arrivals
 receive a low-access **Newcomer** role and see only **New Here**. Selecting
-**Goon** or **Goonet** in that channel grants ordinary **Member** access and
-the selected Goons/Goonets title, and removes Newcomer. Neither keeps a
-not-yet-onboarded user arrival-only; established Members can clear either title
-without losing Member access. No gender is inferred. The titles do not grant
-privileged permissions. Existing members retain their existing roles;
-they are not mass-reset to Newcomer. Review any proposed channel overwrites
-for existing users' access. If the gate cannot be safely enforced, resolve
-the reported blocker instead of assuming that it is active.
+**Goons** or **Goonets** in that channel directly grants the chosen ordinary
+access role. These are regular access roles, not cosmetic titles or privileged
+permissions. New arrivals do not receive a separate Member role. The picker
+verifies that the chosen role was granted before removing Newcomer, the other
+access role or a legacy Member role. Existing legacy Member holders keep
+ordinary access until they choose a replacement; no one is mass-reset to
+Newcomer or automatically reordered. **Neither** leaves a not-yet-onboarded
+user arrival-only and preserves the existing access of an established member.
+No gender is inferred. Review any proposed channel overwrites for existing
+users' access; existing private Staff/Royalty access is not widened. If the
+gate cannot be safely enforced, resolve the reported blocker instead of
+assuming that it is active.
 
 - The responsible bots need **Server Members Intent** for member-triggered
   onboarding, **Manage Roles** for granting/removing ordinary roles, and a bot
@@ -144,7 +148,7 @@ or invites a bot automatically.
 | Voice / resident DJ | No | Yes | Yes | Yes | No |
 | Server setup / rename | No | No | Yes | Yes | Yes |
 | Role management / moderation | No | No | Yes | Yes | Yes |
-| Newcomer onboarding / title picker | No | No | Yes* | Yes* | Yes* |
+| Newcomer onboarding / access picker | No | No | Yes* | Yes* | Yes* |
 | Owner-confirmed cleanup | No | No | Yes* | Yes* | Yes* |
 | Bypass channel overwrites | No | No | No | Yes | No |
 

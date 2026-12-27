@@ -78,7 +78,7 @@ class WelcomeCog(commands.Cog):
         if self.persona == self.role_owner():
             picker = await welcome_menu_link(guild, channel)
             if picker:
-                line += f" Choose Goon (male) or Goonet (female) at the [welcome role menu]({picker}) to unlock Member access, or Neither to wait."
+                line += f" Choose Goon (male) or Goonet (female) at the [welcome role menu]({picker}) to unlock member channels, or Neither to wait."
         await self.send_line(channel, self.greeting_line(guild, line))
 
     @commands.Cog.listener()

@@ -3,7 +3,7 @@
 ## Current development release
 - Added persistent campaign and collectible inventories, class gear, tactical initiative, trading, difficulty/length choices, bonded legendary items and Neon Champion.
 - Added owner-only campaign test controls via private Curse DM with explicit target and activation, one-encounter difficulty, gear, HP/shield, XP and credits. Ordinary awards remain functional.
-- Setup provisions 30 temporary character cosmetic roles, Newcomer onboarding and a persistent self-pick menu; safe previews preserve existing access.
+- Setup provisions 30 temporary character cosmetic roles, Newcomer onboarding and a persistent self-pick menu; Goons/Goonets directly grant ordinary access, with legacy Member retained until a confirmed replacement. Safe previews preserve existing access.
 - Startup notices go to Bot Playground; separate owner-confirmed cleanup can archive and reset campaign data.
 - Added opt-in private story whispers with restart-safe, one-attempt-per-chapter delivery.
 - Added Managed Text invitation preset, transparent installer and updated complete command and gameplay references.

@@ -21,9 +21,9 @@ MENU_TEXT = (
     "These are cosmetic roles only, and do not change your Member access."
 )
 ARRIVAL_MENU_TEXT = (
-    MENU_TITLE + "\nChoose Goon (male) or Goonet (female) to receive Member access and leave arrival-only New Here. "
-    "Pick the label you prefer; no gender is inferred. Neither keeps new arrivals here, or clears the labels "
-    "for established Members without removing Member access. You can change your cosmetic choice later."
+    MENU_TITLE + "\nChoose Goon (male) or Goonet (female) to unlock member channels directly and leave arrival-only New Here. "
+    "Pick the label you prefer; no gender is inferred. Neither keeps new arrivals here, or keeps your current role "
+    "and access for established members. You can change your choice later."
 )
 CUSTOM_IDS = {"goon-squad:onboard:goon", "goon-squad:onboard:goonet", "goon-squad:onboard:neither"}
 logger = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ class PickerPlan:
         return (
             f"Welcome role menu in #{self.channel_name}: verify/reuse the one existing menu, or post one "
             "if absent; no duplicate if an old menu is still in another channel. Buttons: Goon (male), "
-            "Goonet (female), Neither. Member access unchanged; Staff remains manual." + notice
+            "Goonet (female), Neither / keep current. Legacy Member access stays until a confirmed choice; Staff remains manual." + notice
         )
 
 
@@ -127,7 +127,7 @@ def valid_menu(message, bot_id):
     return set(components) == CUSTOM_IDS and len(components) == len(CUSTOM_IDS)
 
 
-def _role_snapshot(guild, roles, channels, role_ids):
+def _role_snapshot(guild, roles, channels, role_ids, promotion=False):
     if guild.me is None or not guild.me.guild_permissions.manage_roles:
         raise PickerError("Goon needs Manage Roles for the cosmetic picker.")
     top = next((role for role in roles if role.id == guild.me.top_role.id), None)
@@ -149,7 +149,7 @@ def _role_snapshot(guild, roles, channels, role_ids):
             raise PickerError("Move both Goons and Goonets below Member and Staff (if present) manually before enabling the picker.")
         for channel in channels:
             allow, deny = channel.overwrites_for(role).pair()
-            if allow.value or deny.value:
+            if not promotion and (allow.value or deny.value):
                 raise PickerError(f"{name} must not have any channel permission overrides.")
         selected.append(role)
     return tuple(selected), top
@@ -190,7 +190,7 @@ class PickerView(discord.ui.View):
     async def goonet(self, interaction, button):
         await self.service.choose(interaction, self.guild_id, "goonet")
 
-    @discord.ui.button(label="Neither / remove", style=discord.ButtonStyle.secondary, custom_id="goon-squad:onboard:neither")
+    @discord.ui.button(label="Neither / keep current", style=discord.ButtonStyle.secondary, custom_id="goon-squad:onboard:neither")
     async def neither(self, interaction, button):
         await self.service.choose(interaction, self.guild_id, "neither")
 
@@ -256,9 +256,9 @@ class PickerService:
             channel_id = layout["channels"]["welcome"]
             role_ids = tuple(layout["roles"][name] for name in ROLE_NAMES)
             roles, channels = await guild.fetch_roles(), await guild.fetch_channels()
-            _role_snapshot(guild, roles, channels, role_ids)
             gate = layout.get("arrival_gate", {})
             promotion = gate.get("version") == arrival_gate.VERSION
+            _role_snapshot(guild, roles, channels, role_ids, promotion=promotion)
             if arrival_gate.NAME in layout["roles"] and not promotion:
                 raise PickerError("Arrival access is not verified. Run setup again before enabling the welcome picker.")
             if promotion:
@@ -375,15 +375,15 @@ class PickerService:
         if member.id != user.id or member.guild.id != guild.id or member.bot:
             raise PickerError("This role picker is only for your own server membership.")
         roles, channels = await guild.fetch_roles(), await guild.fetch_channels()
-        labels, top = _role_snapshot(guild, roles, channels, (binding.goons_id, binding.goonets_id))
         gate = state.get("arrival_gate", {})
         promotion = gate.get("version") == arrival_gate.VERSION
+        labels, top = _role_snapshot(guild, roles, channels, (binding.goons_id, binding.goonets_id), promotion=promotion)
         if arrival_gate.NAME in state.get("roles", {}) and not promotion:
             raise PickerError("Arrival setup is not verified; ask staff to run setup again.")
         newcomer = ordinary = None
         if promotion:
             if interaction.message.content != ARRIVAL_MENU_TEXT:
-                raise PickerError("This welcome menu needs to be refreshed by setup before it can grant Member access.")
+                raise PickerError("This welcome menu needs to be refreshed by setup before it can grant access.")
             newcomer, ordinary, top = arrival_gate.validate(guild, roles, channels, gate, state["channels"])
         channel = _welcome_channel(guild, channels, binding.channel_id)
         if not channel.permissions_for(member).view_channel:
@@ -396,29 +396,30 @@ class PickerService:
         if not promotion and wanted is not None and wanted.id not in current_ids and not any(
                 fresh_roles[role_id] >= wanted for role_id in current_ids):
             raise PickerError("Wait until your Member role is assigned before choosing a cosmetic label, or ask staff.")
-        # Remove the opposite label before adding a new one. Never replace a
-        # member's entire role list, and never add both roles on a partial failure.
+        if promotion:
+            if wanted is None:
+                if current_ids.intersection({ordinary.id, *(role.id for role in labels)}):
+                    return "Neither selected; your current role and access are unchanged."
+                return "Neither selected; your access stays in New Here. Choose Goon or Goonet whenever you want to join the member channels."
+            # Never remove the last access role before the replacement is confirmed.
+            if wanted.id not in current_ids:
+                await arrival_gate.current_gate(guild)
+                await member.add_roles(wanted, reason="Member selected their own squad access role")
+            latest = await guild.fetch_member(member.id)
+            if wanted.id not in _member_role_ids(latest):
+                raise PickerError("Your selected role has not been confirmed yet. Retry your choice.")
+            # Revalidate live access before removing legacy/old roles.
+            await arrival_gate.current_gate(guild)
+            for role in (*labels, ordinary, newcomer):
+                if role.id != wanted.id and role.id in _member_role_ids(latest):
+                    await latest.remove_roles(role, reason="Member completed squad access selection")
+            return f"Your chosen role is {wanted.name}. Member channels are ready."
+        # Legacy non-gated custom templates keep cosmetic-only behavior.
         for role in labels:
             if role.id in current_ids and (wanted is None or role.id != wanted.id):
                 await member.remove_roles(role, reason="Member chose their own cosmetic squad label")
         if wanted is not None and wanted.id not in current_ids:
             await member.add_roles(wanted, reason="Member chose their own cosmetic squad label")
-        if promotion:
-            if wanted is None and ordinary.id not in current_ids:
-                return "Neither selected; your access stays in New Here. Choose Goon or Goonet whenever you want to join the member channels."
-            if ordinary.id not in current_ids:
-                # Recheck the whole gate before the only access-granting action.
-                newcomer, ordinary, _ = await arrival_gate.current_gate(guild)
-                await member.add_roles(ordinary, reason="Newcomer selected their own squad label")
-            # A join handler may have added Newcomer while the selection was in flight.
-            latest = await guild.fetch_member(member.id)
-            latest_ids = _member_role_ids(latest)
-            if ordinary.id not in latest_ids:
-                raise PickerError("Member access has not been confirmed yet. Retry your choice.")
-            if newcomer.id in latest_ids:
-                await latest.remove_roles(newcomer, reason="Member completed newcomer onboarding")
-            return ("Both optional squad labels are cleared. Your Member access is unchanged." if wanted is None
-                    else f"Your chosen role is {wanted.name}. Member access is ready.")
         return ("Both optional squad labels are cleared. Your existing access is unchanged." if wanted is None
                 else f"Your chosen cosmetic role is {wanted.name}. Your existing access is unchanged.")
 

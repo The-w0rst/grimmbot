@@ -20,12 +20,21 @@ def ordinary_roles(guild):
     # The arrival gate must not treat @everyone/Newcomer as established Member.
     # Do not guess between ambiguous Member roles.
     if arrival_configured(guild):
-        if len(members) != 1 or getattr(members[0], "managed", False):
-            return []
-        perms = getattr(members[0], "permissions", None)
-        if perms is None or perms.value != 0:
-            return []
-        return members
+        state = _configured(guild)
+        gate = state.get("arrival_gate", {})
+        expected = {"member": gate.get("member_id")}
+        if gate.get("version") == 2 and isinstance(gate.get("access_ids"), list) and len(gate["access_ids"]) == 2:
+            expected.update(zip(("goons", "goonets"), gate["access_ids"]))
+        roles = []
+        for name, id_ in expected.items():
+            matches = [role for role in guild.roles if role.name.casefold() == name]
+            if len(matches) != 1 or matches[0].id != id_ or getattr(matches[0], "managed", False):
+                return []
+            perms = getattr(matches[0], "permissions", None)
+            if perms is None or perms.value != 0:
+                return []
+            roles.append(matches[0])
+        return roles
     return [guild.default_role] + (members if len(members) == 1 else [])
 
 
@@ -35,7 +44,9 @@ def pending_arrival(guild, member):
     names = {role.name.casefold() for role in getattr(member, "roles", ())}
     if (getattr(member, "id", None) == getattr(guild, "owner_id", -1)
             or getattr(getattr(member, "guild_permissions", None), "administrator", False)
-            or names.intersection({"member", "staff", "royalty"})):
+            or names.intersection({"staff", "royalty"})
+            or {getattr(role, "id", None) for role in ordinary_roles(guild)}.intersection(
+                getattr(role, "id", None) for role in getattr(member, "roles", ()))):
         return False
     return True
 
@@ -49,7 +60,18 @@ def member_readable(guild, channel):
                 or channel.name.casefold() in {"new-here", "bot-logs", "royalty-chat", "the-baby-yap"}
                 or getattr(getattr(channel, "category", None), "name", "").casefold() in {"royalty", "bot management"}):
             return False
-    return any(channel.permissions_for(role).view_channel for role in ordinary_roles(guild))
+    return ordinary_view(guild, channel)
+
+
+def ordinary_view(guild, channel):
+    roles = ordinary_roles(guild)
+    if not roles:
+        return False
+    if _configured(guild).get("arrival_gate", {}).get("version") == 2:
+        # External role/channel edits may diverge from the last verified gate.
+        # Do not treat a newly private subset as public or reaction-signup safe.
+        return all(channel.permissions_for(role).view_channel for role in roles)
+    return any(channel.permissions_for(role).view_channel for role in roles)
 
 
 def same_read_audience(source, destination):

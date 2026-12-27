@@ -33,7 +33,7 @@ MATRIX = [
     ("Join voice, local DJ & music commands", "Voice, Managed, Administrator; FFmpeg + local audio"),
     ("Create channels / categories and rename server", "Managed Text, Managed, Administrator"),
     ("Create / assign roles and moderate members", "Managed Text, Managed, Administrator"),
-    ("Optional gated Newcomer onboarding and self-pick", "Managed Text, Managed, Administrator + Server Members Intent"),
+    ("Optional gated Newcomer onboarding / Goons-Goonets access picker", "Managed Text, Managed, Administrator + Server Members Intent"),
     ("30 zero-permission cosmetic roles", "Managed Text, Managed, Administrator; safe role hierarchy"),
     ("Owner-confirmed message cleanup", "Managed Text, Managed, Administrator; separate exact preview"),
     ("Bypass channel permission overwrites", "Administrator only"),

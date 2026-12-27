@@ -373,12 +373,15 @@ Voice interactions are deferred; voice playback is only for authorized local med
 - `~setupserver preview managed <server name>` previews managed role-based
   access, moving template channels and configuring Intake/New Here.
   Safely confirmed onboarding gives newcomers the low-access Newcomer role
-  and only read access to New Here. Self-selecting Goon or Goonet grants
-  ordinary Member plus the chosen title and removes Newcomer. Neither keeps
-  an arrival-only user in New Here; established Members can drop both labels
-  without losing Member access. No gender is inferred.
-- Existing members retain their existing roles; review explicitly previewed
-  channel overwrite changes so their access remains appropriate. If setup cannot
+  and only read access to New Here. Self-selecting Goons or Goonets grants
+  that ordinary access role directly, not a separate Member role. The picker
+  verifies the new role before removing Newcomer, the other access role or
+  legacy Member. Neither keeps an arrival-only user in New Here and preserves
+  established users' access. No gender is inferred.
+- Existing legacy Member holders retain access until they select Goons/Goonets.
+  Review explicitly previewed channel overwrite changes; unsafe migration
+  is blocked, private Staff/Royalty access is never widened, and setup does
+  not automatically reorder or mass-reset roles. If setup cannot
   safely enforce the gate, resolve the reported blockers. Administrators can
   bypass channel overwrites by Discord design, which is why bot Administrator
   is unnecessary and not recommended for normal setup.
@@ -439,8 +442,10 @@ The three persona bots post a short startup hello only in the configured
 `bot-playground` channel, and greet genuine newcomers in the configured
 `new-here` channel, never an arbitrary fallback channel. The approved server setup can publish the optional gated onboarding
 menu there. Newcomer arrivals see only New Here in a correctly configured
-gate; their Goon/Goonet selection grants ordinary Member plus the chosen
-title and removes Newcomer. Existing members retain their roles. See
+gate; their Goons/Goonets selection directly grants ordinary access and
+removes Newcomer only after the grant is verified. New arrivals receive no
+separate Member role. Existing legacy Member access remains until a verified
+replacement choice, and Neither preserves existing access. See
 [onboarding setup](docs/onboarding_picker.md). Member-driven features require
 the relevant Members Intent and safe bot hierarchy; single-persona installs
 do not provide Goon's role picker or server management. No public welcome DMs

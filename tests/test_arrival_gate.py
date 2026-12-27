@@ -298,17 +298,17 @@ async def test_join_then_picker_promotes_only_after_choice_and_replay_clear_pres
     await world.service.choose(click, world.guild.id, "neither")
     assert world.pending.events == [("add", "Newcomer")] and "stays in New Here" in click.followup.send.await_args.args[0]
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "goon")
-    assert world.pending.events == [("add", "Newcomer"), ("add", "Goons"), ("add", "Member"), ("remove", "Newcomer")]
+    assert world.pending.events == [("add", "Newcomer"), ("add", "Goons"), ("remove", "Newcomer")]
     assert world.general.permissions_for(world.pending).view_channel
     assert not world.private.permissions_for(world.pending).view_channel
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "goon")
-    assert len(world.pending.events) == 4
+    assert len(world.pending.events) == 3
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "goonet")
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "neither")
-    assert world.pending.roles == [world.member_role]
-    assert world.pending.events[-3:] == [("remove", "Goons"), ("add", "Goonets"), ("remove", "Goonets")]
+    assert world.pending.roles == [world.goonets]
+    assert world.pending.events[-2:] == [("add", "Goonets"), ("remove", "Goons")]
     await world.service.choose(interaction(world, world.royal, binding), world.guild.id, "goonet")
-    assert world.royal.roles == [world.royalty, world.member_role, world.goonets]
+    assert world.royal.roles == [world.royalty, world.goonets]
 
 
 @pytest.mark.asyncio
@@ -325,7 +325,7 @@ async def test_failed_join_assignment_is_still_gated_and_restart_picker_can_reco
     button = next(button for button in view.children if button.custom_id.endswith(":goon"))
     click = interaction(world, world.pending, binding)
     await button.callback(click)
-    assert world.pending.roles == [world.goons, world.member_role]
+    assert world.pending.roles == [world.goons]
     assert click.followup.send.await_args.kwargs["ephemeral"]
     restarted.stop()
 
@@ -336,17 +336,17 @@ async def test_partial_promotion_retries_without_leaking_member_access(world):
     await ag.assign_newcomer(world.pending)
 
     async def fail_member(role, **kwargs):
-        if role == world.member_role:
+        if role == world.goonets:
             raise discord.Forbidden(NS(status=403, reason="denied"), "denied")
         await world.pending._add(role, **kwargs)
 
     world.pending.add_roles.side_effect = fail_member
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "goonet")
-    assert world.pending.roles == [world.newcomer, world.goonets]
+    assert world.pending.roles == [world.newcomer]
     assert not world.general.permissions_for(world.pending).view_channel
     world.pending.add_roles.side_effect = world.pending._add
     await world.service.choose(interaction(world, world.pending, binding), world.guild.id, "goonet")
-    assert world.pending.roles == [world.goonets, world.member_role]
+    assert world.pending.roles == [world.goonets]
 
 
 @pytest.mark.asyncio
@@ -369,8 +369,8 @@ async def test_concurrent_join_recovery_and_clicks_cannot_leave_arrival_role(wor
     )
     release.set()
     await asyncio.wait_for(joined, 2)
-    assert world.pending.roles == [world.member_role, world.goonets]
-    assert len([event for event in world.pending.events if event == ("add", "Member")]) == 1
+    assert world.pending.roles == [world.goonets]
+    assert len([event for event in world.pending.events if event == ("add", "Member")]) == 0
 
 
 @pytest.mark.asyncio
@@ -396,9 +396,9 @@ async def test_verified_arrival_greeting_and_public_member_role_predicates(world
     monkeypatch.setenv("INSTALL_PROFILE", "Full squad")
     await welcome_cog.WelcomeCog(NS(squad_persona="bloom")).on_member_join(world.pending)
     assert world.pending.roles == [world.newcomer]
-    assert "unlock Member access" in world.welcome.send.await_args.args[0]
+    assert "unlock member channels" in world.welcome.send.await_args.args[0]
     assert world.welcome.messages[binding.message_id].jump_url in world.welcome.send.await_args.args[0]
-    assert ordinary_roles(world.guild) == [world.member_role]
+    assert ordinary_roles(world.guild) == [world.member_role, world.goons, world.goonets]
     assert pending_arrival(world.guild, world.pending)
     assert not pending_arrival(world.guild, world.established)
     assert not member_readable(world.guild, world.welcome)
@@ -501,3 +501,58 @@ async def test_existing_cosmetic_picker_refreshes_in_place_and_stale_text_cannot
     await world.service.choose(click, world.guild.id, "goon")
     assert not world.pending.events
     assert "refreshed" in click.followup.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_failed_swap_and_legacy_migration_never_remove_last_access(world):
+    binding = await configure(world)
+    await world.service.choose(interaction(world, world.established, binding), world.guild.id, "neither")
+    assert world.established.roles == [world.member_role]
+    world.established.add_roles.side_effect = discord.Forbidden(NS(status=403, reason="denied"), "denied")
+    await world.service.choose(interaction(world, world.established, binding), world.guild.id, "goon")
+    assert world.established.roles == [world.member_role]
+    world.established.add_roles.side_effect = world.established._add
+    await world.service.choose(interaction(world, world.established, binding), world.guild.id, "goon")
+    assert world.established.roles == [world.goons]
+    assert world.general.permissions_for(world.established).view_channel
+    world.established.remove_roles.side_effect = discord.Forbidden(NS(status=403, reason="denied"), "denied")
+    await world.service.choose(interaction(world, world.established, binding), world.guild.id, "goonet")
+    assert world.established.roles == [world.goons, world.goonets]
+    assert world.general.permissions_for(world.established).view_channel
+    world.established.remove_roles.side_effect = world.established._remove
+    await world.service.choose(interaction(world, world.established, binding), world.guild.id, "goonet")
+    assert world.established.roles == [world.goonets]
+    assert not pending_arrival(world.guild, world.established)
+
+
+@pytest.mark.asyncio
+async def test_conflicting_label_override_or_privilege_blocks_migration(world):
+    world.private.overwrites[world.goons] = discord.PermissionOverwrite(view_channel=True)
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+    assert "Goons has conflicting access" in world.ctx.send.await_args.args[0]
+    world.private.overwrites.pop(world.goons)
+    world.goonets.position = world.staff.position + 1
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+
+
+@pytest.mark.asyncio
+async def test_gate_migration_copies_member_exactly_and_does_not_reapply(world):
+    binding = await configure(world)
+    for label in (world.goons, world.goonets):
+        for channel in world.guild.channels:
+            assert channel.overwrites_for(label).pair() == channel.overwrites_for(world.member_role).pair()
+            assert channel.permissions_for(label).view_channel == channel.permissions_for(world.member_role).view_channel
+    assert await configure(world) == binding
+    world.general.overwrites[world.goons] = discord.PermissionOverwrite(view_channel=True, manage_roles=True)
+    with pytest.raises(ag.GateError):
+        await ag.current_gate(world.guild)
+
+
+@pytest.mark.asyncio
+async def test_expressive_member_deny_not_automatically_applied_to_existing_labels(world):
+    world.general.overwrites[world.member_role] = discord.PermissionOverwrite(view_channel=True, send_messages=False)
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+    assert "would acquire existing Member denies" in " ".join(call.args[0] for call in world.ctx.send.await_args_list)

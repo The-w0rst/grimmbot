@@ -138,7 +138,7 @@ COSMETIC_ROLE_COLOURS.update({
 })
 ACCESS_LABELS = {
     "welcome": "everyone can read; staff and squad can post",
-    "members": "Member / Staff / squad access",
+    "members": "Goons / Goonets / legacy Member / Staff / squad access",
     "royalty": "Royalty / Staff / squad access",
     "staff": "Staff / squad access (administrators bypass Discord restrictions)",
 }
@@ -198,6 +198,9 @@ def access_overwrites(guild, access, kind, created=None, arrival=False):
     if arrival:
         from src.arrival_gate import arrival_overwrite
         overwrites[role("Newcomer")] = arrival_overwrite(access == "welcome")
+        if access == "members":
+            for name in ("Goons", "Goonets"):
+                overwrites[role(name)] = allowed
     return overwrites
 
 
@@ -209,6 +212,10 @@ def matching_access(guild, channel, access, kind, arrival=False):
             newcomer = unique_named(guild.roles, "Newcomer")
             if newcomer is not None:
                 current.pop(newcomer, None)
+            for name in ("Goons", "Goonets"):
+                label = unique_named(guild.roles, name)
+                if label:
+                    current.pop(label, None)
         return current == access_overwrites(guild, access, kind)
     except ValueError:
         return False
@@ -228,7 +235,7 @@ def plan_layout(guild, template, mode="existing", name=None):
     managed = mode in MANAGED_MODES
     gate = "Newcomer" in template["roles"]
     if managed or gate:
-        required_roles = {"Staff"}
+        required_roles = {"Staff", "Goons", "Goonets"} if gate else {"Staff"}
         for specs in template["categories"].values():
             for spec in specs:
                 access = spec.get("access")

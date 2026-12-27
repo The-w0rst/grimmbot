@@ -1,19 +1,26 @@
 # Cosmetic character titles and newcomer role picker
 
-Use Goon's existing server setup preview/apply to create any missing template roles.
-Existing roles and channel permissions are not edited by the additive mode.
-New roles have zero permissions and are non-mentionable; staff access is
-separate. The automatically managed Discord Server Booster role is reused by
-setup and isn't manually assigned. Staff is assigned manually to trusted
-people; normal newcomers still receive Member.
+Use Goon's existing server setup preview/apply to create missing template roles.
+The optional Newcomer gate is separate from the thirty character titles.
+New ordinary roles have zero server permission bits; the confirmed channel
+overwrites determine regular access. Existing channel changes are explicitly
+previewed and allowed only when a complete roster proves no existing readable
+human loses access. Unsafe migration is blocked and private Staff/Royalty
+channels are never widened. The automatically managed Discord Server Booster
+role is reused by setup and isn't manually assigned. Staff is assigned manually
+to trusted people.
 
-The optional welcome picker lets people identify themselves as **Goon (male)**,
-**Goonet (female)**, or **Neither**. It does not infer gender from names or
-avatars. Those labels do not affect access to any channel. The authorized
-setup creates a single reusable menu in New Here, and newcomers are invited
-to use it. A choice replaces only the other self-selected label; both are
-removable. Existing role privileges, other roles and member access stay
-unchanged.
+The persistent welcome picker lets people choose **Goons** or **Goonets** as
+their ordinary access role, or **Neither**. It does not infer gender from names
+or avatars. Goons and Goonets are **not cosmetic titles**: they directly unlock
+ordinary member channels in the confirmed layout. New arrivals receive
+Newcomer and may read only New Here until they choose. The picker verifies
+that the selected access role was granted before removing Newcomer, the
+other access role or legacy Member. No separate Member role is granted to a
+new arrival. Existing legacy Member holders keep access until they choose
+Goons/Goonets. Neither preserves existing access, or keeps an arrival-only
+newcomer waiting. Setup never mass-resets existing users' roles. See the
+[onboarding guide](onboarding_picker.md) for role and channel requirements.
 
 ## Temporary nickname titles
 

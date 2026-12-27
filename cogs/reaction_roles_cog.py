@@ -10,7 +10,7 @@ from discord.ext import commands
 from src.activity_logger import audit_action, audit_note
 from src.command_routing import admin_context
 from src.cosmetic_roles import COSMETIC_ROLE_NAMES
-from src.member_channels import ordinary_roles, member_readable, pending_arrival
+from src.member_channels import ordinary_roles, member_readable, pending_arrival, ordinary_view
 from src.reaction_role_store import Binding, ReactionRoleStore
 from src.role_safety import SENSITIVE_ROLE_FLAGS, role_allowed, privileged
 from src.server_layout import configured_text_channel
@@ -29,10 +29,6 @@ SENSITIVE_FLAGS = set(SENSITIVE_ROLE_FLAGS) | {
     "manage_nicknames", "mute_members", "deafen_members", "move_members",
     "create_events", "create_guild_expressions", "manage_emojis_and_stickers",
 }
-
-
-def ordinary_view(guild, channel):
-    return any(channel.permissions_for(role).view_channel for role in ordinary_roles(guild))
 
 
 def member_visible(guild, channel):

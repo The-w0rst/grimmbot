@@ -45,9 +45,11 @@ def test_preview_entrypoint_prints_onboarding_cleanup_update_without_changes(tmp
     assert result.returncode == 0, result.stderr
     for expected in (
         "5  Server management, text only", "Newcomer can only read New Here",
-        "grants ordinary Member plus the selected title", "Thirty personality cosmetic roles",
+        "Goons or Goonets in New Here", "ordinary access roles, not cosmetic titles", "Thirty personality cosmetic roles",
+        "New arrivals receive no Member role", "preserves established users' existing access",
         "Neither leaves an arrival-only newcomer", "Bot Playground", "complete roster",
         "no existing readable member loses access", "~setupserver preview existing",
+        "Legacy Member holders retain access until they choose Goons/Goonets", "never widens private Staff/Royalty access",
         "~setupserver apply <code>", "~cleanupserver preview campaign",
         "Messages are deleted permanently", "~cleanupserver apply <code>",
         "No automatic role reset, message deletion or campaign reset", "Preview only — no files changed",
@@ -91,6 +93,8 @@ def test_update_entrypoint_only_fast_forwards_and_repairs(monkeypatch, capsys):
     repair.assert_called_once()
     text = capsys.readouterr().out
     assert "No automatic role reset, message deletion or campaign reset" in text
+    assert "Goons/Goonets replace Member for new arrivals" in text
+    assert "no private widening" in text
     assert "No Discord setup, cleanup, or bot restart was performed" in text
 
 
@@ -106,6 +110,8 @@ async def test_permissions_report_shows_managed_text_capability_and_members_inte
     assert "Voice and DJ (server default): LIMITED" in text
     assert "Newcomer onboarding and role picker (prerequisites): LIMITED: server_members_intent" in text
     assert "Administrator: OFF" in text
+    assert "Goons/Goonets grant regular access directly" in text
+    assert "Member + chosen title" not in text
     assert "Cleanup is never automatic" in text
     assert len(text) < 2000
     bot.intents.members = True

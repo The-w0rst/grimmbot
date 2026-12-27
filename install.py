@@ -230,8 +230,10 @@ def onboarding_guidance(required, preset, values=None):
     panel("OPTIONAL DISCORD SERVER SETUP", [
         "No Discord layout or role changes happen just by installing or updating.",
         "When verified gated access is explicitly confirmed, Newcomer can only read New Here.",
-        "Choosing Goon / Goonet in New Here grants ordinary Member plus the selected title",
-        "and removes Newcomer. Neither leaves an arrival-only newcomer waiting; established Members keep Member.",
+        "Choose Goons or Goonets in New Here: these are ordinary access roles, not cosmetic titles.",
+        "The selected access role is verified before removing Newcomer, the other access role or legacy Member.",
+        "New arrivals receive no Member role. Neither leaves an arrival-only newcomer waiting",
+        "and preserves established users' existing access.",
         "Thirty personality cosmetic roles carry no extra permissions; Staff is manually trusted.",
         "Character startup notices go only to Bot Playground; welcomes go to New Here.",
     ])
@@ -256,7 +258,8 @@ def onboarding_guidance(required, preset, values=None):
     print("  Existing server: ~setupserver preview existing")
     print("  Existing channels get a separately previewed Newcomer gate only when the complete roster")
     print("  proves no existing readable member loses access. Unsafe changes are blocked, not silently applied.")
-    print("  The gate never widens private Staff/Royalty access. Existing members retain their roles.")
+    print("  The gate never widens private Staff/Royalty access. Existing access roles are preserved.")
+    print("  Legacy Member holders retain access until they choose Goons/Goonets in the picker.")
     print("  Optional full managed layout: ~setupserver preview managed <current server name>")
     print("  Review all proposed channel/role access changes and blockers before confirming.")
     print("  Apply only the reviewed five-minute token: ~setupserver apply <code>.")
@@ -274,6 +277,8 @@ def update_guidance():
         "Stop running bots before updating; explicitly restart them after a successful update.",
         "To review new features, run install.py --preview (no files or Discord changes).",
         "Existing-server onboarding/access is optional: review the server setup preview after restart.",
+        "Goons/Goonets replace Member for new arrivals; legacy Member access remains until a verified choice.",
+        "Existing channel overwrite changes must be previewed safely and confirmed; no private widening.",
         "No automatic role reset, message deletion or campaign reset is part of an update.",
     ])
 
@@ -375,6 +380,7 @@ def summary(values, profile, required, preview=False):
         lines.append(PRESET_NOTES[preset])
     if "DISCORD_TOKEN" in required:
         lines.append("Optional onboarding and managed layout require a separate Discord preview/confirmation.")
+        lines.append("New arrivals choose Goons/Goonets for ordinary access; existing legacy Member access is preserved.")
     for key, name, _, prefix in PERSONAS:
         if f"{key}_DISCORD_TOKEN" in required:
             lines.append(f"{name:7} {prefix}  Discord: {secret_status(values.get(f'{key}_DISCORD_TOKEN'))}")

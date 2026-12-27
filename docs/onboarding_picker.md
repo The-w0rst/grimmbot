@@ -4,9 +4,9 @@ From private Bot Logs, an administrator can use `~setupserver preview existing`
 and apply its exact confirmation token. Use the preview again after updates to
 enable the arrival gate on an already configured server.
 
-Fresh setup creates Newcomer, Member and the template roles and gates new
+Fresh setup creates Newcomer, Goons, Goonets, legacy Member and the template roles and gates new
 channels at creation. Existing setup preserves every unrelated overwrite and
-does not move existing roles. It explicitly previews only needed Newcomer and
+does not move existing roles. It explicitly previews needed Newcomer, Goons, Goonets and
 `@everyone` overwrites on each real text, voice, forum or other content channel.
 New Here is the system welcome channel, read-only for arrivals. Every other
 content channel must deny viewing to `@everyone` and Newcomer, so an arriving
@@ -26,26 +26,30 @@ replacements that cannot preserve exact prior access are blocked; use
 `existing` mode to preserve them. The preview is rechecked at apply; existing
 channel overwrites are backed up and successful permission edits are audited.
 
-Newcomer and Member must be permissionless, unmanaged, non-mentionable roles
-within the bot's hierarchy; Newcomer below Member, and Member below Staff if
-Staff exists. Member must not unlock Staff/Royalty-only channels or grant
-channel-level moderation privileges. Goons and Goonets are purely cosmetic,
-with zero guild permissions, no channel permission overrides, and positions
-below Member, Staff, and Goon. A pre-existing unsafe role is not silently
-modified or reordered; resolve the specific preview blocker manually.
+Newcomer, Goons, Goonets and legacy Member must be permissionless, unmanaged,
+non-mentionable roles within the bot's hierarchy. Newcomer must be below the
+two chosen access roles, which must be below Member, Staff and Goon. Goons and
+Goonets receive the exact ordinary channel overwrites of legacy Member, not
+guild privileges. They never unlock Staff/Royalty-only channels. Existing
+conflicting role overwrites or newly copied deny bits on existing access roles
+are blocked for manual review. Existing roles are not silently reordered.
+Setup retains legacy Member access for established holders without adding it
+to new members.
 
 One character assigns Newcomer on actual join, not Member. If Goon's approved
-arrival gate is unavailable or role assignment fails, there is no automatic
-Member fallback. The baseline deny still protects a configured server. Existing
-members are never demoted or stripped of pre-existing access by onboarding.
+arrival gate is unavailable or role assignment fails, no access role is
+automatically assigned. The baseline deny still protects a configured server.
 
 The persistent chooser in New Here offers Goon (male), Goonet (female), or
-Neither/remove. Users choose their own label; no gender is inferred. For an
-arrival, Goon first applies the chosen cosmetic label, then grants Member, then
-removes only Newcomer. A failed or interrupted step can be retried safely: the
-user receives no Member access until their own explicit choice. Neither keeps
-a newcomer in New Here; established Members may switch or clear either label
-without losing Member. Staff/Royalty or other unrelated roles are never touched.
+Neither / keep current. No gender is inferred. A user explicitly selects the
+Goons or Goonets access role. Goon grants it, confirms it against live gate
+permissions, then removes the old opposite access role, legacy Member and
+Newcomer if held. A failed step can be retried without losing the last access
+role; an interrupted swap may temporarily retain both equally privileged
+roles. Neither is a no-op, keeping an arrival in New Here and preserving an
+established user's current role and access. Staff, Royalty and unrelated
+roles are never touched. Older menu text is refreshed by approved setup before
+it can grant access.
 Button replies are ephemeral.
 
 The menu survives a restart, and rerunning setup reuses or refreshes the one

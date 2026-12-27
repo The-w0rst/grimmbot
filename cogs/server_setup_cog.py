@@ -111,7 +111,7 @@ class ServerSetupCog(commands.Cog):
         else:
             lines.extend([
                 "Existing channels and roles will not be deleted or moved.",
-                ("Only the listed @everyone/Newcomer overrides will change; every other existing overwrite is retained."
+                ("Only the listed @everyone/Newcomer/Goons/Goonets overrides will change; every other existing overwrite is retained."
                  if gate_plan is not None else "Existing channel and role permissions stay unchanged."),
                 "New roles get no elevated permissions.",
             ])

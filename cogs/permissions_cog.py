@@ -39,7 +39,7 @@ class PermissionsCog(commands.Cog):
             "READY reports permission/intent prerequisites, not a verified Newcomer gate or working role hierarchy.",
             "This checks Goon's own access when run in Bot Logs; character bots have separate permissions/intents.",
             "Managed access is sufficient for normal setup. Administrator is not required and bypasses channel overwrites.",
-            "Newcomer onboarding requires verified, confirmed server setup; the picker grants Member + chosen title and removes Newcomer.",
+            "Newcomer onboarding needs verified setup; Goons/Goonets grant regular access directly. Legacy Member access stays until choice.",
             "Role assignment requires a manageable role below the bot, and each bot's relevant member intent.",
             "Thirty cosmetic roles grant no extra permissions; actual channel access and unmanageable roles can still limit actions.",
             "AI needs credentials; Spotify links work without keys (optional catalog credentials). Voice needs FFmpeg and authorized audio.",

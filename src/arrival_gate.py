@@ -9,7 +9,8 @@ from src.activity_logger import audit_action
 from src.role_safety import SENSITIVE_ROLE_FLAGS
 
 NAME = "Newcomer"
-VERSION = 1
+VERSION = 2
+ACCESS_NAMES = ("Goons", "Goonets")
 logger = logging.getLogger(__name__)
 WELCOME_WRITES = ("send_messages", "send_messages_in_threads", "create_public_threads", "create_private_threads")
 BASELINE_RISK = set(SENSITIVE_ROLE_FLAGS) | {
@@ -71,19 +72,28 @@ def _roles(guild, roles, ids=None):
     if guild.me is None or not guild.me.guild_permissions.manage_roles:
         raise GateError("The bot needs Manage Roles to operate the arrival gate.")
     newcomer, member = unique(NAME), unique("Member")
+    labels = tuple(unique(name) for name in ACCESS_NAMES)
     top = next((role for role in roles if role.id == guild.me.top_role.id), None)
     staff = [role for role in roles if role.name.casefold() == "staff"]
     if len(staff) > 1:
         raise GateError("Resolve ambiguous Staff roles before enabling arrival access.")
     if ids is not None and (newcomer.id != ids.get("role_id") or member.id != ids.get("member_id")):
         raise GateError("The configured Newcomer or Member role changed. Preview setup again.")
-    for role in (newcomer, member):
+    for role in (newcomer, member, *labels):
         if (role.guild.id != guild.id or role.managed or role.is_default() or role.mentionable
                 or role.permissions.value != 0 or top is None or role >= top):
             raise GateError(f"{role.name} must be an unmanaged, non-mentionable, permissionless role below the bot.")
     if newcomer >= member or (staff and (member >= staff[0] or newcomer >= staff[0])):
         raise GateError("Newcomer must be below Member and Staff; Member must be below Staff when Staff exists. Reorder manually.")
+    if any(label >= member or label >= top or (staff and label >= staff[0]) or newcomer >= label for label in labels):
+        raise GateError("Move Goons and Goonets below Member and Staff, but above Newcomer, manually.")
+    if ids is not None and ids.get("access_ids") != [role.id for role in labels]:
+        raise GateError("Configured Goons/Goonets roles changed; preview setup again.")
     return newcomer, member, top
+
+
+def access_roles(roles):
+    return tuple(server_layout.unique_named(roles, name) for name in ACCESS_NAMES)
 
 
 def _private_channels(guild, channels, configured):
@@ -117,10 +127,13 @@ def validate(guild, roles, channels, gate, configured, require_system_channel=Tr
     if require_system_channel and getattr(getattr(guild, "system_channel", None), "id", None) != welcome_id:
         raise GateError("New Here must be the server welcome channel; rerun setup.")
     for channel in _content_channels(channels):
-        for role in (guild.default_role, member):
+        for role in (guild.default_role, member, *access_roles(roles)):
             allowed, _ = channel.overwrites_for(role).pair()
             if any(getattr(allowed, flag, False) for flag in BASELINE_RISK):
                 raise GateError(f"{role.name} has elevated channel permissions in #{channel.name}; review them manually.")
+        for role in access_roles(roles):
+            if _pair(channel.overwrites_for(role)) != _pair(channel.overwrites_for(member)):
+                raise GateError(f"{role.name} access does not match legacy Member in #{channel.name}; rerun setup.")
         is_welcome = channel.id == welcome_id
         default_perms = channel.permissions_for(guild.default_role)
         arrival_perms = channel.permissions_for(newcomer)
@@ -161,11 +174,12 @@ class GateStep:
     new_default: tuple
     old_arrival: tuple
     new_arrival: tuple
+    label_changes: tuple = ()
 
     def display(self):
         def details(old, new):
             before, after = _from_pair(old), _from_pair(new)
-            fields = ("view_channel", "read_message_history", *WELCOME_WRITES, "add_reactions")
+            fields = tuple(flag for flag, _ in before)
             words = {True: "allow", False: "deny", None: "inherit"}
             return ", ".join(f"{flag.replace('_', ' ')} {words[getattr(before, flag)]} → {words[getattr(after, flag)]}"
                              for flag in fields if getattr(before, flag) != getattr(after, flag))
@@ -176,6 +190,8 @@ class GateStep:
         if self.old_arrival != self.new_arrival:
             title = "Newcomer read-only" if self.welcome else "Newcomer View Channel deny"
             changes.append(f"{title} ({details(self.old_arrival, self.new_arrival)})")
+        for name, _, old, new in self.label_changes:
+            changes.append(f"{name} copy legacy Member overwrite ({details(old, new) or str(old) + chr(8594) + str(new)})")
         return f"Arrival access #{self.name} (ID {self.channel_id}): {'; '.join(changes)}; preserve every other overwrite."
 
 
@@ -250,6 +266,7 @@ async def plan(guild, template, layout_plan, mode):
     arrival_id = existing_arrival.id if existing_arrival else 0
     blockers, steps = [], []
     existing_member = server_layout.unique_named(roles, "Member")
+    labels = access_roles(roles)
     if existing_arrival and (existing_arrival.permissions.value or existing_arrival.managed
                              or existing_arrival.mentionable or existing_arrival.is_default()):
         blockers.append("Existing Newcomer role is not a safe permissionless arrival role; fix it manually.")
@@ -258,7 +275,7 @@ async def plan(guild, template, layout_plan, mode):
         blockers.append("Existing Member role is not a safe permissionless member role; fix it manually.")
     if _unsafe_default(guild, roles):
         blockers.append("@everyone has elevated permissions; channel denies cannot protect arrivals.")
-    if existing_arrival and existing_member:
+    if existing_arrival and existing_member and all(labels):
         try:
             _roles(guild, roles, None)
         except GateError as exc:
@@ -268,6 +285,20 @@ async def plan(guild, template, layout_plan, mode):
         staff = [role for role in roles if role.name.casefold() == "staff"]
         if top is None or existing_member >= top or len(staff) > 1 or (staff and existing_member >= staff[0]):
             blockers.append("Existing Member role must be below Goon and Staff. Reorder it manually.")
+    staff = server_layout.unique_named(roles, "Staff")
+    top = next((role for role in roles if role.id == guild.me.top_role.id), None)
+    if existing_arrival and not all(labels):
+        blockers.append("Existing Newcomer would be above newly created access roles; create missing Goons/Goonets above it manually.")
+    if existing_member is None and any(labels):
+        blockers.append("Existing access roles would be above newly created legacy Member; create and position Member manually.")
+    if staff is None and existing_member and mode not in server_layout.MANAGED_MODES:
+        blockers.append("Existing Member would be above newly created Staff; create Staff and position it manually.")
+    for label in labels:
+        if label and (label.permissions.value or label.managed or label.mentionable or label.is_default()
+                      or top is None or label >= top or (staff and label >= staff)
+                      or (existing_member and label >= existing_member)
+                      or (existing_arrival and existing_arrival >= label)):
+            blockers.append(f"{label.name} must be safe and below Member and Staff, above Newcomer; reorder manually.")
     managed_changes = [step for step in layout_plan if step.kind in {"access", "archive"} and step.channel_id]
     if managed_changes:
         # A gated rerun must preserve exact existing role/member overwrites. Use
@@ -277,7 +308,7 @@ async def plan(guild, template, layout_plan, mode):
     checks = []
     active = server_layout.read_state().get(str(guild.id), {}).get("arrival_gate", {})
     for channel in _content_channels(channels):
-        for role in (guild.default_role, existing_member):
+        for role in (guild.default_role, existing_member, *labels):
             if role is None:
                 continue
             allowed, _ = channel.overwrites_for(role).pair()
@@ -293,9 +324,19 @@ async def plan(guild, template, layout_plan, mode):
             blockers.append(f"Existing #{channel.name} is not public-readable; do not expose private history automatically.")
         if existing_arrival and _pair(old_arrival) not in {(0, 0), _pair(new_arrival)}:
             blockers.append(f"Existing Newcomer overwrite in #{channel.name} is unexpected; inspect it manually.")
-        if _pair(old_default) != _pair(new_default) or _pair(old_arrival) != _pair(new_arrival):
+        target = _pair(channel.overwrites_for(existing_member)) if existing_member else (0, 0)
+        label_changes = []
+        for name, label in zip(ACCESS_NAMES, labels):
+            old = _pair(channel.overwrites_for(label)) if label else (0, 0)
+            if old not in {(0, 0), target}:
+                blockers.append(f"{name} has conflicting access in #{channel.name}; review it manually.")
+            elif old != target and label is not None and target[1]:
+                blockers.append(f"{name} would acquire existing Member denies in #{channel.name}; review existing access manually.")
+            elif old != target:
+                label_changes.append((name, label.id if label else 0, old, target))
+        if _pair(old_default) != _pair(new_default) or _pair(old_arrival) != _pair(new_arrival) or label_changes:
             steps.append(GateStep(channel.id, channel.name, is_welcome, server_layout.snapshot_channel(channel),
-                                  _pair(old_default), _pair(new_default), _pair(old_arrival), _pair(new_arrival)))
+                                  _pair(old_default), _pair(new_default), _pair(old_arrival), _pair(new_arrival), tuple(label_changes)))
         if not is_welcome:
             deny_default = channel.permissions_for(default).view_channel
             # Existing Newcomer members might predate this feature; do not demote them.
@@ -314,8 +355,8 @@ async def plan(guild, template, layout_plan, mode):
                     if member.bot or member.id == guild.owner_id:
                         continue
                     ids = _role_ids(member)
-                    if (active.get("version") == VERSION and active.get("role_id") == arrival_id
-                            and arrival_id in ids and active.get("member_id") not in ids
+                    if (active.get("version") in {1, VERSION} and active.get("role_id") == arrival_id
+                            and arrival_id in ids and not ids.intersection({active.get("member_id"), *active.get("access_ids", [])})
                             and not any(role.name.casefold() in {"staff", "royalty"} for role in member.roles)):
                         continue  # Already-enrolled pending arrivals are intentionally gated.
                     if not _preserves_view(channel, member, guild.default_role.id, arrival_id, deny_default, deny_arrival):
@@ -338,7 +379,8 @@ async def apply(guild, gate_plan, configured_layout, reason, completed, actor_id
         raise GateError("Arrival gate cannot be applied until the preview blockers are resolved.")
     roles, channels = await guild.fetch_roles(), await guild.fetch_channels()
     gate = {"version": VERSION, "role_id": configured_layout["roles"][NAME],
-            "member_id": configured_layout["roles"]["Member"], "welcome_id": configured_layout["channels"]["welcome"]}
+            "member_id": configured_layout["roles"]["Member"], "access_ids": [configured_layout["roles"][name] for name in ACCESS_NAMES],
+            "welcome_id": configured_layout["channels"]["welcome"]}
     newcomer, _, _ = _roles(guild, roles, gate)
     by_id = {channel.id: channel for channel in _content_channels(channels)}
     for step in gate_plan.steps:
@@ -355,6 +397,14 @@ async def apply(guild, gate_plan, configured_layout, reason, completed, actor_id
             if not audit_action("arrival_newcomer_overwrite", guild.id, actor_id=actor_id,
                                 channel_id=channel.id, role_id=newcomer.id):
                 completed.append(f"#{channel.name}: newcomer overwrite applied; local audit write failed (backup retained).")
+        for name, role_id, _, target in step.label_changes:
+            role = server_layout.unique_named(roles, name)
+            if role is None or (role_id and role.id != role_id):
+                raise GateError("An access role changed after preview; preview again.")
+            await channel.set_permissions(role, overwrite=_from_pair(target), reason=reason)
+            if not audit_action("arrival_access_overwrite", guild.id, actor_id=actor_id,
+                                channel_id=channel.id, role_id=role.id):
+                completed.append(f"#{channel.name}: access overwrite applied; local audit write failed.")
         completed.append(step.display())
     # All newly created template channels already include their explicit gate
     # during creation. A new/unpreviewed channel appearing mid-apply must fail verification.
@@ -372,14 +422,15 @@ async def assign_newcomer(member):
         newcomer, ordinary, top = await current_gate(guild)
         fresh = await guild.fetch_member(member.id)
         ids = _role_ids(fresh)
-        if ordinary.id in ids or any(role.name.casefold() in {"staff", "royalty"} for role in fresh.roles):
+        access_ids = {ordinary.id, *(role.id for role in access_roles(await guild.fetch_roles()))}
+        if ids.intersection(access_ids) or any(role.name.casefold() in {"staff", "royalty"} for role in fresh.roles):
             return
         if fresh.top_role >= top or newcomer.id in ids:
             return
         await fresh.add_roles(newcomer, reason="Arrival role until member chooses their own squad label")
         # If the picker promoted this user concurrently, do not leave the arrival role behind.
         latest = await guild.fetch_member(member.id)
-        if ordinary.id in _role_ids(latest) and newcomer.id in _role_ids(latest):
+        if access_ids.intersection(_role_ids(latest)) and newcomer.id in _role_ids(latest):
             await latest.remove_roles(newcomer, reason="Already completed newcomer onboarding")
         elif newcomer.id in _role_ids(latest):
             state = server_layout.read_state().get(str(guild.id), {})
