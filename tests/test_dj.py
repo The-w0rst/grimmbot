@@ -93,3 +93,27 @@ async def test_spotify_optional_link_does_not_call_web(monkeypatch):
 def test_no_external_music_candidates(library):
     assert dj.recommend([], dj.preferences(1)) is None
     assert all(isinstance(path, Path) for path in dj.tracks())
+
+
+@pytest.mark.asyncio
+async def test_spotify_search_without_credentials(monkeypatch):
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    cog = MusicCog(None)
+    ctx = NS(send=AsyncMock())
+    await cog.spotify.callback(cog, ctx, query="lofi & jazz")
+    assert "https://open.spotify.com/search/lofi%20%26%20jazz" in ctx.send.call_args.args[0]
+    await cog.spotify.callback(cog, ctx, query="playlist rainy day")
+    assert "rainy%20day%20playlist" in ctx.send.call_args.args[0]
+    await cog.spotify.callback(cog, ctx, query="recommend synthwave")
+    assert "synthwave%20playlist" in ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_spotify_listenalong_instructions():
+    cog = MusicCog(None)
+    ctx = NS(send=AsyncMock())
+    await cog.listenalong.callback(cog, ctx)
+    message = ctx.send.call_args.args[0]
+    assert "Premium" in message and "own Spotify client" in message
+    assert "support.discord.com" in message

@@ -5,10 +5,10 @@ import os
 import logging
 import requests
 from typing import Dict, List
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from src import dj_preferences
 
-COG_VERSION = "1.5"
+COG_VERSION = "1.6"
 logger = logging.getLogger(__name__)
 
 
@@ -80,16 +80,40 @@ class MusicCog(commands.Cog):
             await self.play_next(ctx)
 
     @commands.command()
-    async def spotify(self, ctx, *, query: str):
-        """Fetch track info from a Spotify URL or search query."""
+    @commands.cooldown(5, 60, commands.BucketType.user)
+    async def spotify(self, ctx, *, query: str = ""):
+        """Find a Spotify track or playlist; no downloads or voice relay."""
+        query = query.strip()
+        if not query:
+            await ctx.send("Try `*spotify <song or artist>`, `*spotify playlist <mood>`, "
+                           "`*spotify recommend <mood>`, or `*listenalong`.")
+            return
         parsed = urlparse(query)
         if parsed.scheme in {"https", "http"} and parsed.netloc == "open.spotify.com":
-            await ctx.send(f"Open in your Spotify client: {query}")
+            await ctx.send(f"Open in your Spotify client: <{query}>",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
+        if parsed.scheme in {"http", "https"} or len(query) > 150:
+            await ctx.send("Use a Spotify link or a search query of up to 150 characters.")
+            return
+        mode, _, name = query.partition(" ")
+        if mode.lower() in {"playlist", "recommend"}:
+            name = name.strip()
+            if not name:
+                await ctx.send("Tell me a playlist name, genre or mood first.")
+                return
+            link = f"https://open.spotify.com/search/{quote(name + ' playlist', safe='')}"
+            await ctx.send(f"Find a playlist for your session: <{link}>\n"
+                           "Open Spotify, choose a playlist, then use `*listenalong` to invite friends.",
+                           allowed_mentions=discord.AllowedMentions.none())
+            return
+        search_link = f"https://open.spotify.com/search/{quote(query, safe='')}"
         client_id = os.getenv("SPOTIFY_CLIENT_ID")
         client_secret = os.getenv("SPOTIFY_CLIENT_SECRET")
         if not client_id or not client_secret:
-            await ctx.send("Spotify catalog lookup is not configured. Share an open.spotify.com link instead.")
+            await ctx.send(f"Find your song: <{search_link}>\n"
+                           "Open Spotify to listen; use `*listenalong` to share the session.",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
 
         def search():
@@ -112,15 +136,32 @@ class MusicCog(commands.Cog):
         try:
             item = await asyncio.to_thread(search)
         except (requests.RequestException, KeyError, ValueError):
-            await ctx.send("Spotify catalog search failed. Check your optional setup credentials.")
+            await ctx.send(f"Spotify catalog search unavailable. Search directly: <{search_link}>",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
         if item is None:
-            await ctx.send("No Spotify track found.")
+            await ctx.send(f"No exact track found. Browse Spotify: <{search_link}>",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
         artists = ", ".join(a["name"] for a in item.get("artists", []))
         await ctx.send(
             f"**{item['name']}** by {artists} — {item['external_urls']['spotify']}\n"
             "Open the link in your Spotify client to listen.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @commands.command()
+    async def listenalong(self, ctx):
+        """Explain Spotify's official Discord Listen Along feature."""
+        await ctx.send(
+            "🎵 **Bloom's Listen Along**\n"
+            "1. In Discord, open User Settings > Connections and connect Spotify.\n"
+            "2. Start a song or playlist in your Spotify client.\n"
+            "3. In a Discord text channel, use the + button to invite friends to Listen Along.\n"
+            "Friends joining need Spotify Premium. Everyone listens on their own Spotify client; "
+            "I don't stream Spotify audio into voice or store the songs.\n"
+            "Find music with `*spotify <song>` or `*spotify playlist <mood>`.\n"
+            "<https://support.discord.com/hc/en-us/articles/115003966072-Listening-Along-with-Spotify>",
             allowed_mentions=discord.AllowedMentions.none(),
         )
 

@@ -260,10 +260,17 @@ ones and avoiding recent repeats. Each server's aggregate ratings and history
 persist locally in `config/dj_preferences.json`; individual listener IDs are not
 saved. The DJ stops when nobody remains in the voice channel.
 
-Spotify catalog search is separate and optional: supply Spotify client credentials
-during installation to use `!spotify <search>`; otherwise share a Spotify track
-link directly. Spotify results link to the Spotify client for listening; the
-bot does not relay Spotify audio into Discord.
+Bloom's Spotify discovery and Listen Along mode requires no local music files:
+- `*spotify <song or artist>` opens a Spotify search or optional catalog result.
+- `*spotify playlist <name or mood>` and `*spotify recommend <mood>` suggest playlist searches.
+- `*spotify <Spotify track or playlist URL>` shares the link.
+- `*listenalong` explains Discord's official Spotify connection and shared listening invites.
+
+Spotify app credentials are optional for richer track metadata, not required for
+search links or Listen Along. Friends joining Listen Along need Spotify Premium.
+Each listener plays through their own Spotify client; Bloom does not relay music
+into Discord voice, download tracks, or store Spotify media. Authorized local
+audio playback remains optional and separate.
 
 
 ### Preview the installation wizard
