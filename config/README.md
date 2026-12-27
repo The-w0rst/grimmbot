@@ -62,12 +62,28 @@ Do **not** commit `setup.env` to git. Keep it private.
 Refer to [`../INSTALL.md`](../INSTALL.md) for instructions on installing the
 required Python packages.
 
-### Custom data files
-Two optional JSON files can live in this folder:
+### Private server data
 
-```text
-custom_commands.json – stores admin-defined commands
-tags.json            – quick notes accessible with the Tag cog
-```
-They are created automatically when you use the relevant commands and can be
-edited manually if needed.
+These files are created locally and must never be committed or shared publicly:
+
+- `guild_data.sqlite3` – per-server XP and tags, including Discord member IDs.
+- `custom_commands.local.json` – per-server admin-defined commands.
+- `tags.legacy-*.local.json` – retained copies of old, globally scoped tags.
+
+Back up these files with the bot stopped if you are moving installations.
+Public source updates do not replace them.
+
+**Upgrading from the old tracked JSON files:** Before pulling, privately back
+up any non-empty `config/tags.json` or `config/custom_commands.json`. The
+old empty repository placeholders have been removed. If Git refuses to update
+because one is locally changed, keep a verified private copy outside the
+checkout before resolving it; restore the backup to its original filename
+after updating, while bots are stopped. Curse copies an existing legacy
+custom-command map into the ignored `custom_commands.local.json` if no
+private copy exists. Existing guild-specific commands remain available. Old
+global tags have no reliable server ownership. Their original bytes are
+archived locally (with the original file left intact if present), and they
+are **not** automatically shared with any server. Review the archive privately
+and recreate each tag in its intended guild using `?tag save`. Previously
+in-memory XP had no persistent state to migrate; new XP persists separately
+for every server.

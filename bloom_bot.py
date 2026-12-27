@@ -25,6 +25,7 @@ from src import dj_preferences
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
+from src.custom_emoji import character_line
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src.server_layout import public_announcement_channel
 from src import personality, squad_events
@@ -742,10 +743,10 @@ async def on_message(message):
     lowered = message.content.lower()
     for trigger, responses in keywords.items():
         if trigger in lowered:
-            await message.channel.send(random.choice(responses))
+            await message.channel.send(character_line(message.guild, "bloom", random.choice(responses)))
             return
     if random_chatter_owner(message.id) == "bloom":
-        await message.channel.send(random.choice(bloom_responses))
+        await message.channel.send(character_line(message.guild, "bloom", random.choice(bloom_responses)))
     await bot.process_commands(message)
 
 

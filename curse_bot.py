@@ -24,6 +24,7 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
+from src.custom_emoji import character_line
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src.server_layout import public_announcement_channel
 from src import personality, squad_events
@@ -595,17 +596,17 @@ async def on_message(message):
         if random.random() < 0.2:
             await message.channel.send(
                 embed=embed_msg(
-                    f"{message.author.display_name}, {random.choice(curse_responses)}"
+                    character_line(message.guild, "curse", f"{message.author.display_name}, {random.choice(curse_responses)}")
                 )
             )
             return
 
     for trigger, responses in curse_keywords.items():
         if trigger in lowered:
-            await message.channel.send(embed=embed_msg(random.choice(responses)))
+            await message.channel.send(embed=embed_msg(character_line(message.guild, "curse", random.choice(responses))))
             return
     if random_chatter_owner(message.id) == "curse":
-        await message.channel.send("The sushi tax is due. 🍣")
+        await message.channel.send(character_line(message.guild, "curse", "The sushi tax is due."))
 
     await bot.process_commands(message)
 

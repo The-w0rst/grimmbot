@@ -9,6 +9,7 @@ from contextlib import closing
 
 import discord
 from src import personality
+from src.custom_emoji import character_line
 
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "squad_events.sqlite3"
 logger = logging.getLogger(__name__)
@@ -78,7 +79,7 @@ async def listen(bot, name):
                 if channel and getattr(getattr(channel, "guild", None), "id", None) == guild_id:
                     member = channel.guild.me
                     if member and channel.permissions_for(member).send_messages:
-                        await channel.send(line, allowed_mentions=discord.AllowedMentions.none())
+                        await channel.send(character_line(channel.guild, name, line), allowed_mentions=discord.AllowedMentions.none())
         except (sqlite3.Error, OSError, discord.HTTPException):
             logger.warning("Squad scene could not be delivered.")
         await asyncio.sleep(2)

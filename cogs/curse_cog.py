@@ -4,7 +4,7 @@ import discord
 from src.role_safety import safe_fun_role, target_allowed
 from src.curse_effects import CurseLedger, CURSE_RESPONSES, CURSE_KEYWORDS
 from src.persona_responses import ResponsePool
-from src.custom_emoji import gift_emoji
+from src.custom_emoji import gift_emoji, character_line, send_character
 from discord.ext import commands, tasks
 import random
 import os
@@ -374,23 +374,24 @@ class CurseCog(commands.Cog):
         lowered = message.content.lower()
         daily = self.daily_curses.get(message.guild.id)
         if ((daily and daily[0] == message.author.id) or self.curses.get(message.guild.id, message.author.id)) and random.random() < 0.2:
-            await message.channel.send(
-                f"{message.author.display_name}, {self.responses.choose('cursed-banter', self.curse_responses)}"
-            )
+            line = f"{message.author.display_name}, {self.responses.choose('cursed-banter', self.curse_responses)}"
+            await message.channel.send(character_line(message.guild, "curse", line))
             return
         for trigger in sorted(self.curse_keywords, key=len, reverse=True):
             responses = self.curse_keywords[trigger]
             if trigger in lowered:
-                await message.channel.send(self.responses.choose(("keyword", trigger), responses))
+                line = self.responses.choose(("keyword", trigger), responses)
+                await message.channel.send(character_line(message.guild, "curse", line))
                 return
         if random_chatter_owner(message.id) == "curse":
-            await message.channel.send(self.responses.choose("ambient", [
+            line = self.responses.choose("ambient", [
                 "The sushi tax is due.",
                 "I knocked something off the counter. You saw nothing.",
                 "I have reviewed the vibes. Unacceptable. Continue.",
                 "I could be napping instead.",
                 "Someone bring tuna. This is official cat business.",
-            ]))
+            ])
+            await message.channel.send(character_line(message.guild, "curse", line))
 
     async def _apply_curse(self, ctx, member):
         """Use the original 50 curse names as actual cosmetic effects."""
@@ -469,12 +470,13 @@ class CurseCog(commands.Cog):
     @commands.command()
     async def sushi(self, ctx):
         """Demand sushi from the sacred tuna guardian."""
-        await ctx.send(self.responses.choose("sushi", self.curse_keywords.get("sushi", []) + ["You're not worthy of the sacred tuna."]))
+        line = self.responses.choose("sushi", self.curse_keywords.get("sushi", []) + ["You're not worthy of the sacred tuna."])
+        await send_character(ctx, "curse", line)
 
     @commands.command()
     async def flick(self, ctx):
         """Watch Curse flick his tail."""
-        await ctx.send(self.responses.choose("flick", [
+        await send_character(ctx, "curse", self.responses.choose("flick", [
             "*flicks tail in mild contempt*", "*tail twitches with escalating judgment*",
             "*swishes tail and knocks over your imaginary dignity*", "*one annoyed tail flick. That is your warning.*",
         ]))
@@ -482,7 +484,7 @@ class CurseCog(commands.Cog):
     @commands.command()
     async def insult(self, ctx):
         """Receive a randomized insult, without consecutive repeats."""
-        await ctx.send(self.responses.choose("insult", self.curse_responses + [
+        await send_character(ctx, "curse", self.responses.choose("insult", self.curse_responses + [
             "You're the reason instructions exist.", "If I had feelings, you'd hurt them.",
             "You bring shame to sushi lovers everywhere.", "Your aura is soggy cardboard.",
         ]))
@@ -490,7 +492,7 @@ class CurseCog(commands.Cog):
     @commands.command()
     async def hiss(self, ctx):
         """Ask Curse to hiss."""
-        await ctx.send(self.responses.choose("hiss", [
+        await send_character(ctx, "curse", self.responses.choose("hiss", [
             "Hissss! Keep your distance.", "*hisses like a malfunctioning kettle*",
             "HSSSS. The tuna is under my protection.", "*ears flatten* You have been warned.",
         ]))
@@ -503,7 +505,7 @@ class CurseCog(commands.Cog):
             "*scratches {name} just because*", "*leaves one tiny claw mark on {name}'s pride*",
             "*dramatically swats {name}'s sleeve*", "*boops {name} with a suspiciously sharp paw*",
         ])
-        await ctx.send(line.format(name=member.display_name))
+        await send_character(ctx, "curse", line.format(name=member.display_name))
 
     @commands.command()
     async def pet(self, ctx):
@@ -574,7 +576,8 @@ class CurseCog(commands.Cog):
     @commands.command()
     async def hairball(self, ctx):
         """Share a lovely hairball."""
-        await ctx.send(self.responses.choose("hairball", self.curse_keywords.get("hairball", []) + ["*coughs up a hairball on your shoes*"]))
+        line = self.responses.choose("hairball", self.curse_keywords.get("hairball", []) + ["*coughs up a hairball on your shoes*"])
+        await send_character(ctx, "curse", line)
 
     @commands.command()
     async def pounce(self, ctx, member: discord.Member = None):
@@ -584,12 +587,13 @@ class CurseCog(commands.Cog):
             "*pounces on {name} unexpectedly*", "*launches from the shadows at {name}*",
             "*ambushes {name}'s shoelaces*", "*lands beside {name}, pretending that was intentional*",
         ])
-        await ctx.send(line.format(name=member.display_name))
+        await send_character(ctx, "curse", line.format(name=member.display_name))
 
     @commands.command()
     async def nap(self, ctx):
         """Announce that Curse is taking a nap."""
-        await ctx.send(self.responses.choose("nap", self.curse_keywords.get("nap", []) + ["Curling up for a nap. Don't bother me."]))
+        line = self.responses.choose("nap", self.curse_keywords.get("nap", []) + ["Curling up for a nap. Don't bother me."])
+        await send_character(ctx, "curse", line)
 
     @commands.command(name="list_curses")
     async def list_curses(self, ctx):

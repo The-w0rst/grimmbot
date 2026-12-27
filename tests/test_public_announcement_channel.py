@@ -41,7 +41,7 @@ async def test_safe_chatter_is_single_owner_and_never_falls_into_unfiltered_repl
     assert await cr.handle_work_safe_chatter(msg, "bloom")
     assert await cr.handle_work_safe_chatter(msg, "curse")
     chan.send.assert_awaited_once()
-    assert chan.send.call_args.args[0] in cr.WORK_SAFE_LINES["curse"]
+    assert chan.send.call_args.args[0] in {f"{line} 🍣" for line in cr.WORK_SAFE_LINES["curse"]}
     msg.channel = NS(name="gooning")
     assert not await cr.handle_work_safe_chatter(msg, "curse")
 

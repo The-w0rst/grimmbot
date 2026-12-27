@@ -2,14 +2,15 @@ import os
 import discord
 from discord.ext import commands
 from src.role_safety import safe_fun_role
+from src.custom_emoji import character_emoji
 from src.server_layout import configured_text_channel
 
 COG_VERSION = "2.0"
 
 WELCOME_LINES = {
     'grimm': "Welcome, {member}. I'm Grimm, the squad's teal reaper. Type `!help` if you need me.",
-    'bloom': "Yay, {member}, you're here! I'm Bloom, your orange reaper. Try `*help`! 🌼",
-    'curse': "Another mortal? Welcome, {member}. I'm Curse. Keep your paws off my sushi and try `?help`. 🍣",
+    'bloom': "Yay, {member}, you're here! I'm Bloom, your orange reaper. Try `*help`!",
+    'curse': "Another mortal? Welcome, {member}. I'm Curse. Keep your paws off my sushi and try `?help`.",
 }
 STARTUP_LINES = {
     'grimm': 'Grimm reporting in. The crypt is open. `!help`',
@@ -18,7 +19,7 @@ STARTUP_LINES = {
 }
 GOODBYE_LINES = {
     'grimm': 'Farewell, {member}.',
-    'bloom': 'Bye, {member}! Come back soon 🌼',
+    'bloom': 'Bye, {member}! Come back soon!',
     'curse': 'Later, {member}. More sushi for me.',
 }
 
@@ -39,6 +40,10 @@ class WelcomeCog(commands.Cog):
         channel = configured_text_channel(guild, 'welcome', 'new-here')
         return channel if channel and channel.permissions_for(guild.me).send_messages else None
 
+    def greeting_line(self, guild, line):
+        expression = "flower" if self.persona == "bloom" else "signature"
+        return f"{line} {character_emoji(guild, self.persona, expression)}"
+
     async def send_line(self, channel, line):
         if channel:
             try:
@@ -54,7 +59,7 @@ class WelcomeCog(commands.Cog):
             channel = self.welcome_channel(guild)
             if channel and guild.id not in self.greeted:
                 self.greeted.add(guild.id)
-                await self.send_line(channel, STARTUP_LINES[self.persona])
+                await self.send_line(channel, self.greeting_line(guild, STARTUP_LINES[self.persona]))
 
     @commands.Cog.listener()
     async def on_member_join(self, member):
@@ -68,12 +73,14 @@ class WelcomeCog(commands.Cog):
                     await member.add_roles(role, reason='Goon Squad welcome')
                 except discord.HTTPException:
                     pass
-        await self.send_line(self.welcome_channel(guild), WELCOME_LINES[self.persona].format(member=member.display_name))
+        line = WELCOME_LINES[self.persona].format(member=member.display_name)
+        await self.send_line(self.welcome_channel(guild), self.greeting_line(guild, line))
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
         if not member.bot and self.persona in GOODBYE_LINES:
-            await self.send_line(self.welcome_channel(member.guild), GOODBYE_LINES[self.persona].format(member=member.display_name))
+            line = GOODBYE_LINES[self.persona].format(member=member.display_name)
+            await self.send_line(self.welcome_channel(member.guild), self.greeting_line(member.guild, line))
 
 
 async def setup(bot):

@@ -1,0 +1,114 @@
+"""Local guild-scoped member XP and tags; no unscoped reads."""
+from contextlib import closing
+import hashlib
+import logging
+import os
+from pathlib import Path
+import sqlite3
+
+ROOT = Path(__file__).resolve().parents[1]
+DB_PATH = ROOT / "config" / "guild_data.sqlite3"
+LEGACY_TAGS_PATH = ROOT / "config" / "tags.json"
+logger = logging.getLogger(__name__)
+
+
+def archive_legacy_tags(path=LEGACY_TAGS_PATH):
+    """Retain legacy bytes without exposing unscoped tags to any Discord server.
+
+    Ownership cannot be inferred from an old name -> content map. An operator
+    can review the archive locally and re-create entries in their correct guild.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None
+    raw = path.read_bytes()
+    if raw.strip() in (b"", b"{}"):
+        return None
+    digest = hashlib.sha256(raw).hexdigest()
+    archive = path.with_name(f"tags.legacy-{digest}.local.json")
+    try:
+        with archive.open("xb") as file:
+            file.write(raw)
+    except FileExistsError:
+        if archive.read_bytes() != raw:
+            raise RuntimeError("Legacy tag archive differs; original was preserved.")
+    else:
+        if os.name != "nt":
+            archive.chmod(0o600)
+        logger.warning("Legacy global tags archived locally; no guild was assigned.")
+    return archive
+
+
+class GuildData:
+    """A private SQLite store with composite guild/member or guild/name keys."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path is not None else DB_PATH
+        with closing(self._connect()) as con, con:
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS xp (
+                    guild_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    score INTEGER NOT NULL CHECK (score >= 0),
+                    PRIMARY KEY (guild_id, user_id)
+                )
+            """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS tags (
+                    guild_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, name)
+                )
+            """)
+
+    def _connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.path, timeout=5)
+        if os.name != "nt":
+            self.path.chmod(0o600)
+        return con
+
+    def add_xp(self, guild_id, user_id):
+        with closing(self._connect()) as con, con:
+            con.execute("""
+                INSERT INTO xp (guild_id, user_id, score) VALUES (?, ?, 1)
+                ON CONFLICT (guild_id, user_id) DO UPDATE SET score = score + 1
+            """, (str(guild_id), str(user_id)))
+
+    def get_xp(self, guild_id, user_id):
+        with closing(self._connect()) as con:
+            row = con.execute("SELECT score FROM xp WHERE guild_id = ? AND user_id = ?",
+                              (str(guild_id), str(user_id))).fetchone()
+            return row[0] if row else 0
+
+    def leaderboard(self, guild_id):
+        with closing(self._connect()) as con:
+            return con.execute("""
+                SELECT user_id, score FROM xp WHERE guild_id = ?
+                ORDER BY score DESC, user_id ASC LIMIT 5
+            """, (str(guild_id),)).fetchall()
+
+    def get_tag(self, guild_id, name):
+        with closing(self._connect()) as con:
+            row = con.execute("SELECT content FROM tags WHERE guild_id = ? AND name = ?",
+                              (str(guild_id), name.lower())).fetchone()
+            return row[0] if row else None
+
+    def set_tag(self, guild_id, name, content):
+        with closing(self._connect()) as con, con:
+            con.execute("""
+                INSERT INTO tags (guild_id, name, content) VALUES (?, ?, ?)
+                ON CONFLICT (guild_id, name) DO UPDATE SET content = excluded.content
+            """, (str(guild_id), name.lower(), content))
+
+    def delete_tag(self, guild_id, name):
+        with closing(self._connect()) as con, con:
+            return con.execute("DELETE FROM tags WHERE guild_id = ? AND name = ?",
+                               (str(guild_id), name.lower())).rowcount > 0
+
+    def list_tags(self, guild_id):
+        with closing(self._connect()) as con:
+            return [row[0] for row in con.execute(
+                "SELECT name FROM tags WHERE guild_id = ? ORDER BY name", (str(guild_id),)
+            )]

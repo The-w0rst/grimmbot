@@ -393,6 +393,12 @@ Goon loads only administrative cogs. Use `~health`, `!permissions`,
 administrator in `#bot-logs`. If setup has not created a private logs channel
 yet, an administrator may run only the setup command to bootstrap it. Goon never
 stands in for a missing character or issues public personality messages.
+An administrator can use `~reactrole #channel @role <signup text>` in
+`#bot-logs` to post a reaction-role signup in a member-visible text channel.
+Members can add or remove the checkmark reaction to add or remove the cosmetic
+role. Signups are retained across restarts. Protected roles, elevated
+permissions, and roles that unlock private channels are rejected.
+
 The public character bots own their cogs and existing command prefixes continue
 to route to one appropriate bot (for example `!dj` or `*dj` routes to Bloom).
 The three persona bots post a short startup hello and a member-join greeting

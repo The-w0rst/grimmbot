@@ -1,43 +1,50 @@
+import asyncio
+import math
+
 import discord
 from discord.ext import commands
+from src.guild_data import GuildData
 
-COG_VERSION = "1.5"
+COG_VERSION = "1.6"
 
 
 class XPCog(commands.Cog):
-    """Simple chat-based XP and leveling. Version 1.4."""
+    """Persistent, per-server chat XP and leveling."""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot: commands.Bot, data=None):
         self.bot = bot
-        self.xp: dict[int, int] = {}
+        self.data = data if data is not None else GuildData()
 
     def _level(self, xp: int) -> int:
-        return int(xp**0.5)
+        return math.isqrt(xp)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or not message.guild:
             return
-        user_id = message.author.id
-        self.xp[user_id] = self.xp.get(user_id, 0) + 1
+        await asyncio.to_thread(self.data.add_xp, message.guild.id, message.author.id)
 
     @commands.command()
+    @commands.guild_only()
     async def rank(self, ctx, member: discord.Member | None = None):
+        """Show XP and level in the current server."""
         member = member or ctx.author
-        xp = self.xp.get(member.id, 0)
+        xp = await asyncio.to_thread(self.data.get_xp, ctx.guild.id, member.id)
         level = self._level(xp)
         await ctx.send(f"{member.display_name} is level {level} with {xp} XP.")
 
     @commands.command()
+    @commands.guild_only()
     async def leaderboard(self, ctx):
-        if not self.xp:
+        """Show the top five XP scores for this server."""
+        top = await asyncio.to_thread(self.data.leaderboard, ctx.guild.id)
+        if not top:
             await ctx.send("Nobody has XP yet.")
             return
-        top = sorted(self.xp.items(), key=lambda kv: kv[1], reverse=True)[:5]
         lines = []
         for idx, (uid, xp) in enumerate(top, 1):
-            member = ctx.guild.get_member(uid)
-            name = member.display_name if member else str(uid)
+            member = ctx.guild.get_member(int(uid))
+            name = member.display_name if member else "Unknown or former member"
             lines.append(f"{idx}. {name} - {xp} XP")
         await ctx.send("Leaderboard:\n" + "\n".join(lines))
 

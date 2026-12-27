@@ -24,6 +24,7 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
+from src.custom_emoji import character_line
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src import personality, squad_events
 import grimm_utils
@@ -643,25 +644,25 @@ async def on_message(message):
     # Quick replies based on keyword dictionary
     for trigger, responses in keywords.items():
         if trigger in lowered:
-            await message.channel.send(embed=embed_msg(random.choice(responses)))
+            await message.channel.send(embed=embed_msg(character_line(message.guild, "grimm", random.choice(responses))))
             send_status("active", f"Reacted to {trigger} mention.")
             return
 
     # Additional fun responses about Bloom and Curse
     if "bloom" in lowered and random.random() < 0.18:
         await message.channel.send(
-            embed=embed_msg("Someone said Bloom? She’s probably off singing again...")
+            embed=embed_msg(character_line(message.guild, "grimm", "Someone said Bloom? She’s probably off singing again..."))
         )
         send_status("active", "Reacted to Bloom mention.")
     elif "curse" in lowered and random.random() < 0.18:
         await message.channel.send(
-            embed=embed_msg("I told you, don’t trust the cat. Ever.")
+            embed=embed_msg(character_line(message.guild, "grimm", "I told you, don’t trust the cat. Ever."))
         )
         send_status("active", "Reacted to Curse mention.")
 
     # Occasionally chime in with a random quip
     if random_chatter_owner(message.id) == "grimm":
-        await message.channel.send(embed=embed_msg(random.choice(grimm_responses)))
+        await message.channel.send(embed=embed_msg(character_line(message.guild, "grimm", random.choice(grimm_responses))))
 
     await bot.process_commands(message)
 

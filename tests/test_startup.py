@@ -125,7 +125,8 @@ def isolated_repo(tmp_path_factory):
             ROOT / dirname, checkout / dirname,
             ignore=shutil.ignore_patterns("__pycache__", "setup.env", "*.sqlite3*", "*local.json",
                                           "guild_layouts.json*", "dj_preferences.json", "account_monitor_state.json",
-                                          "curse_effects.json", "curse_effects.tmp"),
+                                          "curse_effects.json", "curse_effects.tmp", "tags.json",
+                                          "custom_commands.json", "custom_commands.local.tmp"),
         )
     for path in ROOT.glob("*.py"):
         shutil.copy2(path, checkout / path.name)

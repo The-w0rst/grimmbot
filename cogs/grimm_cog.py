@@ -4,7 +4,7 @@ import discord
 from src.role_safety import safe_fun_role
 from src.persona_responses import ResponsePool
 from src.permissions import apply_cooldown, permission_check
-from src.custom_emoji import gift_emoji
+from src.custom_emoji import gift_emoji, character_line, send_character
 from discord.ext import commands, tasks
 import random
 import os
@@ -185,7 +185,7 @@ class GrimmCog(commands.Cog):
             'Mess with Bloom and you mess with all of us.',
             "She's annoying, but she's ours. Hands off.",
         ]
-        await ctx.send(self.responses.choose('protectbloom', responses))
+        await send_character(ctx, "grimm", self.responses.choose('protectbloom', responses), 'care')
         send_status("active", "Protected Bloom.")
 
     @commands.command()
@@ -203,7 +203,7 @@ class GrimmCog(commands.Cog):
             f"{member.mention}, even Bloom can't cheer you up.",
             f"{member.mention}, I'd roast you harder, but I'm lazy.",
         ]
-        await ctx.send(self.responses.choose(("roast", member.id), burns))
+        await send_character(ctx, "grimm", self.responses.choose(("roast", member.id), burns), "angry")
         send_status("active", f"Roasted {member.display_name}")
 
     @commands.command()
@@ -218,7 +218,7 @@ class GrimmCog(commands.Cog):
             'Goon mode activated. Try to keep up.',
             'I lead, you follow. Classic goon dynamics.',
         ]
-        await ctx.send(self.responses.choose('goon', responses))
+        await send_character(ctx, "grimm", self.responses.choose('goon', responses), 'cheer')
         send_status("active", "Issued goon decree.")
 
     @commands.command()
@@ -233,7 +233,7 @@ class GrimmCog(commands.Cog):
             'Your fate just took a darker turn.',
             'Ever danced with the reaper in the pale moonlight?',
         ]
-        await ctx.send(self.responses.choose('ominous', responses))
+        await send_character(ctx, "grimm", self.responses.choose('ominous', responses), 'gloom')
         send_status("active", "Dropped an ominous hint.")
 
     @commands.command(name="grimm_bloom", aliases=["bloom"])
@@ -248,7 +248,7 @@ class GrimmCog(commands.Cog):
             "Tell Bloom I said hi, but don't make it weird.",
             'Bloom once tried to give me a makeover. Never again.',
         ]
-        await ctx.send(self.responses.choose('bloom', responses))
+        await send_character(ctx, "grimm", self.responses.choose('bloom', responses), 'care')
         send_status("active", "Talked about Bloom.")
 
     @commands.command(name="grimm_curse", aliases=["curse"])
@@ -263,7 +263,7 @@ class GrimmCog(commands.Cog):
             'Bloom spoils that cat. I just tolerate him.',
             "I've seen friendlier ghouls than Curse.",
         ]
-        await ctx.send(self.responses.choose('curse', responses))
+        await send_character(ctx, "grimm", self.responses.choose('curse', responses))
         send_status("active", "Mocked Curse.")
 
     @commands.command()
@@ -273,7 +273,7 @@ class GrimmCog(commands.Cog):
             '*Polishes the scythe with an ominous sigh.*',
             '*Raises his scythe, then remembers this is a chat room.*',
         ]
-        await ctx.send(self.responses.choose('scythe', lines))
+        await send_character(ctx, "grimm", self.responses.choose('scythe', lines))
 
     @commands.command()
     async def shadow(self, ctx):
@@ -282,7 +282,7 @@ class GrimmCog(commands.Cog):
             '*The shadows gather briefly around your feet.*',
             '*Grimm emerges from the dark and nods.*',
         ]
-        await ctx.send(self.responses.choose('shadow', lines))
+        await send_character(ctx, "grimm", self.responses.choose('shadow', lines))
 
     @commands.command()
     async def flip(self, ctx, member: discord.Member = None):
@@ -292,7 +292,7 @@ class GrimmCog(commands.Cog):
             "Grimm flips a coin for {name}. Somehow it's always bad luck.",
             "{name}, the reaper has officially turned your luck upside down.",
         ]
-        await ctx.send(self.responses.choose("flip", lines).format(name=member.mention))
+        await send_character(ctx, "grimm", self.responses.choose("flip", lines).format(name=member.mention))
         send_status("active", f"Flipped off {member.display_name}")
 
     @commands.command()
@@ -316,7 +316,7 @@ class GrimmCog(commands.Cog):
             'Dust-covered dunce',
             'Wobbly wishbone',
         ]
-        await ctx.send(f"{member.mention}, you're a {self.responses.choose('nickname', names)}.")
+        await send_character(ctx, "grimm", f"{member.mention}, you're a {self.responses.choose('nickname', names)}.")
         send_status("active", f"Called {member.display_name} a nickname")
 
     @commands.command()
@@ -326,7 +326,7 @@ class GrimmCog(commands.Cog):
             '*stares into the void, unimpressed*',
             '*folds his arms and refuses to elaborate*',
         ]
-        await ctx.send(self.responses.choose('brood', lines))
+        await send_character(ctx, "grimm", self.responses.choose('brood', lines), 'gloom')
 
     @commands.command()
     async def bone(self, ctx):
@@ -335,13 +335,13 @@ class GrimmCog(commands.Cog):
             'Ask the cat. He keeps stealing them.',
             "These bones are vintage. Look, don't touch.",
         ]
-        await ctx.send(self.responses.choose('bone', lines))
+        await send_character(ctx, "grimm", self.responses.choose('bone', lines))
 
     @commands.command()
     async def doom(self, ctx):
         """Announce an ominous countdown to doom."""
         hours = random.randint(1, 24)
-        await ctx.send(f"Doom arrives in {hours} hours. Or not. We'll see.")
+        await send_character(ctx, "grimm", f"Doom arrives in {hours} hours. Or not. We'll see.", "gloom")
 
     @commands.command()
     async def guard(self, ctx, member: discord.Member | None = None):
@@ -352,7 +352,7 @@ class GrimmCog(commands.Cog):
             "The shadows are watching over {name}. You're welcome.",
             "Grimm stands beside {name}, scythe at the ready.",
         ]
-        await ctx.send(self.responses.choose("guard", lines).format(name=member.display_name))
+        await send_character(ctx, "grimm", self.responses.choose("guard", lines).format(name=member.display_name))
 
     @commands.command()
     async def haunt(self, ctx, member: discord.Member | None = None):
@@ -363,7 +363,7 @@ class GrimmCog(commands.Cog):
             "*a spooky skeleton appears behind {name}, then vanishes*",
             "*Grimm rattles a few bones to give {name} a scare*",
         ]
-        await ctx.send(self.responses.choose("haunt", lines).format(name=member.display_name))
+        await send_character(ctx, "grimm", self.responses.choose("haunt", lines).format(name=member.display_name))
 
     @commands.command()
     async def shield(self, ctx, member: discord.Member = None):
@@ -378,7 +378,7 @@ class GrimmCog(commands.Cog):
             f'Anyone crosses you, {member.mention}, they answer to my scythe.',
             f'Consider yourself guarded, {member.mention}. For now.',
         ]
-        await ctx.send(self.responses.choose(("shield", member.id), shields))
+        await send_character(ctx, "grimm", self.responses.choose(("shield", member.id), shields), "care")
         send_status("active", f"Shielded {member.display_name}")
 
     @commands.Cog.listener()
@@ -411,7 +411,8 @@ class GrimmCog(commands.Cog):
         }
         for trigger, responses in keywords.items():
             if trigger in lowered:
-                await message.channel.send(self.responses.choose(("keyword", trigger), responses))
+                line = self.responses.choose(("keyword", trigger), responses)
+                await message.channel.send(character_line(message.guild, "grimm", line))
                 send_status("active", f"Reacted to {trigger} mention.")
                 return
 
@@ -433,7 +434,8 @@ class GrimmCog(commands.Cog):
                 "Curse, stop clawing the furniture.",
                 "Sigh. Another day, another bit of chaos.",
             ]
-            await message.channel.send(self.responses.choose("ambient", grimm_responses))
+            line = self.responses.choose("ambient", grimm_responses)
+            await message.channel.send(character_line(message.guild, "grimm", line))
 
 
 async def setup(bot: commands.Bot):

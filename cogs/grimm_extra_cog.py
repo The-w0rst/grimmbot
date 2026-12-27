@@ -5,6 +5,7 @@ from discord.ext import commands
 import grimm_utils
 from src.permissions import apply_cooldown
 from src.persona_responses import ResponsePool
+from src.custom_emoji import send_character
 
 COG_VERSION = "1.5"
 
@@ -27,24 +28,24 @@ class GrimmExtraCog(commands.Cog):
             mood = "Decently gloomy. Could be worse."
         else:
             mood = "Too bright for Grimm's taste."
-        await ctx.send(f"Gloom level: {level}/100. {mood}")
+        await send_character(ctx, "grimm", f"Gloom level: {level}/100. {mood}", "gloom")
 
     @commands.command()
     async def lament(self, ctx):
         """Share one of Grimm's gloomy laments."""
-        await ctx.send(self.responses.choose("lament", grimm_utils.LAMENTS))
+        await send_character(ctx, "grimm", self.responses.choose("lament", grimm_utils.LAMENTS), "gloom")
 
     @commands.command()
     async def bonk(self, ctx, member: discord.Member | None = None):
         """Bonk a member with Grimm's trusty femur."""
         member = member or ctx.author
-        await ctx.send(f"*bonks {member.display_name} on the head with a femur*")
+        await send_character(ctx, "grimm", f"*bonks {member.display_name} on the head with a femur*")
 
     @commands.command(name="inventory")
     async def show_inventory(self, ctx):
         """Display a random item from Grimm's stash."""
         item = self.responses.choose("inventory", grimm_utils.INVENTORY_ITEMS)
-        await ctx.send(f"Grimm hands you {item}.")
+        await send_character(ctx, "grimm", f"Grimm hands you {item}.")
 
 
 async def setup(bot: commands.Bot):

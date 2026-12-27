@@ -59,14 +59,20 @@ def active(state):
     return [key for key, player in state["players"].items() if player["active"]]
 
 
+def participating(state):
+    return [key for key in active(state) if not state["players"][key].get("paused", False)]
+
+
 def ready(state):
-    return [key for key in active(state) if state["players"][key]["hp"] > 0]
+    return [key for key in participating(state) if state["players"][key]["hp"] > 0]
 
 
-def _player(state, user):
+def _player(state, user, allow_paused=False):
     player = state["players"].get(str(user))
     if not player or not player["active"]:
         raise CampaignError("Create a character first with ?cybercreate <class> <background>.")
+    if player.get("paused", False) and not allow_paused:
+        raise CampaignError("Your character is paused. Use ?cyberresume to return to the party.")
     return player
 
 
@@ -102,7 +108,7 @@ def _advance(state, user):
 
 
 def _reward(state, xp, credits):
-    for key in active(state):
+    for key in participating(state):
         p = state["players"][key]
         p["xp"] += xp
         p["credits"] += credits
@@ -119,7 +125,7 @@ def _progress(state):
         return "Quest progress: 1/2."
     completed = quest(state)[0]
     _reward(state, 20, 15)
-    for key in active(state):
+    for key in participating(state):
         p = state["players"][key]
         p["inventory"]["medkit"] = min(5, p["inventory"].get("medkit", 0) + 1)
     state["chapter"] += 1
@@ -136,7 +142,7 @@ def describe(state):
     objective = (f"{chapter[0]} — {chapter[1]}: {chapter[2]} ({state['progress']}/2)"
                  if chapter else "All five chapters completed.")
     party = "; ".join(
-        f"{p['class']} Lv{p['level']} HP {p['hp']}/{p['max_hp']}"
+        f"{p['class']} Lv{p['level']} HP {p['hp']}/{p['max_hp']}" + (" (paused)" if p.get("paused", False) else "")
         for p in state["players"].values() if p["active"]
     ) or "No players yet"
     enemy = state["encounter"]
@@ -218,6 +224,8 @@ class CampaignStore:
                 raise CampaignError("Classes: " + ", ".join(CLASSES) + ".")
             old = state["players"].get(user)
             if old and old["active"]:
+                if old.get("paused", False):
+                    raise CampaignError("Your saved character is paused. Use ?cyberresume instead.")
                 raise CampaignError("Your character already exists; use ?cyberstatus.")
             if old is None and len(state["players"]) >= 50:
                 raise CampaignError("This campaign has reached its saved character limit.")
@@ -227,21 +235,45 @@ class CampaignStore:
                 raise CampaignError("Wait until the current encounter ends before joining.")
             if old:
                 old["active"] = True
+                old["paused"] = False
+                if state["turn"] is None and old["hp"] > 0:
+                    state["turn"] = user
                 return f"{old['class']} rejoined with saved progress."
             hp = 16 if kind == "solo" else 12
             state["players"][user] = {
                 "class": kind.title(), "background": _clean(args[1] if len(args) > 1 else "", 100),
                 "hp": hp, "max_hp": hp, "level": 1, "xp": 0, "credits": 10,
-                "inventory": {"medkit": 2}, "active": True,
+                "inventory": {"medkit": 2}, "active": True, "paused": False,
             }
             if state["turn"] is None:
                 state["turn"] = user
             return f"{kind.title()} joined the party with {hp} HP and two medkits."
-        player = _player(state, user)
+        if action in {"pause", "resume"}:
+            target = str(args[0]) if args else user
+            player = _player(state, target, allow_paused=True)
+            was_paused = player.get("paused", False)
+            if action == "pause":
+                if was_paused:
+                    raise CampaignError("That character is already paused.")
+                player["paused"] = True
+                if state["turn"] == target or state["turn"] not in ready(state):
+                    _advance(state, target)
+                result = f"{player['class']} paused. Their HP, gear and progress are saved."
+                if state["encounter"] and not ready(state):
+                    result += " The encounter is suspended until a conscious player resumes."
+                return result
+            if not was_paused:
+                raise CampaignError("That character is already participating.")
+            player["paused"] = False
+            if state["turn"] not in ready(state):
+                state["turn"] = next(iter(ready(state)), None)
+            return f"{player['class']} resumed with their saved sheet. Check ?cyberparty for turn order."
+        player = _player(state, user, allow_paused=action == "leave")
         if action == "leave":
             if state["encounter"]:
-                raise CampaignError("Finish the encounter before leaving.")
+                raise CampaignError("Use ?cyberpause to step away during combat; you can leave when it ends.")
             player["active"] = False
+            player["paused"] = False
             if state["turn"] == user:
                 state["turn"] = next(iter(ready(state)), None)
             return f"{player['class']} left the party; their sheet is saved."
@@ -259,9 +291,9 @@ class CampaignStore:
                 raise CampaignError("You cannot rest during an encounter.")
             if state["rested"]:
                 raise CampaignError("The party has already rested this chapter. Try a medkit.")
-            if all(state["players"][k]["hp"] == state["players"][k]["max_hp"] for k in active(state)):
+            if all(state["players"][k]["hp"] == state["players"][k]["max_hp"] for k in participating(state)):
                 raise CampaignError("The party is already at full HP.")
-            for key in active(state):
+            for key in participating(state):
                 p = state["players"][key]
                 p["hp"] = p["max_hp"]
             state["rested"] = True
@@ -325,7 +357,7 @@ class CampaignStore:
                 if not ready(state):
                     state["losses"] += 1
                     state["encounter"] = None
-                    for key in active(state):
+                    for key in participating(state):
                         p = state["players"][key]
                         p["hp"] = max(1, p["max_hp"] // 2)
                     result += " The party retreats, recovering half HP; quest progress is retained."

@@ -392,6 +392,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberexplore — reveal the next scene\n"
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                         "?cyberfight — one round of combat when it is your turn\n"
+                        "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
                         "?cyberheal / ?cyberrest — recover HP\n"
                         "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
                         "?cyberleave — leave, keeping your character. Progress is saved each turn.")
@@ -408,6 +409,28 @@ class CyberpunkCampaignCog(commands.Cog):
     @commands.command(name="cyberleave")
     async def cyber_leave(self, ctx):
         await self._action(ctx, "leave")
+
+    @commands.command(name="cyberpause")
+    async def cyber_pause(self, ctx):
+        """Pause your own character without ending the encounter or losing progress."""
+        await self._action(ctx, "pause")
+
+    @commands.command(name="cyberresume")
+    async def cyber_resume(self, ctx):
+        """Resume your paused character and rejoin the turn order."""
+        await self._action(ctx, "resume")
+
+    @commands.command(name="cyberpauseplayer")
+    @commands.has_guild_permissions(manage_guild=True)
+    async def cyber_pause_player(self, ctx, member: discord.Member):
+        """Manager: pause an absent player to keep the encounter moving."""
+        await self._action(ctx, "pause", member.id)
+
+    @commands.command(name="cyberresumeplayer")
+    @commands.has_guild_permissions(manage_guild=True)
+    async def cyber_resume_player(self, ctx, member: discord.Member):
+        """Manager: resume a paused player without changing their saved sheet."""
+        await self._action(ctx, "resume", member.id)
 
     @commands.command(name="cyberfight")
     async def cyber_fight(self, ctx):
@@ -472,6 +495,7 @@ class CyberpunkCampaignCog(commands.Cog):
         if not state:
             return
         lines = [f"<@{uid}> — {p['class']} Lv{p['level']} HP {p['hp']}/{p['max_hp']}" +
+                 (" • paused" if p.get("paused", False) else "") +
                  (" • current turn" if uid == state["turn"] else "")
                  for uid, p in state["players"].items() if p["active"]]
         await self._say(ctx, "**Party**\n" + ("\n".join(lines) or "No players yet."))

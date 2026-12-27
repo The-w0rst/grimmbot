@@ -93,6 +93,79 @@ def test_isolation_and_rejoin(tmp_path):
     assert db.load(1, 20)["players"]["100"]["class"] == "Solo"
 
 
+def test_absent_players_pause_and_resume_without_resetting_combat(tmp_path):
+    db = _store(tmp_path, LowRoll())
+    db.apply(1, 10, 100, "create", "solo", "")
+    db.apply(1, 10, 200, "create", "medic", "")
+    _, before = db.apply(1, 10, 100, "fight")
+    assert before["turn"] == "200"
+    db = _store(tmp_path, LowRoll())
+    with pytest.raises(campaign.CampaignError, match="turn"):
+        db.apply(1, 10, 100, "fight")
+    _, paused = db.apply(1, 10, 999, "pause", 200)
+    assert paused["encounter"] == before["encounter"] and paused["turn"] == "100"
+    expected = dict(before["players"]["200"], paused=True)
+    assert paused["players"]["200"] == expected
+    assert _store(tmp_path).load(1, 10) == paused
+    with pytest.raises(campaign.CampaignError, match="paused"):
+        db.apply(1, 10, 200, "fight")
+    db.rng = HighRoll()
+    for _ in range(3):
+        _, state = db.apply(1, 10, 100, "fight")
+        if state["encounter"] is None:
+            break
+    assert state["encounter"] is None and state["wins"] == 1
+    assert state["players"]["200"] == expected  # no free reward or involuntary change
+    _, resumed = _store(tmp_path).apply(1, 10, 200, "resume")
+    assert resumed["players"]["200"] == before["players"]["200"]
+    assert resumed["turn"] == "100"
+
+
+def test_all_paused_suspends_and_resumes_same_encounter(tmp_path):
+    db = _store(tmp_path, LowRoll())
+    db.apply(1, 10, 100, "create", "solo", "")
+    _, before = db.apply(1, 10, 100, "fight")
+    result, paused = db.apply(1, 10, 100, "pause")
+    assert "suspended" in result and paused["turn"] is None
+    assert paused["encounter"] == before["encounter"]
+    _, resumed = _store(tmp_path).apply(1, 10, 100, "resume")
+    assert resumed["encounter"] == before["encounter"]
+    assert resumed["turn"] == "100" and resumed["players"] == before["players"]
+    db.apply(2, 20, 100, "create", "medic", "")
+    assert not db.load(2, 20)["players"]["100"]["paused"]
+
+
+@pytest.mark.asyncio
+async def test_pause_commands_authorization_and_persistence(tmp_path, monkeypatch):
+    from discord.ext import commands
+    monkeypatch.setattr(cog_module, "OPENAI_KEY_CYCLE", None)
+    db = _store(tmp_path, LowRoll())
+    cog = cog_module.CyberpunkCampaignCog(NS(), db)
+    channel = NS(id=10, name="neon-goon-city")
+    ctx = NS(author=NS(id=100, guild_permissions=NS(manage_guild=False)), guild=NS(id=1), channel=channel, send=AsyncMock())
+    monkeypatch.setattr(cog_module, "configured_text_channel", lambda *args: channel)
+    db.apply(1, 10, 100, "create", "solo", "")
+    db.apply(1, 10, 200, "create", "medic", "")
+    db.apply(1, 10, 100, "fight")
+    assert await cog.cog_check(ctx)
+    checks = cog.cyber_pause_player.checks
+    assert checks
+    with pytest.raises(commands.MissingPermissions):
+        checks[0](ctx)
+    ctx.author.guild_permissions.manage_guild = True
+    assert checks[0](ctx)
+    await cog.cyber_pause_player.callback(cog, ctx, NS(id=200))
+    assert db.load(1, 10)["turn"] == "100"
+    assert db.load(1, 10)["players"]["200"]["paused"]
+    await cog.cyber_resume_player.callback(cog, ctx, NS(id=200))
+    assert not db.load(1, 10)["players"]["200"]["paused"]
+    assert db.load(1, 10)["turn"] == "100"
+    await cog.cyber_pause.callback(cog, ctx)
+    assert db.load(1, 10)["turn"] == "200"
+    await cog.cyber_resume.callback(cog, ctx)
+    assert db.load(1, 10)["turn"] == "200"
+
+
 def test_simultaneous_join_does_not_drop_players(tmp_path):
     db = _store(tmp_path)
 

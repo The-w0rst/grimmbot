@@ -109,6 +109,13 @@ neither Goon nor ordinary random character chatter interrupts the campaign.
 5. **?cyberfight** resolves one attack and an enemy response. **?cyberparty** shows
    whose turn it is. **?cyberheal** consumes a medkit; **?cyberrest** heals the party
    once per chapter, outside combat.
+   If a player needs to step away, **?cyberpause** removes them from turn order
+   without changing their saved HP, gear or XP. They can use **?cyberresume** to
+   return. A server manager can use **?cyberpauseplayer @member** or
+   **?cyberresumeplayer @member** in the campaign channel for someone who's absent.
+   The encounter's HP and quest progress stay intact; if everyone is paused,
+   the encounter waits until a conscious player resumes. Paused characters do
+   not receive combat/quest rewards or rest recovery while inactive.
 6. **?cyberstatus**, **?cyberinventory**, and **?cyberjournal** show saved progress,
    and **?cyberleave** saves your character if you want to leave the party.
 7. **?cyberchat <message>** speaks to the narrator; **?cybertalk Curse <message>**

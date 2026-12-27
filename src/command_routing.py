@@ -6,6 +6,8 @@ from functools import lru_cache
 import logging
 import random
 
+from src.custom_emoji import character_line
+
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX_PERSONA = {'!': 'grimm', '*': 'bloom', '?': 'curse'}
 COMMAND_PREFIXES = ('!', '*', '?', '~')
@@ -156,5 +158,6 @@ async def handle_work_safe_chatter(message, persona):
     if not matches_channel(channel, "non-gooning", "non-gooning"):
         return False
     if random_chatter_owner(message.id) == persona:
-        await message.channel.send(random.choice(WORK_SAFE_LINES[persona]))
+        line = random.choice(WORK_SAFE_LINES[persona])
+        await message.channel.send(character_line(getattr(message, "guild", None), persona, line))
     return True

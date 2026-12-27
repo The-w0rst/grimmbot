@@ -65,8 +65,15 @@ assets/stickers/*
 assets/avatars/*
 assets/server/*
 
-# Local per-server custom commands
+# Private per-server custom commands and legacy migration source
 config/custom_commands.json
+config/custom_commands.local.json
+config/custom_commands.local.tmp
+
+# Local per-server XP, tags, and unscoped legacy tag archives
+config/guild_data.sqlite3*
+config/tags.json
+config/tags.legacy-*.local.json
 
 # Private campaign save database (including SQLite sidecars)
 config/campaigns.sqlite3*
@@ -78,3 +85,6 @@ config/curse_effects.tmp
 # Runtime member-command catalogs shared locally by the bots
 config/command-help-*.local.json
 config/command-help-*.local.tmp
+
+# Private local reaction-role bindings
+config/reaction_roles.sqlite3*

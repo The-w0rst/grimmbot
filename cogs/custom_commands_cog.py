@@ -1,5 +1,6 @@
 from src.command_routing import public_chatter_allowed
 import json
+import os
 import re
 from pathlib import Path
 import discord
@@ -7,20 +8,35 @@ from discord.ext import commands
 
 COG_VERSION = "1.0"
 
-COMMANDS_PATH = Path("config/custom_commands.json")
+CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
+COMMANDS_PATH = CONFIG_DIR / "custom_commands.local.json"
+LEGACY_COMMANDS_PATH = CONFIG_DIR / "custom_commands.json"
 
 
 def load_commands() -> dict:
-    if COMMANDS_PATH.exists():
-        try:
-            return json.loads(COMMANDS_PATH.read_text())
-        except Exception:
-            return {}
-    return {}
+    path = COMMANDS_PATH if COMMANDS_PATH.exists() else LEGACY_COMMANDS_PATH
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise RuntimeError("Custom command file could not be read; original was preserved.") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("Custom command file is invalid; original was preserved.")
+    # Legacy data already uses guild IDs. Keep every entry in the private
+    # copy, but never serve unscoped entries as commands in another guild.
+    if path == LEGACY_COMMANDS_PATH:
+        save_commands(data)
+    return data
 
 
 def save_commands(data: dict) -> None:
-    COMMANDS_PATH.write_text(json.dumps(data, indent=2))
+    COMMANDS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary = COMMANDS_PATH.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if os.name != "nt":
+        temporary.chmod(0o600)
+    temporary.replace(COMMANDS_PATH)
 
 
 class CustomCommandsCog(commands.Cog):
