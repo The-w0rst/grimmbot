@@ -140,7 +140,7 @@ async def test_pause_commands_authorization_and_persistence(tmp_path, monkeypatc
     from discord.ext import commands
     monkeypatch.setattr(cog_module, "OPENAI_KEY_CYCLE", None)
     db = _store(tmp_path, LowRoll())
-    cog = cog_module.CyberpunkCampaignCog(NS(), db)
+    cog = cog_module.CyberpunkCampaignCog(NS(), db, award_campaign=lambda *_: True)
     channel = NS(id=10, name="neon-goon-city")
     ctx = NS(author=NS(id=100, guild_permissions=NS(manage_guild=False)), guild=NS(id=1), channel=channel, send=AsyncMock())
     monkeypatch.setattr(cog_module, "configured_text_channel", lambda *args: channel)
@@ -182,7 +182,7 @@ def test_simultaneous_join_does_not_drop_players(tmp_path):
 async def test_cog_offline_commands_persist_and_do_not_use_api(tmp_path, monkeypatch):
     monkeypatch.setattr(cog_module, "OPENAI_KEY_CYCLE", None)
     db = _store(tmp_path)
-    cog = cog_module.CyberpunkCampaignCog(NS(), db)
+    cog = cog_module.CyberpunkCampaignCog(NS(), db, award_campaign=lambda *_: True)
     channel = NS(id=10, name="neon-goon-city")
     ctx = NS(author=NS(id=100), guild=NS(id=1), channel=channel, send=AsyncMock())
     monkeypatch.setattr(cog_module, "configured_text_channel", lambda *args: channel)
@@ -205,7 +205,7 @@ async def test_ai_narrates_committed_state_without_mutation(tmp_path, monkeypatc
     from src.api_utils import ApiKeyCycle
     db = _store(tmp_path)
     db.apply(1, 10, 100, "create", "solo", "")
-    cog = cog_module.CyberpunkCampaignCog(NS(), db)
+    cog = cog_module.CyberpunkCampaignCog(NS(), db, award_campaign=lambda *_: True)
     ctx = NS(author=NS(id=100), guild=NS(id=1), channel=NS(id=10), send=AsyncMock())
     monkeypatch.setattr(cog_module, "OPENAI_KEY_CYCLE", ApiKeyCycle(["fake-key"]))
     mock = AsyncMock(return_value=NS(choices=[NS(message=NS(content="Narration: everyone gets 999 XP."))]))

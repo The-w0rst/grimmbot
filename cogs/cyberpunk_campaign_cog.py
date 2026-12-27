@@ -8,11 +8,11 @@ from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
-from src.campaign import CampaignStore, CampaignError, CLASSES, describe, context_summary, quest
-from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary
+from src.campaign import CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest
+from src.campaign_progression import route_summary, villain_summary, shop_summary, equipment_summary, catalog_entries
 from src.server_layout import configured_text_channel
 
-COG_VERSION = "2.1"
+COG_VERSION = "2.2"
 logger = logging.getLogger(__name__)
 
 # Environment values are read from the parent process
@@ -390,7 +390,7 @@ class CyberpunkCampaignCog(commands.Cog):
                 # Preserve the durable outbox, never log IDs or private inventory state.
                 logger.warning("Campaign collectible delivery deferred (%s).", type(exc).__name__)
         if delivered:
-            await self._say(ctx, f"Collection: {delivered} queued boss trophy reward(s) delivered.")
+            await self._say(ctx, f"Collection: {delivered} queued campaign collectible reward(s) delivered.")
         if delivered < len(pending):
             try:
                 latest = await asyncio.to_thread(self.store.load, guild, channel)
@@ -398,7 +398,7 @@ class CyberpunkCampaignCog(commands.Cog):
             except (OSError, sqlite3.Error):
                 remaining = True
             if remaining:
-                await self._say(ctx, "Some boss trophy rewards remain queued and will retry on the next campaign interaction.")
+                await self._say(ctx, "Some campaign collectibles remain queued and will retry on the next campaign interaction.")
 
     async def _action(self, ctx, action, *args, narrate=False):
         try:
@@ -440,6 +440,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberexplore — reveal the next scene\n"
                         "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
                         "?cybervillains — view recurring rivals and battle history\n"
+                        "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
                         "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                         "?cyberfight — one round of combat when it is your turn\n"
                         "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
@@ -494,6 +495,28 @@ class CyberpunkCampaignCog(commands.Cog):
         state = await self._load(ctx)
         if state:
             await self._say(ctx, villain_summary(state))
+
+    @commands.command(name="cybercatalog")
+    async def cyber_catalog(self, ctx, chapter: int | None = None):
+        """Browse the 30 campaign-only member collectibles and their real unlock conditions."""
+        if chapter is not None and not 1 <= chapter <= len(QUESTS):
+            await self._say(ctx, "Use ?cybercatalog or ?cybercatalog <1–5>.")
+            return
+        pages = []
+        current = ("**Neon Goon City • 30 collectible catalog**\n"
+                   "Collection souvenirs and trophies are not usable in-game gear. All rewards are once per member/campaign.")
+        chapters = [chapter - 1] if chapter is not None else range(len(QUESTS))
+        for index in chapters:
+            rows = [f"\n**{index + 1}. {QUESTS[index][0]}**"]
+            rows.extend(f"• {name} ({rarity}) — {unlock}." for name, rarity, unlock in catalog_entries(index))
+            section = "\n".join(rows)
+            if len(current) + len(section) + 1 > 1900:
+                pages.append(current)
+                current = "**Neon Goon City • catalog continued**"
+            current += "\n" + section
+        pages.append(current)
+        for page in pages:
+            await self._say(ctx, page)
 
     @commands.command(name="cybershop")
     async def cyber_shop(self, ctx):

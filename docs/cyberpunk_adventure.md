@@ -122,6 +122,8 @@ neither Goon nor ordinary random character chatter interrupts the campaign.
    not receive combat/quest rewards or rest recovery while inactive.
 6. **?cyberstatus**, **?cyberinventory**, and **?cyberjournal** show saved progress,
    and **?cyberleave** saves your character if you want to leave the party.
+   **?cybercatalog** lists all 30 collectible souvenirs and trophies with
+   unlock requirements; add a chapter number (1–5) to see only that chapter.
 7. **?cyberchat <message>** speaks to the narrator; **?cybertalk Curse <message>**
    speaks to a squad character. **?cyberhelp** lists commands.
 
@@ -160,23 +162,57 @@ damage/accuracy, armor reduces incoming damage (minimum 1), and tools
 improve skill checks. Gear is unique and does not stack; medkits cap at five.
 All gear, credits, choices, rival history and campaign state survive restarts.
 
-### Boss collectible trophies
+### 30 campaign-only collectibles
 
-Defeating each chapter's boss adds a distinctive, one-off party trophy to the
-shared member collectible collection for each participating player who
-actually attacked or consumed a medkit during the fight. The player landing
-the decisive blow receives a separate legendary finisher trophy. Paused
-players, noncontributors, ordinary proxy victories, retreats and skill-only
-chapter completions do not award boss collectibles. Equipment and credits
-earned in the game remain separate and usable only in the campaign.
+The shared member collectible inventory contains 30 distinct Neon Goon City
+items (source `cyber`): four chapter souvenirs plus two boss trophies in
+each of the five chapters. They are fictional keepsakes, not usable gear,
+and do not change character stats or credits. The nine shop equipment items
+remain separate in **?cyberinventory**.
 
-Trophy rewards are committed first to the campaign's private durable outbox.
-If the shared collection is temporarily unavailable, pending rewards retry
-on later campaign interactions. Delivery uses stable per-campaign, boss and
-member reward IDs to avoid granting the same item again after a restart.
-Old in-progress battles keep their original enemy HP/difficulty and do not
-retroactively become trophy bosses. Existing character sheets and progress
-are preserved; newly introduced gear/route fields start empty in old saves.
+**?cybercatalog [chapter number]** lists names, rarities and unlocks. Each
+reward is awarded at most once per eligible member in a saved campaign:
+
+- **Scout (common):** personally use `?cyberexplore` while conscious and outside
+  combat in that chapter. Revisiting the same scene cannot award it again.
+- **Objective (common):** personally pass a real `?cyberact` skill check in the
+  chapter. Failed rolls and nonparticipants receive nothing.
+- **Combat (rare):** actually attack or consume a medkit in an ordinary proxy
+  or boss battle that the party wins. You must still be participating when
+  it is won. Earning this souvenir from a proxy prevents a second one from
+  the chapter's boss. Retreats never award it.
+- **Route (rare):** contribute a successful skill check or participate in a
+  won battle in the chapter, still be participating at completion, and finish
+  either explicitly chosen branch. Both branch choices share that chapter's
+  souvenir. Playing the default classic route does not award this item.
+- **Boss (rare):** participate and contribute to the win against the chapter's
+  distinct boss proxy.
+- **Finisher (legendary):** land the decisive attack against that boss; only
+  that player gets the separate finisher trophy.
+
+| Chapter | Scout | Objective | Combat | Route | Boss | Finisher |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 — The Midnight Blackout | Market Blackout Pass | Relay Calibration Seal | Sentinel Circuit Shard | Midnight Route Charter | Midnight Relay Trophy | Midnight Relay Final Spark |
+| 2 — Ghosts on the Wire | Undercity Wayfinder Chip | Courier Checksum Seal | Wireguard Proxy Coil | Ghostwire Passage Token | Wireghost Memory Trophy | Wireghost Final Signal |
+| 3 — The Last Encore | Backstage Holo Ticket | Encore Cue Crystal | Prism Warden Fragment | Neon Theater Playbill | Encore Prism Trophy | Encore Standing Ovation |
+| 4 — The Sushi Signal | Harbor Tide Tag | Sushi Signal Marker | Salvage Proxy Bearing | Dockworker's Route Flag | Harbor Beacon Trophy | Harbor Last Light |
+| 5 — The City Beneath | Forgotten Metro Token | Network Handshake Seal | Guardian Proxy Lens | City Charter Emblem | Neon City Core Trophy | Neon City Final Spark |
+
+All 30 are obtainable in one solo campaign: choose a route, explore, pass
+one skill check, then defeat the chapter's boss as the second progress
+point. In multiplayer campaigns the actual contributors earn their own
+eligible items. Paused or inactive players do not receive combat, route or
+boss awards while inactive. Earned reward IDs prevent claiming another copy
+merely by trading the original.
+
+Each collectible is committed first to the campaign's private durable
+outbox. If the shared collection is temporarily unavailable, pending
+rewards retry on later campaign interactions. Delivery uses stable
+per-campaign, chapter/milestone and member reward IDs to avoid granting the
+same item again after a restart. No earlier progress is retroactively
+credited for the new souvenirs. Existing character sheets, progress and
+reward IDs are preserved; older in-progress battles keep their original
+enemy HP and difficulty and do not retroactively become trophy bosses.
 
 Five quest chapters, d20 skill checks and turn-based combat work without an OpenAI
 key. With a configured key and Curse AI explicitly enabled, Curse narrates the already-resolved turn with recent

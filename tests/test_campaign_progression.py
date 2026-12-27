@@ -9,7 +9,7 @@ import pytest
 
 from cogs import cyberpunk_campaign_cog as mod
 from src.campaign import CampaignError, CampaignStore, quest
-from src.campaign_progression import BOSSES, GEAR
+from src.campaign_progression import BOSSES, GEAR, CHAPTER_COLLECTIBLES
 
 
 class High:
@@ -113,11 +113,12 @@ def test_recurring_rival_escalates_and_boss_trophies_only_for_contributors(tmp_p
     out, state = store.apply(1, 10, 300, "fight")
     assert "Boss defeated" in out and state["chapter"] == 1
     pending = state["reward_outbox"]
-    assert {(r["member_id"], r["item"]) for r in pending} == {
+    boss_rewards = [r for r in pending if ":boss:" in r["event_id"]]
+    assert {(r["member_id"], r["item"]) for r in boss_rewards} == {
         ("200", BOSSES[0][1]), ("300", BOSSES[0][1]), ("300", BOSSES[0][2])
     }
-    assert {r["rarity"] for r in pending} == {"rare", "legendary"}
-    assert all(r["event_id"].startswith(f"campaign:{state['campaign_id']}:boss:1:") for r in pending)
+    assert {r["rarity"] for r in boss_rewards} == {"rare", "legendary"}
+    assert all(r["event_id"].startswith(f"campaign:{state['campaign_id']}:boss:1:") for r in boss_rewards)
     assert state["villains"]["switchback"]["defeats"] == 1
     # The same rival returns with stronger defenses, without another old trophy.
     out, after = store.apply(1, 10, 100, "fight")
@@ -140,7 +141,7 @@ def test_boss_retreat_has_no_trophy_and_paused_contributors_are_excluded(tmp_pat
         store.apply(1, 10, int(state["turn"]), "fight")
     state = store.load(1, 10)
     assert state["losses"] == 1 and state["progress"] == 1
-    assert state["reward_outbox"] == []
+    assert [r["item"] for r in state["reward_outbox"]] == [CHAPTER_COLLECTIBLES[0]["objective"].name]
     assert state["villains"]["switchback"]["retreats"] == 1
 
     # The first current player contributes, then pauses; the remaining player finishes.
@@ -157,8 +158,9 @@ def test_boss_retreat_has_no_trophy_and_paused_contributors_are_excluded(tmp_pat
         store.apply(1, 10, int(remaining), "fight")
     state = store.load(1, 10)
     assert state["chapter"] == 1
-    assert len(state["reward_outbox"]) == 2
-    assert {row["member_id"] for row in state["reward_outbox"]} == {remaining}
+    boss_rewards = [row for row in state["reward_outbox"] if ":boss:" in row["event_id"]]
+    assert len(boss_rewards) == 2
+    assert {row["member_id"] for row in boss_rewards} == {remaining}
 
 
 def test_version_one_save_keeps_sheet_and_existing_fight(tmp_path):
@@ -166,7 +168,7 @@ def test_version_one_save_keeps_sheet_and_existing_fight(tmp_path):
     activate(store, kind="solo")
     state = store.load(1, 10)
     state["version"] = 1
-    for key in ("routes", "route_locks", "villains", "ending", "campaign_id", "reward_outbox"):
+    for key in ("routes", "route_locks", "villains", "ending", "campaign_id", "reward_outbox", "chapter_contributors"):
         state.pop(key)
     player = state["players"]["100"]
     player.pop("equipment")
@@ -183,10 +185,11 @@ def test_version_one_save_keeps_sheet_and_existing_fight(tmp_path):
     out, after = reopened.apply(1, 10, 100, "fight")
     assert "old foe" in out and "DC 11" in out
     assert after["chapter"] == 1 and after["campaign_id"]
-    assert not after["reward_outbox"]  # legacy encounters never become retroactive bosses
+    assert [r["item"] for r in after["reward_outbox"]] == [CHAPTER_COLLECTIBLES[0]["combat"].name]
+    # Only the newly observed winning attack counts; legacy opponents never become retroactive bosses.
 
 
-def test_ending_reflects_prior_branch_choices_without_skill_only_trophies(tmp_path):
+def test_ending_reflects_prior_branch_choices_without_boss_trophies(tmp_path):
     store = CampaignStore(tmp_path / "campaign.sqlite3", High())
     activate(store)
     activate(store, guild=2)
@@ -199,7 +202,9 @@ def test_ending_reflects_prior_branch_choices_without_skill_only_trophies(tmp_pa
     first, second = store.load(1, 10), store.load(2, 10)
     assert "people's accord" in first["ending"]
     assert "Negotiated accord" in second["ending"]
-    assert not first["reward_outbox"] and not second["reward_outbox"]
+    for state in (first, second):
+        assert len(state["reward_outbox"]) == 10
+        assert all(row["event_id"].endswith((":objective", ":route")) for row in state["reward_outbox"])
 
 
 @pytest.mark.asyncio
@@ -243,14 +248,14 @@ async def test_actual_offline_commands_gear_boss_outbox_and_retry(tmp_path, monk
             break
     state = store.load(1, 10)
     assert state["chapter"] == 1 and state["players"]["100"]["inventory"]["med_patch"] == 1
-    assert len(state["reward_outbox"]) == len(grants) == 2
-    assert len([r for r in state["reward_outbox"] if r["delivered"]]) == 1
+    assert len(state["reward_outbox"]) == len(grants) == 5
+    assert len([r for r in state["reward_outbox"] if r["delivered"]]) == 4
 
     # A different cog/process retries the pending stable event, not a second grant.
     restarted = mod.CyberpunkCampaignCog(NS(), CampaignStore(store.path, High()), award_campaign=award)
     await restarted.cyber_status.callback(restarted, ctx)
     assert all(row["delivered"] for row in store.load(1, 10)["reward_outbox"])
-    assert len(grants) == 2 and len(attempts) == 3
+    assert len(grants) == 5 and len(attempts) == 6
     await restarted.cyber_villains.callback(restarted, ctx)
     assert "Switchback" in ctx.send.call_args.args[0]
     await restarted.cyber_shop.callback(restarted, ctx)
@@ -259,7 +264,7 @@ async def test_actual_offline_commands_gear_boss_outbox_and_retry(tmp_path, monk
     await restarted.cyber_equip.callback(restarted, ctx, "padded_vest")
     await restarted.cyber_inventory.callback(restarted, ctx)
     assert "Padded Vest" in ctx.send.call_args.args[0]
-    assert len(attempts) == 3
+    assert len(attempts) == 6
     completion.assert_not_called()
 
 
@@ -289,9 +294,11 @@ async def test_campaign_boss_awards_real_member_collection(tmp_path, monkeypatch
             break
     collection = gifts.GiftSchedule(collection_path)
     won = collection.collection(1, 100, "cyber")
-    assert len(won) == 2 and {row[2] for row in won} == {"rare", "legendary"}
-    assert sum(row[-1] for row in won) == 2
-    assert {row[1] for row in won} == set(BOSSES[0][1:])
+    assert len(won) == 5 and {row[2] for row in won} == {"common", "rare", "legendary"}
+    assert sum(row[-1] for row in won) == 5
+    assert {row[1] for row in won} == set(BOSSES[0][1:]) | {
+        CHAPTER_COLLECTIBLES[0][key].name for key in ("objective", "combat", "route")
+    }
     assert not collection.collection(1, 200) and not collection.collection(2, 100)
     resumed = mod.CyberpunkCampaignCog(NS(), CampaignStore(campaign.path, High()))
     await resumed.cyber_status.callback(resumed, ctx)

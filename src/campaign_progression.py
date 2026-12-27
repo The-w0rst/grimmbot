@@ -127,6 +127,64 @@ BOSSES = (
 )
 
 
+@dataclass(frozen=True)
+class Collectible:
+    name: str
+    rarity: str
+
+
+# Four additional, distinct souvenirs per chapter. Both optional route
+# branches grant the same souvenir so the catalog is attainable in one run.
+CHAPTER_COLLECTIBLES = (
+    {
+        "scout": Collectible("Market Blackout Pass", "common"),
+        "objective": Collectible("Relay Calibration Seal", "common"),
+        "combat": Collectible("Sentinel Circuit Shard", "rare"),
+        "route": Collectible("Midnight Route Charter", "rare"),
+    },
+    {
+        "scout": Collectible("Undercity Wayfinder Chip", "common"),
+        "objective": Collectible("Courier Checksum Seal", "common"),
+        "combat": Collectible("Wireguard Proxy Coil", "rare"),
+        "route": Collectible("Ghostwire Passage Token", "rare"),
+    },
+    {
+        "scout": Collectible("Backstage Holo Ticket", "common"),
+        "objective": Collectible("Encore Cue Crystal", "common"),
+        "combat": Collectible("Prism Warden Fragment", "rare"),
+        "route": Collectible("Neon Theater Playbill", "rare"),
+    },
+    {
+        "scout": Collectible("Harbor Tide Tag", "common"),
+        "objective": Collectible("Sushi Signal Marker", "common"),
+        "combat": Collectible("Salvage Proxy Bearing", "rare"),
+        "route": Collectible("Dockworker's Route Flag", "rare"),
+    },
+    {
+        "scout": Collectible("Forgotten Metro Token", "common"),
+        "objective": Collectible("Network Handshake Seal", "common"),
+        "combat": Collectible("Guardian Proxy Lens", "rare"),
+        "route": Collectible("City Charter Emblem", "rare"),
+    },
+)
+COLLECTIBLE_UNLOCKS = {
+    "scout": "explore this chapter while conscious, outside combat",
+    "objective": "personally pass a skill check in this chapter",
+    "combat": "contribute to a won proxy or boss battle",
+    "route": "contribute a successful check or won battle and complete either chosen branch",
+    "boss": "contribute to defeating this chapter's boss",
+    "finisher": "deliver the decisive attack on this chapter's boss",
+}
+
+
+def catalog_entries(chapter):
+    """Return all six chapter rewards with labels, rarities and unlocks."""
+    _, boss_item, finisher_item = BOSSES[chapter]
+    items = {**CHAPTER_COLLECTIBLES[chapter],
+             "boss": Collectible(boss_item, "rare"), "finisher": Collectible(finisher_item, "legendary")}
+    return [(item.name, item.rarity, COLLECTIBLE_UNLOCKS[key]) for key, item in items.items()]
+
+
 def new_villains():
     return {name: {"encounters": 0, "defeats": 0, "retreats": 0} for name in VILLAINS}
 

@@ -10,7 +10,7 @@ import sqlite3
 import uuid
 
 from src.campaign_progression import (
-    GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES,
+    GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
     new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
 )
 
@@ -49,7 +49,7 @@ def _new():
     return {"version": 2, "revision": 0, "players": {}, "chapter": 0, "progress": 0,
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
-            "campaign_id": uuid.uuid4().hex, "reward_outbox": []}
+            "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}}
 
 
 def _upgrade(state):
@@ -63,6 +63,7 @@ def _upgrade(state):
     state.setdefault("ending", None)
     state.setdefault("campaign_id", None)
     state.setdefault("reward_outbox", [])
+    state.setdefault("chapter_contributors", {})
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
     return state
@@ -145,8 +146,41 @@ def _reward(state, xp, credits):
 
 
 def _contribute(foe, user):
-    if foe.get("boss") and user not in foe["contributors"]:
-        foe["contributors"].append(user)
+    """Capture actual combat actions for both ordinary encounters and bosses."""
+    contributors = foe.setdefault("contributors", [])
+    if user not in contributors:
+        contributors.append(user)
+
+
+def _queue_reward(state, member, event, item, rarity):
+    """Keep delivered rows as an idempotency record independent of collection trades."""
+    queued = state["reward_outbox"]
+    if any(row["event_id"] == event and row["member_id"] == member for row in queued):
+        return False
+    queued.append({"event_id": event, "member_id": member, "item": item, "rarity": rarity, "delivered": False})
+    return True
+
+
+def _eligible_contributors(state, contributors):
+    return [member for member in participating(state) if member in contributors]
+
+
+def _record_chapter_contributors(state, contributors):
+    chapter = state["chapter_contributors"].setdefault(str(state["chapter"]), [])
+    for member in _eligible_contributors(state, contributors):
+        if member not in chapter:
+            chapter.append(member)
+
+
+def _queue_chapter_collectible(state, key, contributors):
+    """Queue the actual chapter milestone once for each eligible participant."""
+    item = CHAPTER_COLLECTIBLES[state["chapter"]][key]
+    event = f"campaign:{state['campaign_id']}:chapter:{state['chapter'] + 1}:{key}"
+    count = sum(
+        _queue_reward(state, member, event, item.name, item.rarity)
+        for member in _eligible_contributors(state, contributors)
+    )
+    return f" Collection souvenir queued: {item.name} ({count} player(s))." if count else ""
 
 
 def _queue_boss_rewards(state, foe, finisher):
@@ -154,19 +188,13 @@ def _queue_boss_rewards(state, foe, finisher):
     if not foe.get("boss"):
         return ""
     boss, party_item, finisher_item = BOSSES[state["chapter"]]
-    contributors = set(foe["contributors"])
-    eligible = [key for key in participating(state) if key in contributors]
+    eligible = _eligible_contributors(state, foe["contributors"])
     prefix = f"campaign:{state['campaign_id']}:boss:{state['chapter'] + 1}"
-    queued = state["reward_outbox"]
-
-    def enqueue(member, event, item, rarity):
-        if not any(row["event_id"] == event and row["member_id"] == member for row in queued):
-            queued.append({"event_id": event, "member_id": member, "item": item, "rarity": rarity, "delivered": False})
-
+    # Preserve original boss trophy IDs and names for existing saves.
     for member in eligible:
-        enqueue(member, prefix + ":party", party_item, "rare")
+        _queue_reward(state, member, prefix + ":party", party_item, "rare")
     if finisher in eligible:
-        enqueue(finisher, prefix + ":finisher", finisher_item, "legendary")
+        _queue_reward(state, finisher, prefix + ":finisher", finisher_item, "legendary")
     return (f" **Boss defeated: {boss}!** Collection rewards queued: {party_item} for {len(eligible)} contributing player(s); "
             f"{finisher_item} for the finisher ({state['players'][finisher]['class']}).")
 
@@ -177,6 +205,8 @@ def _progress(state):
         return "Quest progress: 1/2."
     completed = quest(state)[0]
     route = selected_route(state)
+    contributors = state["chapter_contributors"].get(str(state["chapter"]), [])
+    collection = _queue_chapter_collectible(state, "route", contributors) if route else ""
     loot = route.loot if route else DEFAULT_LOOT[state["chapter"]]
     credits = 15 + (route.extra_credits if route else 0)
     _reward(state, 20, credits)
@@ -191,8 +221,8 @@ def _progress(state):
     reward = f"+20 XP, +{credits} credits, a medkit (cap five) and {GEAR[loot].label} (if not owned) each."
     if not quest(state):
         state["ending"] = ending_for(state)
-        return f"**{completed} complete!** {reward} {state['ending']} Campaign finished."
-    return f"**{completed} complete!** {reward} Next: {quest(state)[0]}."
+        return f"**{completed} complete!** {reward} {state['ending']} Campaign finished." + collection
+    return f"**{completed} complete!** {reward} Next: {quest(state)[0]}." + collection
 
 
 def describe(state):
@@ -417,7 +447,8 @@ class CampaignStore:
                 raise CampaignError("An encounter is underway. Use ?cyberfight.")
             if not state["scene"]:
                 state["scene"] = _clean(args[0] if args else chapter[2], 350)
-            return f"**{chapter[1]}:** {state['scene']} Objective: {chapter[2]}"
+            collection = _queue_chapter_collectible(state, "scout", [user]) if player["hp"] > 0 else ""
+            return f"**{chapter[1]}:** {state['scene']} Objective: {chapter[2]}" + collection
         if action == "rest":
             if state["encounter"]:
                 raise CampaignError("You cannot rest during an encounter.")
@@ -460,7 +491,9 @@ class CampaignStore:
             success = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
             result = f"{player['class']} attempts {intention}. d20 {roll}+{bonus} vs DC {chapter[4]}: "
             if success:
-                result += "success! " + _progress(state)
+                _record_chapter_contributors(state, [user])
+                collection = _queue_chapter_collectible(state, "objective", [user])
+                result += "success! " + _progress(state) + collection
             else:
                 player["hp"] = max(1, player["hp"] - 2)
                 result += f"setback. HP {player['hp']}/{player['max_hp']}."
@@ -506,7 +539,9 @@ class CampaignStore:
                     state["villains"][foe["villain"]]["defeats"] += 1
                 state["encounter"] = None
                 _reward(state, 10, 5)
-                collection = _queue_boss_rewards(state, foe, user)
+                _record_chapter_contributors(state, foe["contributors"])
+                collection = _queue_chapter_collectible(state, "combat", foe["contributors"])
+                collection += _queue_boss_rewards(state, foe, user)
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
                 damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard)
