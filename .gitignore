@@ -101,3 +101,7 @@ config/moderation_warnings.sqlite3*
 
 # Private reminder and Starboard state
 config/durable_events.sqlite3*
+
+# Private API-free server event and character relationship state
+config/local_events.sqlite3*
+config/character_bonds.sqlite3*

@@ -1,0 +1,276 @@
+"""Opt-in local character relationships; no passive chat listener or AI."""
+import logging
+import sqlite3
+
+from discord.ext import commands
+
+from src.character_bonds import (
+    CharacterBonds, PERSONAS, MAX_AFFINITY, DAILY_LIMIT, CREDIT_COOLDOWN, interaction_category,
+)
+from src.custom_emoji import send_character
+from src.persona_responses import ResponsePool
+
+logger = logging.getLogger(__name__)
+PREFIXES = {"grimm": "!", "bloom": "*", "curse": "?"}
+CATEGORY_NAMES = {"banter": "Banter", "care": "Support", "play": "Play", "conversation": "Conversations"}
+STORAGE_ERROR = "Local character progress is unavailable right now. Please try again later."
+
+# Scripted callbacks only. No inference from message text, identifiers, or private data.
+GREETINGS = {
+    "grimm": (
+        ("Another soul at the crypt. You can stay.", "Name's Grimm. Try not to trip over the bones."),
+        ("You're becoming a familiar face around here.", "Ah, our paths cross again. The crypt remembers."),
+        ("You're a solid squadmate. That's a rare compliment.", "You've earned some respect in the crypt."),
+        ("The vault is open to a seasoned squadmate. Don't make it weird.", "You've put in the time. The skull council approves."),
+    ),
+    "bloom": (
+        ("Hi! Welcome to the garden of tiny adventures!", "New squad buddy! Let's make something fun today."),
+        ("Hey, familiar face! It's lovely seeing you again.", "Look who stopped by the flower patch!"),
+        ("You're a wonderful squadmate. High five!", "Your little blossom is growing into a squad legend."),
+        ("A garden veteran! Let's celebrate all those little adventures.", "Look at that blooming squad record. Nicely done!"),
+    ),
+    "curse": (
+        ("A new visitor. State your sushi intentions.", "You again? Wait, technically you're new."),
+        ("I recognize that particular brand of chaos.", "Oh, it's the regular from the tuna counter."),
+        ("You've earned honorary cat-squad privileges. Strictly imaginary ones.", "The council of cats begrudgingly approves."),
+        ("A veteran of this nonsense. Impressive endurance.", "You're officially elite at surviving feline commentary."),
+    ),
+}
+
+MEMORY_LINES = {
+    "grimm": {
+        "banter": ("Gloomy banter leads your profile. A respectable choice.", "The gloomy lines are your top credited category."),
+        "care": ("The squad's protective side leads your profile. Good judgment.", "Support leads your profile. The squad's got each other's backs."),
+        "play": ("The spooky antics lead your profile. The bones approve.", "More crypt theatrics? The scythe could use some exercise."),
+        "conversation": ("Conversation leads your profile.", "Quiet talks are a nice change from the usual chaos."),
+    },
+    "bloom": {
+        "banter": ("Silly banter is your top credited category!", "Bubbly chatter is leading your profile!"),
+        "care": ("Kindness is your leading garden activity!", "The warm-and-fuzzy category is leading your profile!"),
+        "play": ("Little games and sparkles lead your profile!", "Play is your leading garden activity. Let's keep it fun!"),
+        "conversation": ("Conversation is leading your profile!", "These little conversation moments are lovely."),
+    },
+    "curse": {
+        "banter": ("Sass is your leading profile category. Interesting.", "Cat commentary leads your credited categories."),
+        "care": ("A suspiciously wholesome record. How unusual.", "Kindness? Fine. The cat council will consider it."),
+        "play": ("Tiny chaos routines lead your record. Fair.", "Paw theatrics lead your profile."),
+        "conversation": ("Conversation leads your record. Counted as points, not words.",
+                         "Conversation is your top category. Fine. Sushi first, conversation second."),
+    },
+}
+
+
+def _tier_index(affinity):
+    if affinity >= 35:
+        return 3
+    if affinity >= 15:
+        return 2
+    if affinity >= 5:
+        return 1
+    return 0
+
+
+class CharacterBondCog(commands.Cog):
+    """Local and explicit player-character progression, per server and per persona."""
+
+    def __init__(self, bot, store=None):
+        self.bot = bot
+        self.persona = getattr(bot, "squad_persona", "")
+        self._store = store
+        # Shared script shuffle bags retain no Discord member identifiers.
+        self.responses = ResponsePool(max_pools=32)
+
+    @property
+    def store(self):
+        if self._store is None:
+            self._store = CharacterBonds()
+        return self._store
+
+    @property
+    def prefix(self):
+        return PREFIXES.get(self.persona, "!")
+
+    def _identity(self, ctx):
+        guild, author = getattr(ctx, "guild", None), getattr(ctx, "author", None)
+        if self.persona not in PERSONAS or guild is None or author is None or getattr(author, "bot", False):
+            return None
+        return guild.id, author.id, self.persona
+
+    async def _say(self, ctx, line):
+        await send_character(ctx, self.persona, line)
+
+    def _intro(self):
+        return (
+            f"**{self.persona.title()} bond** (optional local game progress)\n"
+            f"`{self.prefix}bond join` — explicitly enable this character's progress in this server.\n"
+            f"`{self.prefix}bond talk` — a short scripted conversation.\n"
+            f"`{self.prefix}bond status` / `{self.prefix}bond achievements` — your own progress.\n"
+            f"`{self.prefix}bond leave` — opt out and delete this character's progress in this server.\n"
+            f"`{self.prefix}bond privacy` — what is stored. "
+            "Replies are visible in the channel where you run these commands."
+        )
+
+    def _privacy(self):
+        return (
+            "Bond is disabled until you join, separately for each character and server. "
+            "It saves only server/member/character IDs, affinity and category counts, "
+            "UTC daily reward count, and last credit/conversation times. No raw messages, "
+            "command arguments, passive chat monitoring, external API, unsolicited messages, or public leaderboard. "
+            f"Only specified direct personality commands and bond talks can earn one point every {CREDIT_COOLDOWN // 60} minutes, "
+            f"up to {DAILY_LIMIT} points per UTC day and {MAX_AFFINITY} total. "
+            f"Use `{self.prefix}bond leave` to delete your saved profile for this character/server. "
+            "Profiles are also removed when Discord reports that you or this bot left the server."
+        )
+
+    async def _failed(self, ctx):
+        logger.warning("Character bond store unavailable; no message text retained.")
+        await ctx.send(STORAGE_ERROR)
+
+    @commands.group(name="bond", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.cooldown(1, 3, commands.BucketType.member)
+    async def bond(self, ctx):
+        """Show the opt-in, API-free character relationship commands."""
+        if self._identity(ctx) is not None:
+            await self._say(ctx, self._intro())
+
+    @bond.command(name="privacy")
+    @commands.cooldown(1, 3, commands.BucketType.member)
+    async def privacy(self, ctx):
+        """Explain precisely what relationship progress stores."""
+        if self._identity(ctx) is not None:
+            await ctx.send(self._privacy())
+
+    @bond.command(name="join")
+    @commands.cooldown(1, 5, commands.BucketType.member)
+    async def join(self, ctx):
+        """Explicitly opt in for this character in this server."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        try:
+            created = self.store.join(*identity)
+        except (sqlite3.Error, OSError):
+            await self._failed(ctx)
+            return
+        if created:
+            await self._say(ctx, f"You're opted in with {self.persona.title()}! Progress starts at zero.\n{self._privacy()}")
+        else:
+            await self._say(ctx, "You're already opted in here. Your progress is unchanged.")
+
+    @bond.command(name="leave")
+    @commands.cooldown(1, 5, commands.BucketType.member)
+    async def leave(self, ctx):
+        """Opt out and delete your own profile for this character and server."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        try:
+            removed = self.store.leave(*identity)
+        except (sqlite3.Error, OSError):
+            await self._failed(ctx)
+            return
+        await ctx.send("Opted out. Your saved character progress for this server was deleted." if removed
+                       else "You weren't opted in here. No saved profile exists.")
+
+    @bond.command(name="status")
+    @commands.cooldown(1, 3, commands.BucketType.member)
+    async def status(self, ctx):
+        """Show only your own affinity and credited activity categories."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        try:
+            profile = self.store.get(*identity)
+        except (sqlite3.Error, OSError):
+            await self._failed(ctx)
+            return
+        if profile is None:
+            await ctx.send(f"Not opted in. Use `{self.prefix}bond join` if you'd like to start.")
+            return
+        categories = " · ".join(f"{CATEGORY_NAMES[key]}: {value}" for key, value in profile.counters.items())
+        await self._say(ctx, f"**{self.persona.title()} bond: {profile.tier}** — {profile.affinity}/{MAX_AFFINITY} affinity\n{categories}")
+
+    @bond.command(name="achievements", aliases=["badges"])
+    @commands.cooldown(1, 3, commands.BucketType.member)
+    async def achievements(self, ctx):
+        """Show your own earned character badges."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        try:
+            profile = self.store.get(*identity)
+        except (sqlite3.Error, OSError):
+            await self._failed(ctx)
+            return
+        if profile is None:
+            await ctx.send(f"Not opted in. Use `{self.prefix}bond join` if you'd like to start.")
+            return
+        badges = ", ".join(profile.achievements) or "No badges earned yet."
+        await self._say(ctx, f"**{self.persona.title()} achievements:** {badges}")
+
+    @bond.command(name="talk")
+    @commands.cooldown(1, 5, commands.BucketType.member)
+    async def talk(self, ctx):
+        """Enjoy a personalized scripted reply; durable one-minute cooldown."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        try:
+            result = self.store.talk(*identity)
+        except (sqlite3.Error, OSError):
+            await self._failed(ctx)
+            return
+        if result.status == "not_joined":
+            await ctx.send(f"Not opted in. Use `{self.prefix}bond join` to enable local character progress.")
+            return
+        if result.status == "cooldown":
+            await ctx.send(f"Try another bond talk in {result.wait_seconds} second(s). No progress was lost.")
+            return
+        profile = result.profile
+        tier = _tier_index(profile.affinity)
+        line = self.responses.choose((self.persona, tier), GREETINGS[self.persona][tier])
+        favorite = profile.favorite
+        if favorite is not None:
+            # The category is a fixed counter label, not the member's message.
+            line += " " + self.responses.choose((self.persona, favorite), MEMORY_LINES[self.persona][favorite])
+        if result.credited:
+            line += f" (+1 affinity: {profile.affinity}/{MAX_AFFINITY})"
+        await self._say(ctx, line)
+
+    @commands.Cog.listener()
+    async def on_command_completion(self, ctx):
+        """Count successful allowlisted commands, silently and only after opt-in."""
+        identity = self._identity(ctx)
+        if identity is None:
+            return
+        command = getattr(ctx, "command", None)
+        category = interaction_category(self.persona, getattr(command, "qualified_name", ""))
+        if category is None:
+            return
+        try:
+            self.store.credit(*identity, category)
+        except (sqlite3.Error, OSError):
+            logger.warning("Character bond credit skipped; local storage unavailable.")
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member):
+        """Delete existing profile when Discord reports a real server departure."""
+        if self.persona in PERSONAS and not member.bot:
+            try:
+                self.store.leave(member.guild.id, member.id, self.persona)
+            except (sqlite3.Error, OSError):
+                logger.warning("Could not remove departed member's local bond profile.")
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild):
+        """Delete this character's local profiles when it is removed from a server."""
+        if self.persona in PERSONAS:
+            try:
+                self.store.leave_guild(guild.id, self.persona)
+            except (sqlite3.Error, OSError):
+                logger.warning("Could not remove departed server's local bond profiles.")
+
+
+async def setup(bot):
+    await bot.add_cog(CharacterBondCog(bot))

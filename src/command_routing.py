@@ -16,11 +16,12 @@ GOON_COGS = ('admin_cog', 'ai_usage_cog', 'audit_cog', 'health_cog', 'logging_co
              'moderation_cog', 'permissions_cog', 'reaction_roles_cog', 'role_management_cog', 'server_setup_cog')
 PERSONA_COGS = {
     'grimm': ('grimm_cog', 'grimm_extra_cog', 'fun_cog', 'judge_cog', 'image_cog', 'trivia_cog',
-              'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog'),
+              'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog',
+              'collection_cog', 'character_bond_cog', 'local_events_cog'),
     'bloom': ('bloom_cog', 'judge_cog', 'announcement_cog', 'music_cog', 'dj_cog', 'polls_cog', 'reminder_cog', 'starboard_cog',
-              'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog'),
+              'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog', 'character_bond_cog'),
     'curse': ('curse_cog', 'judge_cog', 'cyberpunk_campaign_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog',
-              'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog'),
+              'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog', 'character_bond_cog'),
 }
 
 
