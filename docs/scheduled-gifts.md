@@ -62,3 +62,14 @@ expiry. Both ownership checks and the exchange occur in one transaction; there
 is no server currency, auto-transfer, or wagering.
 
 Neon Goon City milestone trophies appear under the `cyber` collection filter.
+
+## Owner-authored gifts
+
+Only the Discord server owner can award a new custom gift, even if other users
+hold administrator permissions. From private Bot Logs, run
+`~giftgrant @member rare Silver Moon Token` (choose common, rare or legendary).
+The item is awarded directly to that member's inventory under the `owner`
+collection filter. Each command grants one item at most; no roles or schedules
+change, and Goon acknowledges the award only in Bot Logs. The audit stores numeric
+actor/recipient/message identifiers, not the gift name. The owner can also grant
+an item to themselves intentionally. These items are cosmetic, not campaign gear.

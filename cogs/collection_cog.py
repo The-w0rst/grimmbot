@@ -31,7 +31,7 @@ class CollectionCog(commands.Cog):
             return
         persona = persona.casefold()
         if persona not in ("all", *COLLECTION_SOURCES) or page < 1:
-            await ctx.send("Choose all, grimm, bloom, curse or cyber, followed by a positive page number.")
+            await ctx.send("Choose all, grimm, bloom, curse, cyber or owner, followed by a positive page number.")
             return
         if ctx.guild is None:
             await ctx.send("View your collection in a server.")

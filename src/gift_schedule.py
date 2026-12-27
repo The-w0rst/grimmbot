@@ -23,7 +23,7 @@ from src.server_layout import public_announcement_channel
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "gift_schedule.sqlite3"
 DAY = 24 * 60 * 60
 PERSONAS = ("grimm", "bloom", "curse")
-COLLECTION_SOURCES = (*PERSONAS, "cyber")
+COLLECTION_SOURCES = (*PERSONAS, "cyber", "owner")
 RARITIES = ("common", "rare", "legendary")
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,20 @@ class GiftSchedule:
                 VALUES (?,?,0,?,?,?,?,?,1)
             """, (guild_id, event, member_id, secrets.token_hex(8), "cyber", item, rarity))
             return True
+
+    def grant_owner(self, guild_id, member_id, grant_id, item, rarity="rare"):
+        """Grant one owner-authored collectible per authorized Discord command."""
+        if not grant_id or not item.strip() or len(item) > 65 or not item.isprintable() or rarity not in RARITIES:
+            raise ValueError("Invalid owner gift")
+        event = "owner-gift:" + hashlib.sha256(str(grant_id).encode("utf-8")).hexdigest()
+        with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            return con.execute("""
+                INSERT INTO gift_collection
+                    (guild_id, event, occurrence, member_id, gift_id, persona, item, rarity, positive)
+                VALUES (?,?,0,?,?,?,?,?,1)
+                ON CONFLICT(guild_id, event, occurrence) DO NOTHING
+            """, (guild_id, event, member_id, secrets.token_hex(8), "owner", item, rarity)).rowcount == 1
 
     def offer_trade(self, guild_id, maker, taker, offered, requested, now=None):
         """Create a private, expiring offer without transferring either item."""

@@ -60,6 +60,8 @@ def _restriction(check):
     name = getattr(check, "__qualname__", "").split(".<locals>")[0]
     if name in {"guild_only", "dm_only", "bot_has_permissions", "bot_has_guild_permissions", "bot_has_role", "bot_has_any_role"}:
         return None
+    if name == "server_owner_only":
+        return "server owner only"
     if name == "is_owner":
         return "bot owner only"
     if name in {"has_permissions", "has_guild_permissions"}:

@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PREFIX_PERSONA = {'!': 'grimm', '*': 'bloom', '?': 'curse'}
 COMMAND_PREFIXES = ('!', '*', '?', '~')
 GOON_COGS = ('admin_cog', 'ai_usage_cog', 'audit_cog', 'health_cog', 'logging_cog',
-             'moderation_cog', 'permissions_cog', 'reaction_roles_cog', 'role_management_cog', 'server_setup_cog')
+             'moderation_cog', 'permissions_cog', 'reaction_roles_cog', 'role_management_cog', 'server_setup_cog',
+             'owner_gift_cog')
 PERSONA_COGS = {
     'grimm': ('grimm_cog', 'grimm_extra_cog', 'fun_cog', 'judge_cog', 'image_cog', 'trivia_cog',
               'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog',
