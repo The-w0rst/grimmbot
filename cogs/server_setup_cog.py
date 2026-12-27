@@ -2,12 +2,14 @@
 import asyncio
 from dataclasses import dataclass
 import secrets
+import sqlite3
 import time
 
 import discord
 from discord.ext import commands
 
 from src import server_layout
+from src.onboarding_picker import PickerError, PickerPlan, PickerService
 
 COG_VERSION = "1.0"
 
@@ -21,13 +23,42 @@ class Preview:
     name: str | None
     template: dict
     plan: list
+    picker_plan: PickerPlan | None = None
+
+
+async def send_lines(ctx, lines):
+    """Send complete preview/confirmation/result lines within Discord's limit."""
+    chunk = ""
+    for line in lines:
+        for part in (line[i:i + 1800] for i in range(0, max(len(line), 1), 1800)):
+            if chunk and len(chunk) + len(part) + 1 > 1900:
+                await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+                chunk = ""
+            chunk += ("\n" if chunk else "") + part
+    if chunk:
+        await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
 
 
 class ServerSetupCog(commands.Cog):
-    def __init__(self, bot):
+    def __init__(self, bot, picker=None):
         self.bot = bot
         self.pending = {}
         self.locks = {}
+        self.picker = picker if picker is not None else PickerService(bot)
+
+    async def cog_load(self):
+        await self.picker.restore()
+
+    async def cog_unload(self):
+        self.picker.stop()
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload):
+        await self.picker.forget_messages(payload.guild_id, payload.channel_id, {payload.message_id})
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload):
+        await self.picker.forget_messages(payload.guild_id, payload.channel_id, payload.message_ids)
 
     @commands.group(name="setupserver", invoke_without_command=True)
     @commands.guild_only()
@@ -49,17 +80,20 @@ class ServerSetupCog(commands.Cog):
             template = server_layout.read_template()
             plan = server_layout.plan_layout(ctx.guild, template, mode, name)
             missing = server_layout.missing_permissions(ctx.guild, plan)
-        except (ValueError, OSError, KeyError) as exc:
+            picker_plan = await self.picker.plan(ctx.guild, template, mode)
+        except (ValueError, OSError, KeyError, PickerError, sqlite3.Error) as exc:
             await ctx.send(f"Setup preview failed: {exc}")
             return
         token = secrets.token_hex(4)
         self.pending[ctx.guild.id] = Preview(
-            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan
+            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan, picker_plan
         )
         lines = [f"**Server setup preview ({mode}):**"]
         lines.extend(f"• {step.display()}" for step in plan)
         if not plan:
-            lines.append("No changes needed; applying will save the channel mapping.")
+            lines.append("No layout changes needed; applying will save the channel mapping.")
+        if picker_plan is not None:
+            lines.append(picker_plan.display())
         if mode in server_layout.MANAGED_MODES:
             lines.extend([
                 "Managed mode replaces overrides only on listed template channels and moves them as shown.",
@@ -75,14 +109,7 @@ class ServerSetupCog(commands.Cog):
         if missing:
             lines.append("Missing bot permissions: " + ", ".join(missing))
         lines.append(f"To apply this exact preview within five minutes: `{ctx.prefix}setupserver apply {token}`")
-        chunk = ""
-        for line in lines:
-            if len(chunk) + len(line) + 1 > 1900:
-                await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
-                chunk = ""
-            chunk += ("\n" if chunk else "") + line
-        if chunk:
-            await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+        await send_lines(ctx, lines)
 
     @setup_server.command(name="apply")
     @commands.guild_only()
@@ -103,7 +130,8 @@ class ServerSetupCog(commands.Cog):
             try:
                 template = server_layout.read_template()
                 current = server_layout.plan_layout(ctx.guild, template, preview.mode, preview.name)
-                if template != preview.template or current != preview.plan:
+                picker_plan = await self.picker.plan(ctx.guild, template, preview.mode)
+                if template != preview.template or current != preview.plan or picker_plan != preview.picker_plan:
                     await ctx.send("The server or template changed. Preview again before applying.")
                     return
                 missing = server_layout.missing_permissions(ctx.guild, current)
@@ -115,15 +143,18 @@ class ServerSetupCog(commands.Cog):
                 created = await server_layout.apply_layout(
                     ctx.guild, current, f"Server setup approved by {ctx.author.id}", completed
                 )
-                server_layout.save_state(
-                    ctx.guild.id, server_layout.capture_layout(ctx.guild, template, created)
-                )
-            except (discord.HTTPException, ValueError, OSError, KeyError) as exc:
-                summary = "\n".join(completed) or "No changes applied."
-                await ctx.send(f"Setup stopped: {exc}\nCompleted actions:\n{summary}\nPreview again to continue.")
+                layout = server_layout.capture_layout(ctx.guild, template, created)
+                server_layout.save_state(ctx.guild.id, layout)
+            except (discord.HTTPException, ValueError, OSError, KeyError, PickerError, sqlite3.Error) as exc:
+                await send_lines(ctx, [f"Setup stopped: {exc}", "Completed actions:",
+                                       *(completed or ["No changes applied."]), "Preview again to continue."])
                 return
-            summary = "\n".join(completed) or "Everything already exists."
-            await ctx.send(f"Setup complete.\n{summary}", allowed_mentions=discord.AllowedMentions.none())
+            if picker_plan is not None:
+                try:
+                    completed.append(await self.picker.ensure(ctx.guild, layout))
+                except PickerError as exc:
+                    completed.append(f"Welcome role menu not configured: {exc} Preview again to continue.")
+            await send_lines(ctx, ["Setup complete:", *(completed or ["Everything already exists."])])
 
 
 async def setup(bot):

@@ -8,7 +8,9 @@ import pytest
 from discord.ext import tasks
 
 from cogs.curse_cog import CurseCog
-from src.nickname_effects import DURATION, NicknameEffects, NicknameLedger
+from src.cosmetic_roles import COSMETIC_ROLES, COSMETIC_ROLE_NAMES, cosmetic_role
+from src.nickname_effects import (BLOOM_NICKNAMES, CURSE_NAMES, DURATION,
+                                  GRIMM_NICKNAMES, NicknameEffects, NicknameLedger)
 from src.persona_responses import ResponsePool
 
 
@@ -41,7 +43,7 @@ def context(guild_id=1, nick=None, owner=False, cursed_role=False):
     guild.members = [member]
     guild.fetch_member = AsyncMock(return_value=member)
     guild.get_member = lambda identifier: member if identifier == member.id else None
-    guild.get_role = lambda identifier: role if identifier == role.id else None
+    guild.get_role = lambda identifier: next((item for item in guild.roles if item.id == identifier), None)
 
     async def edit(**kwargs):
         member.nick = kwargs["nick"]
@@ -185,6 +187,7 @@ async def test_pet_role_cleanup_only_owns_roles_actually_added(tmp_path, monkeyp
     monkeypatch.setattr(curse_cog.random, "random", lambda: .99)
     cog = CurseCog(NS(user=NS(id=98)))
     cog.nicknames = service(tmp_path)
+    cog.responses.choose = lambda key, values: "Fancy Fangs"
     await CurseCog.pet.callback(cog, ctx)
     record = cog.nicknames.ledger.get(ctx.guild.id, member.id)
     assert record["persona"] == "curse"
@@ -245,3 +248,121 @@ async def test_pet_fake_shadowban_is_explicitly_cosmetic(tmp_path, monkeypatch):
     member.edit.assert_not_awaited()
     member.add_roles.assert_not_awaited()
     assert cog.nicknames.ledger.get(ctx.guild.id, member.id) is None
+
+
+def provision_cosmetics(guild):
+    for i, name in enumerate(name for palette in COSMETIC_ROLES.values() for name in palette):
+        if not any(role.name == name for role in guild.roles):
+            guild.roles.append(Role(100 + i, name, 1))
+
+
+@pytest.mark.parametrize("persona,labels", [
+    ("curse", CURSE_NAMES), ("grimm", GRIMM_NICKNAMES), ("bloom", BLOOM_NICKNAMES),
+])
+def test_every_palette_is_reachable_and_reserved(persona, labels):
+    from cogs.reaction_roles_cog import PROTECTED_NAMES
+    assert len(COSMETIC_ROLE_NAMES) == 30
+    assert COSMETIC_ROLE_NAMES <= PROTECTED_NAMES
+    assert {cosmetic_role(persona, label) for label in labels} == set(COSMETIC_ROLES[persona])
+    assert not {"grimm's shield", "bloom's blessing"} & COSMETIC_ROLE_NAMES
+
+
+@pytest.mark.asyncio
+async def test_all_persona_commands_grant_matching_role_and_undo(tmp_path):
+    from cogs.grimm_cog import GrimmCog
+    from cogs.bloom_cog import BloomCog
+
+    ctx, member, _ = context()
+    provision_cosmetics(ctx.guild)
+    for persona, cog_type, action, undo, label, expected in [
+        ("grimm", GrimmCog, "nickname", "unnickname", "Gloomy goon", "Gloom Club"),
+        ("bloom", BloomCog, "nickname", "unnickname", "Sunshine Sprout", "Bloom's Sunshine"),
+        ("curse", CurseCog, "curse_me", "uncurse_me", "Tuna Troublemaker", "Sushi Thief"),
+    ]:
+        cog = cog_type.__new__(cog_type)
+        cog.nicknames = service(tmp_path)
+        cog.responses = NS(choose=lambda *a: label)
+        cog.admin_curses = CURSE_NAMES
+        await getattr(cog, action).callback(cog, ctx)
+        assert member.nick.startswith(label)
+        assert [role.name for role in member.roles] == [expected]
+        assert expected in ctx.send.call_args.args[0]
+        assert cog.nicknames.ledger.get(1, member.id)["role_id"] == str(member.roles[0].id)
+        await getattr(cog, undo).callback(cog, ctx)
+        assert member.nick is None and not member.roles
+
+
+@pytest.mark.asyncio
+async def test_reroll_removes_only_owned_role_and_expires_after_restart(tmp_path, monkeypatch):
+    from src import nickname_effects
+
+    now = [1000.0]
+    monkeypatch.setattr(nickname_effects.time, "time", lambda: now[0])
+    ctx, member, existing = context(cursed_role=True)
+    provision_cosmetics(ctx.guild)
+    effects = service(tmp_path)
+    for label, expected in [("Tuna Troublemaker", "Sushi Thief"), ("Glitter Magnet", "Chaos Magnet")]:
+        await effects.apply(ctx.guild, member, member, "curse", label)
+        assert {role.name for role in member.roles} == {existing.name, expected}
+    assert "Curse" in await effects.apply(ctx.guild, member, member, "bloom", "Sweet Pea")
+    assert member.nick.startswith("Glitter Magnet")
+    now[0] += DURATION + 1
+    await service(tmp_path).expire_due(NS(get_guild=lambda _: ctx.guild))
+    assert member.nick is None and member.roles == [existing]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsafe", ["missing", "duplicate", "permissions", "overwrite", "hierarchy", "member_hierarchy"])
+async def test_bad_role_never_blocks_confirmed_nickname_or_grants_access(tmp_path, unsafe):
+    ctx, member, _ = context()
+    role = Role(100, "Gloom Club")
+    if unsafe != "missing":
+        ctx.guild.roles.append(role)
+    if unsafe == "duplicate":
+        ctx.guild.roles.append(Role(101, role.name))
+    if unsafe == "permissions":
+        role.permissions = discord.Permissions(send_messages=True)
+    if unsafe == "overwrite":
+        ctx.guild.channels = [NS(overwrites_for=lambda r: discord.PermissionOverwrite(view_channel=True))]
+    if unsafe == "hierarchy":
+        role.position = 99
+    if unsafe == "member_hierarchy":
+        role.position = 3
+    effects = service(tmp_path)
+    result = await effects.apply(ctx.guild, member, member, "grimm", "Gloomy goon")
+    assert member.nick.startswith("Gloomy goon")
+    assert "No cosmetic role change was confirmed" in result
+    member.add_roles.assert_not_awaited()
+    assert effects.ledger.get(1, member.id)["role_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_failed_role_grant_never_claims_definitely_rejected_role(tmp_path):
+    ctx, member, _ = context()
+    provision_cosmetics(ctx.guild)
+    member.add_roles.side_effect = discord.Forbidden(NS(status=403, reason="Forbidden"), "denied")
+    effects = service(tmp_path)
+    result = await effects.apply(ctx.guild, member, member, "grimm", "Gloomy goon")
+    assert "No cosmetic role change was confirmed" in result
+    assert effects.ledger.get(1, member.id)["role_id"] is None
+    await effects.clear(ctx.guild, member, member, "grimm")
+    member.remove_roles.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reroll_never_stacks_when_previous_role_cannot_be_removed(tmp_path):
+    ctx, member, _ = context()
+    provision_cosmetics(ctx.guild)
+    effects = service(tmp_path)
+    await effects.apply(ctx.guild, member, member, "curse", "Tuna Troublemaker")
+    old = member.roles[0]
+    assert old.name == "Sushi Thief"
+    # A staff member changed its permissions since assignment. Do not remove
+    # the now-unsafe role or grant a second temporary role over the old record.
+    old.permissions = discord.Permissions(manage_roles=True)
+    await effects.apply(ctx.guild, member, member, "curse", "Glitter Magnet")
+    assert member.roles == [old]
+    assert effects.ledger.get(1, member.id)["role_id"] == str(old.id)
+    old.permissions = discord.Permissions.none()
+    await effects.clear(ctx.guild, member, member, "curse")
+    assert not member.roles and member.nick is None

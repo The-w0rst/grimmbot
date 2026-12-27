@@ -12,6 +12,7 @@ import uuid
 
 import discord
 
+from src.cosmetic_roles import cosmetic_role
 from src.role_safety import safe_fun_role, target_allowed
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -327,7 +328,11 @@ class NicknameEffects:
         return self._ledger
 
     async def apply(self, guild, actor, member, persona, label, *, grant_cursed_role=False):
-        """Record undo intent first. Never stack or steal another character's effect."""
+        """Record undo intent first. Never stack or steal another character's effect.
+
+        grant_cursed_role is retained for older callers; every confirmed nickname
+        now attempts its matching cosmetic role, including pet and manual curses.
+        """
         if not target_authorized(guild, actor, member):
             return "That target is outside your moderation hierarchy; only self or an authorized administrator can apply an effect."
         lease, conflict = self.ledger.claim(guild.id, member.id, persona)
@@ -368,11 +373,15 @@ class NicknameEffects:
                     record["owned_nicks"] = [nickname]
                     confirmed = True
                     self.ledger.save(lease, record)
-            if grant_cursed_role and confirmed:
-                await self._grant_cursed_role(guild, member, lease, record)
+            role_name = None
+            if confirmed:
+                role_name = await self._sync_cosmetic_role(guild, member, lease, record)
             undo = {"grimm": "!unnickname", "bloom": "*unnickname", "curse": "?uncurse_me"}[persona]
             if confirmed:
-                return f"{persona.title()} gives **{base}** the nickname **{nickname}** for 24 hours! Use `{undo}` to undo."
+                role_note = (f" Your cosmetic role is **{role_name}**."
+                             if role_name else " No cosmetic role change was confirmed.")
+                return (f"{persona.title()} gives **{base}** the nickname **{nickname}** for 24 hours!"
+                        f"{role_note} Use `{undo}` to undo.")
             if nickname is None:
                 return (f"Curse rolls **{label}** for {base}! Your nickname stays unchanged (Discord hierarchy or permissions). "
                         f"This banter-only curse expires in 24 hours; use `{undo}` to remove it.")
@@ -383,29 +392,42 @@ class NicknameEffects:
         finally:
             self.ledger.finish(lease, record)
 
-    async def _grant_cursed_role(self, guild, member, lease, record):
-        """Track only a role that this effect added. Never claim a pre-existing role."""
-        if not guild.me.guild_permissions.manage_roles or not can_manage_member(guild, member):
-            return
-        try:
-            role = discord.utils.get(guild.roles, name="Cursed")
-            if role is None:
-                role = await _request(guild.create_role(name="Cursed", colour=discord.Colour.purple(),
-                                                        permissions=discord.Permissions.none(),
-                                                        reason="Cosmetic CurseBot role"))
-            if not safely_cosmetic_role(guild, role):
-                return
-            if role in member.roles:
-                return
-            if record["role_id"] is not None and record["role_id"] != str(role.id):
-                # The original bot-owned role has not yet been cleaned up.
-                return
-            record["role_id"] = str(role.id)
+    async def _sync_cosmetic_role(self, guild, member, lease, record):
+        """Keep one bot-owned cosmetic role synchronized with a confirmed nickname."""
+        name = cosmetic_role(record["persona"], record["label"])
+        matches = [role for role in guild.roles if role.name.casefold() == name.casefold()]
+        # Provision through managed server setup, not concurrent gameplay workers.
+        # Missing/ambiguous roles or unsafe manual settings must not block nicknames.
+        role = matches[0] if len(matches) == 1 else None
+        # Even a zero-permission role can alter moderation hierarchy if it is
+        # higher than the member's existing role. Only grant below that role.
+        safe = bool(role and can_manage_member(guild, member) and safely_cosmetic_role(guild, role)
+                    and (role in member.roles or role < member.top_role))
+        old_id = record["role_id"]
+        if old_id is not None and (not safe or old_id != str(role.id)):
+            if not await self._clear_role(guild, member, record):
+                return None
             self.ledger.save(lease, record)
-            await _request(member.add_roles(role, reason="Temporary cosmetic CurseBot role"))
+        if not safe:
+            return None
+        if role in member.roles:
+            # Do not claim roles assigned independently or before this effect.
+            return role.name if record["role_id"] == str(role.id) else None
+        record["role_id"] = str(role.id)
+        self.ledger.save(lease, record)
+        try:
+            await _request(member.add_roles(role, reason="Temporary persona cosmetic role"))
+        except (discord.Forbidden, discord.NotFound):
+            # A definite rejection did not grant a role; never claim it.
+            record["role_id"] = None
+            self.ledger.save(lease, record)
+            return None
         except (discord.HTTPException, asyncio.TimeoutError):
-            # Preserve undo intent: an ambiguous response may have applied the role.
-            logger.warning("Cosmetic Cursed role could not be confirmed.")
+            # Ambiguous delivery may have applied the role. Preserve recovery
+            # information, but do not announce an unconfirmed grant.
+            logger.warning("Temporary cosmetic role could not be confirmed.")
+            return None
+        return role.name
 
     async def clear(self, guild, actor, member, persona, *, expired=False):
         if not expired and not target_authorized(guild, actor, member):
@@ -457,7 +479,7 @@ class NicknameEffects:
         if not can_manage_member(guild, member) or not safely_cosmetic_role(guild, role):
             return False
         try:
-            await _request(member.remove_roles(role, reason="Expire or undo cosmetic CurseBot role"))
+            await _request(member.remove_roles(role, reason="Expire or undo temporary persona cosmetic role"))
         except (discord.HTTPException, asyncio.TimeoutError):
             return False
         record["role_id"] = None

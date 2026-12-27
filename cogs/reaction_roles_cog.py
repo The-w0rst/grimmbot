@@ -9,6 +9,7 @@ from discord.ext import commands
 
 from src.activity_logger import audit_action, audit_note
 from src.command_routing import admin_context
+from src.cosmetic_roles import COSMETIC_ROLE_NAMES
 from src.reaction_role_store import Binding, ReactionRoleStore
 from src.role_safety import SENSITIVE_ROLE_FLAGS, role_allowed, privileged
 from src.server_layout import configured_text_channel
@@ -19,10 +20,10 @@ logger = logging.getLogger(__name__)
 
 # Member gates and bot-awarded roles are not opt-in labels.
 PROTECTED_NAMES = {
-    "neon champion",
+    "neon champion", "goons", "goonets",
     "member", "staff", "royalty", "server booster", "grimm's shield",
-    "bloom's blessing", "cursed",
-}
+    "bloom's blessing",
+} | COSMETIC_ROLE_NAMES
 SENSITIVE_FLAGS = set(SENSITIVE_ROLE_FLAGS) | {
     "manage_nicknames", "mute_members", "deafen_members", "move_members",
     "create_events", "create_guild_expressions", "manage_emojis_and_stickers",

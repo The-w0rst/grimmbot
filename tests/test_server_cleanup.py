@@ -1,0 +1,261 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+import sqlite3
+
+import discord
+import pytest
+
+from cogs import server_cleanup_cog as mod
+from src.campaign import CampaignStore
+
+NOW = datetime(2026, 12, 27, 10, tzinfo=timezone.utc)
+
+
+def http_error(status=403):
+    response = NS(status=status, reason="test")
+    return discord.NotFound(response, "missing") if status == 404 else discord.HTTPException(response, "denied")
+
+
+class Channel:
+    def __init__(self, guild, id_, name, allowed=True, kind=discord.ChannelType.text):
+        self.guild, self.id, self.name, self.type = guild, id_, name, kind
+        self.allowed = allowed
+        self.messages = {}
+        self.bulk = []
+        self.deleted = []
+        self.history_calls = 0
+        self.bulk_fail = False
+
+    def permissions_for(self, member):
+        return NS(view_channel=self.allowed, read_message_history=self.allowed, manage_messages=self.allowed)
+
+    def add(self, index, *, age=1, pinned=False, kind=discord.MessageType.default, thread=False):
+        mid = discord.utils.time_snowflake(NOW - timedelta(days=age)) + index
+        message = NS(id=mid, channel=self, pinned=pinned, type=kind, edited_at=None,
+                     flags=NS(has_thread=thread, crossposted=False, is_crossposted=False))
+
+        async def delete():
+            self.deleted.append(mid)
+            self.messages.pop(mid)
+
+        message.delete = AsyncMock(side_effect=delete)
+        self.messages[mid] = message
+        return message
+
+    async def history(self, *, limit, before):
+        self.history_calls += 1
+        for message in sorted(self.messages.values(), key=lambda m: m.id, reverse=True)[:limit]:
+            if message.id < before.id:
+                yield message
+
+    async def fetch_message(self, id_):
+        if id_ not in self.messages:
+            raise http_error(404)
+        return self.messages[id_]
+
+    async def delete_messages(self, messages):
+        if self.bulk_fail:
+            raise http_error()
+        assert len(messages) <= 100
+        assert all(NOW - discord.utils.snowflake_time(msg.id) < timedelta(days=14) for msg in messages)
+        self.bulk.append(tuple(msg.id for msg in messages))
+        for msg in messages:
+            self.deleted.append(msg.id)
+            self.messages.pop(msg.id)
+
+
+@pytest.fixture
+def fixture(tmp_path, monkeypatch):
+    g = NS(id=1, owner_id=99, me=NS(id=77), text_channels=[])
+    logs, welcome, chat, blocked, news = (
+        Channel(g, 10, "renamed-logs"), Channel(g, 11, "renamed-welcome"), Channel(g, 12, "chat"),
+        Channel(g, 13, "blocked", False), Channel(g, 14, "news", kind=discord.ChannelType.news),
+    )
+    g.text_channels = [logs, welcome, chat, blocked, news]
+    g.system_channel = welcome
+    g.get_channel = lambda id_: next((c for c in g.text_channels if c.id == id_), None)
+    monkeypatch.setattr(mod, "read_state", lambda: {"1": {"channels": {"bot-logs": 10, "welcome": 11}}})
+    monkeypatch.setattr(mod, "configured_text_channel", lambda guild, key, fallback: (
+        guild.get_channel(10 if key == "bot-logs" else 11)
+    ))
+    monkeypatch.setattr(mod, "private_logs", lambda guild: guild.get_channel(10))
+    audited = []
+    monkeypatch.setattr(mod, "audit_action", lambda event, guild, **kw: audited.append((event, guild, kw)) or True)
+    ctx = NS(guild=g, channel=logs, author=NS(id=99, bot=False), send=AsyncMock())
+    clock = NS(value=100)
+    cog = mod.ServerCleanupCog(NS(), signup_db=tmp_path / "signups.sqlite3", picker_db=tmp_path / "picker.sqlite3",
+                               campaign_db=tmp_path / "campaigns.sqlite3", clock=lambda: clock.value,
+                               utcnow=lambda: NOW)
+    return NS(guild=g, logs=logs, welcome=welcome, chat=chat, blocked=blocked, news=news, ctx=ctx,
+              clock=clock, cog=cog, audited=audited)
+
+
+async def preview(f, mode="text"):
+    await f.cog.preview.callback(f.cog, f.ctx, mode)
+    return f.cog.pending.get(f.guild.id)
+
+
+async def apply(f, code):
+    await f.cog.apply.callback(f.cog, f.ctx, code)
+
+
+def bind_picker(f, message):
+    with sqlite3.connect(f.cog.picker_db) as db:
+        db.execute("CREATE TABLE onboarding_picker(guild_id INTEGER PRIMARY KEY, channel_id INTEGER, message_id INTEGER)")
+        db.execute("INSERT INTO onboarding_picker VALUES (?, ?, ?)", (f.guild.id, message.channel.id, message.id))
+
+
+def bind_signup(f, message):
+    with sqlite3.connect(f.cog.signup_db) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS reaction_roles(guild_id INTEGER, channel_id INTEGER, message_id INTEGER)")
+        db.execute("INSERT INTO reaction_roles VALUES (?, ?, ?)", (f.guild.id, message.channel.id, message.id))
+
+
+@pytest.mark.asyncio
+async def test_exact_preview_keeps_protected_and_new_messages(fixture):
+    f = fixture
+    log = f.logs.add(1)
+    chooser = f.welcome.add(2)
+    greet = f.welcome.add(3)
+    bind_picker(f, chooser)
+    pin = f.chat.add(4, pinned=True)
+    signup = f.chat.add(5)
+    bind_signup(f, signup)
+    young = f.chat.add(6)
+    old = f.chat.add(7, age=20)
+    thread = f.chat.add(8, thread=True)
+    system = f.chat.add(9, kind=discord.MessageType.new_member)
+    denied = f.blocked.add(10)
+    news = f.news.add(11)
+    selection = await preview(f)
+    assert selection is not None
+    selected = {item.id for plan in selection.channels for item in plan.messages}
+    assert selected == {greet.id, young.id, old.id}
+    assert not f.chat.deleted and not f.welcome.deleted and not f.audited
+    assert "Total: 3 messages, including 1 older" in f.ctx.send.call_args.args[0]
+    new = f.chat.add(12, age=0)
+    await apply(f, selection.code)
+    assert set(f.chat.deleted) == {young.id, old.id}
+    assert f.welcome.deleted == [greet.id]
+    assert old.delete.await_count == 1 and young.delete.await_count == 0
+    for item in (log, chooser, pin, signup, thread, system, denied, news, new):
+        assert item.id in item.channel.messages
+    assert f.audited[0][2]["count"] == 3
+    assert all(set(row[2]) == {"actor_id", "count"} for row in f.audited)
+    await apply(f, selection.code)
+    assert "No matching" in f.ctx.send.call_args.args[0] and len(f.chat.deleted) == 2
+
+
+@pytest.mark.asyncio
+async def test_owner_bot_logs_binding_and_expiry(fixture):
+    f = fixture
+    f.chat.add(1)
+    f.ctx.author.id = 123
+    assert await preview(f) is None
+    f.ctx.author.id = 99
+    f.ctx.channel = f.chat
+    assert await preview(f) is None
+    f.ctx.channel = f.logs
+    selection = await preview(f)
+    f.ctx.author.id = 123
+    await apply(f, selection.code)
+    f.ctx.author.id = 99
+    f.ctx.channel = f.chat
+    await apply(f, selection.code)
+    f.ctx.channel = f.logs
+    # Guild ID drift cannot reuse another guild's confirmation.
+    f.guild.id = 2
+    await apply(f, selection.code)
+    f.guild.id = 1
+    assert not f.chat.deleted and f.cog.pending[1] == selection
+    f.clock.value += mod.TTL
+    await apply(f, selection.code)
+    assert not f.chat.deleted and "No matching" in f.ctx.send.call_args.args[0]
+    f.ctx.guild = None
+    await apply(f, selection.code)
+    assert not f.chat.deleted
+
+
+@pytest.mark.asyncio
+async def test_drift_and_missing_picker_fail_closed(fixture):
+    f = fixture
+    greet = f.welcome.add(1)
+    pinned = f.chat.add(2)
+    edited = f.chat.add(3)
+    vanished = f.chat.add(4)
+    newly_signup = f.chat.add(5)
+    recent = f.chat.add(6)
+    selection = await preview(f)
+    assert greet.id not in {row.id for plan in selection.channels for row in plan.messages}
+    pinned.pinned = True
+    edited.edited_at = NOW
+    f.chat.messages.pop(vanished.id)
+    bind_signup(f, newly_signup)
+    await apply(f, selection.code)
+    assert f.chat.deleted == [recent.id]
+    assert "1 deleted, 4 skipped, 0 failed" in f.ctx.send.call_args.args[0]
+    assert greet.id in f.welcome.messages
+
+
+@pytest.mark.asyncio
+async def test_partial_failure_cap_and_permission_change(fixture, monkeypatch):
+    f = fixture
+    monkeypatch.setattr(mod, "PER_CHANNEL", 3)
+    monkeypatch.setattr(mod, "OLD_PER_CHANNEL", 1)
+    for i in range(10):
+        f.chat.add(i)
+    f.blocked.allowed = True
+    f.blocked.add(33, age=20)
+    f.blocked.add(34, age=21)
+    selection = await preview(f)
+    assert sum(len(plan.messages) for plan in selection.channels) == 4
+    assert "more history may remain" in f.ctx.send.call_args.args[0]
+    f.chat.allowed = False
+    await apply(f, selection.code)
+    assert not f.chat.deleted and len(f.blocked.deleted) == 1
+    assert "1 deleted, 3 skipped" in f.ctx.send.call_args.args[0]
+    f.chat.allowed = True
+    f.chat.bulk_fail = True
+    selection = await preview(f)
+    await apply(f, selection.code)
+    assert not f.chat.deleted
+    assert "3 failed" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_campaign_requires_explicit_opt_in_and_stale_snapshot_aborts(fixture):
+    f = fixture
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, 22, 55, "create", "solo", "test")
+    store.apply(2, 22, 66, "create", "solo", "other")
+    f.chat.add(1)
+    selected = await preview(f)
+    assert selected.campaign is None
+    await apply(f, selected.code)
+    assert store.load(1, 22)["players"]["55"]["class"] == "Solo"
+    test_message = f.chat.add(2)
+    selected = await preview(f, "campaign")
+    assert len(selected.campaign) == 1
+    assert "Campaign reset requested" in f.ctx.send.call_args.args[0]
+    store.apply(1, 22, 55, "explore")
+    await apply(f, selected.code)
+    assert test_message.id in f.chat.messages and "Nothing deleted" in f.ctx.send.call_args.args[0]
+    selected = await preview(f, "campaign")
+    await apply(f, selected.code)
+    assert store.load(1, 22) is None
+    assert store.load(2, 22)["players"]["66"]["class"] == "Solo"
+    assert "1 campaign save(s) archived and reset" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_campaign_reset_not_performed_on_partial_text_failure(fixture):
+    f = fixture
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, 33, 55, "create", "solo", "test")
+    f.chat.add(1)
+    selected = await preview(f, "campaign")
+    f.chat.bulk_fail = True
+    await apply(f, selected.code)
+    assert store.load(1, 33) is not None
+    assert "Campaign saves left untouched" in f.ctx.send.call_args.args[0]

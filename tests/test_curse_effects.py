@@ -22,7 +22,7 @@ def make_cog(tmp_path):
 
 
 def context(owner=False, protected=False):
-    guild = NS(id=101, owner_id=1 if owner else 999,
+    guild = NS(id=101, owner_id=1 if owner else 999, roles=[], channels=[],
                me=NS(guild_permissions=NS(manage_nicknames=True), top_role=10, id=998))
     member = NS(id=1, bot=False, name="Tester", display_name="Original",
                 nick="Original", top_role=1,

@@ -408,8 +408,11 @@ permissions, and roles that unlock private channels are rejected.
 
 The public character bots own their cogs and existing command prefixes continue
 to route to one appropriate bot (for example `!dj` or `*dj` routes to Bloom).
-The three persona bots post a short startup hello and a member-join greeting
-in the configured `new-here` channel, never an arbitrary fallback channel.
+The three persona bots post a short startup hello only in the configured
+`bot-playground` channel, and greet genuine newcomers in the configured
+`new-here` channel, never an arbitrary fallback channel. The approved server
+setup can also publish one optional self-selection role menu there for Goon,
+Goonet or Neither. See [onboarding setup](docs/onboarding_picker.md).
 Bloom grants Member once for a full squad; a single-persona install grants it
 from the selected bot. No public welcome DMs are sent and Goon records member
 events in private logs. Legacy person-specific Jojo scheduled chatter is not

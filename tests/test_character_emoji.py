@@ -55,7 +55,8 @@ async def test_three_character_startup_and_join_icons(monkeypatch):
         Emoji("grimm_sunglasses"), Emoji("curse_sushi"), Emoji("bloom_love"),
     ])
     channel = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
-    monkeypatch.setattr(welcome_cog, "configured_text_channel", lambda *_: channel)
+    playground = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
+    monkeypatch.setattr(welcome_cog, "configured_text_channel", lambda g, key, fallback: playground if key == "bot-playground" else channel)
     monkeypatch.setattr(welcome_cog, "safe_fun_role", lambda *_: False)
     member = NS(bot=False, display_name="Tester", guild=guild)
     expected = {
@@ -63,29 +64,36 @@ async def test_three_character_startup_and_join_icons(monkeypatch):
     }
     for persona, icon in expected.items():
         channel.send.reset_mock()
+        playground.send.reset_mock()
         cog = welcome_cog.WelcomeCog(NS(squad_persona=persona, guilds=[guild]))
         await cog.on_ready()
         await cog.on_ready()
         await cog.on_member_join(member)
         await cog.on_member_remove(member)
         lines = [call.args[0] for call in channel.send.await_args_list]
-        assert len(lines) == 3
-        assert all(line.endswith(icon) for line in lines)
+        startup_lines = [call.args[0] for call in playground.send.await_args_list]
+        assert len(lines) == 2 and len(startup_lines) == 1
+        assert all(line.endswith(icon) for line in lines + startup_lines)
     guild.emojis.append(Emoji("bloom_flower"))
     channel.send.reset_mock()
+    playground.send.reset_mock()
     bloom = welcome_cog.WelcomeCog(NS(squad_persona="bloom", guilds=[guild]))
     await bloom.on_ready()
-    assert channel.send.call_args.args[0].endswith("<:bloom_flower:123>")
-    channel.send.reset_mock()
+    assert playground.send.call_args.args[0].endswith("<:bloom_flower:123>")
+    channel.send.assert_not_awaited()
+    playground.send.reset_mock()
     goon = welcome_cog.WelcomeCog(NS(squad_persona="goon", guilds=[guild]))
     await goon.on_ready()
     await goon.on_member_join(member)
     channel.send.assert_not_awaited()
+    playground.send.assert_not_awaited()
     channel.permissions_for = lambda _: NS(send_messages=False)
+    playground.permissions_for = lambda _: NS(send_messages=False)
     blocked = welcome_cog.WelcomeCog(NS(squad_persona="curse", guilds=[guild]))
     await blocked.on_ready()
     await blocked.on_member_join(member)
     channel.send.assert_not_awaited()
+    playground.send.assert_not_awaited()
 
 
 @pytest.mark.asyncio

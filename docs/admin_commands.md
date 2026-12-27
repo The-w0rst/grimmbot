@@ -41,3 +41,41 @@ automatically.
 - `~clear <1-100> <#channel>` clears messages only from the explicit target
   channel. Run it from Bot Logs; Bot Logs itself is protected. Both the admin
   and Goon must have target-channel permissions.
+
+## Post-test clean slate (server owner only)
+
+**Irreversible message deletion.** This is never part of automatic setup and
+must be invoked by the actual server owner in private Bot Logs, not merely
+another administrator.
+
+- `~cleanupserver preview` lists every eligible standard text channel and the
+  exact count of selected messages, including older messages. It deletes nothing.
+- `~cleanupserver preview campaign` additionally previews a reset of this
+  server's campaign saves, including character sheets, campaign XP, credits,
+  gear and pending campaign trades. The old save JSON is archived privately
+  inside the campaign database. Shared collectible trophies, general server XP,
+  tags, gift inventories, Discord roles, channels and members remain unchanged.
+- Review the preview carefully, then use the exact
+  `~cleanupserver apply <code>` command within five minutes if desired.
+  Codes are single-use and bound to the owner, server and Bot Logs channel.
+  Restarting Goon discards outstanding previews.
+
+Bot Logs, current onboarding chooser and stored reaction-role signup messages,
+pinned posts, thread starters, announcements/news channels and system messages
+are protected. New Here welcome history is eligible only when the persisted
+chooser binding can be verified; otherwise that channel remains protected.
+Only regular text channels where Goon can view, read history and manage messages
+are eligible. New posts after the preview, edits, newly pinned messages, and
+permission changes are skipped; Discord has no atomic check-and-delete API, so
+avoid editing or pinning during the confirmed cleanup itself.
+
+Each pass selects up to 250 messages per channel and 1,500 across the server,
+including at most 50 older messages per channel and 200 older messages overall.
+The scan checks up to 500 history entries per channel and 5,000 across the server.
+Older posts are explicitly counted and deleted individually, while recent
+messages are deleted in small batches within Discord's age limit. Repeat with a
+new preview if history remains. An incomplete, failed or stale cleanup leaves
+campaign saves untouched; a new preview is required before any further action.
+Campaign archive/reset also checks the exact save digest and aborts if progress
+changed after preview. A partial text cleanup cannot be undone, and no failed
+deletion is blindly retried. Audit logs contain numeric counts, not message text.

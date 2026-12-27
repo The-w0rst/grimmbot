@@ -40,27 +40,28 @@ def test_administrative_and_public_ownership(monkeypatch):
 @pytest.mark.asyncio
 async def test_three_greeters_one_member_assignment_and_no_reconnect_repeat(monkeypatch):
     channel = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
+    playground = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
     guild = NS(id=123, me=NS(), roles=[NS(name='Member')])
     member = NS(bot=False, display_name='Tester', guild=guild, roles=[], add_roles=AsyncMock())
     monkeypatch.setenv('INSTALL_PROFILE', 'Full squad')
-    monkeypatch.setattr(welcome, 'configured_text_channel', lambda g, key, fallback: channel)
+    monkeypatch.setattr(welcome, 'configured_text_channel', lambda g, key, fallback: playground if key == 'bot-playground' else channel)
     monkeypatch.setattr(welcome, 'safe_fun_role', lambda *a: True)
     greeters = [welcome.WelcomeCog(NS(squad_persona=p, guilds=[guild])) for p in ('grimm', 'bloom', 'curse')]
     for cog in greeters:
         await cog.on_ready()
         await cog.on_ready()
         await cog.on_member_join(member)
-    assert channel.send.await_count == 6
+    assert channel.send.await_count == 3
     member.add_roles.assert_awaited_once()
     text = [call.args[0] for call in channel.send.await_args_list]
     assert all(any(name in line for line in text) for name in ('Grimm', 'Bloom', 'Curse'))
     member.bot = True
     await greeters[0].on_member_join(member)
-    assert channel.send.await_count == 6
+    assert channel.send.await_count == 3
     monkeypatch.setattr(welcome, 'configured_text_channel', lambda *a: None)
     member.bot = False
     await greeters[0].on_member_join(member)
-    assert channel.send.await_count == 6
+    assert channel.send.await_count == 3
 
 
 def test_booster_uses_managed_role_without_touching_duplicate():

@@ -7,6 +7,7 @@ import tempfile
 from datetime import datetime, timezone
 
 import discord
+from src.cosmetic_roles import COSMETIC_ROLES
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 TEMPLATE_PATH = CONFIG_DIR / "server_template.json"
@@ -120,6 +121,18 @@ def channel_items(guild, kind):
 
 MANAGED_MODES = {"managed", "managed-clean"}
 STAFF_PERMS = ("manage_messages", "moderate_members", "kick_members", "ban_members", "view_audit_log")
+COSMETIC_ROLE_COLOURS = {
+    "Neon Champion": discord.Colour.gold(),
+    "Cursed": discord.Colour.purple(),
+    "Grimm's Shield": discord.Colour.dark_gray(),
+    "Bloom's Blessing": discord.Colour.magenta(),
+}
+COSMETIC_ROLE_COLOURS.update({
+    name: {"curse": discord.Colour.purple(),
+           "bloom": discord.Colour.orange(),
+           "grimm": discord.Colour.from_rgb(10, 186, 181)}[persona]
+    for persona, names in COSMETIC_ROLES.items() for name in names
+})
 ACCESS_LABELS = {
     "welcome": "everyone can read; staff and squad can post",
     "members": "Member / Staff / squad access",
@@ -219,7 +232,12 @@ def plan_layout(guild, template, mode="existing", name=None):
     if mode == "existing" and name:
         raise ValueError("Existing mode never renames a server. Use fresh mode explicitly.")
     changes = []
-    for role in template["roles"]:
+    # New Discord roles are placed at the bottom. Create new self-selectable
+    # labels after Member and other template roles; never reposition existing labels.
+    label_names = {"goons", "goonets"}
+    ordered_roles = ([role for role in template["roles"] if role.casefold() not in label_names]
+                     + [role for role in template["roles"] if role.casefold() in label_names])
+    for role in ordered_roles:
         if role == "Staff" and not managed:
             continue
         if layout_role(guild, role) is None:
@@ -299,7 +317,11 @@ async def apply_layout(guild, plan, reason, completed):
             perms = discord.Permissions.none()
             if step.kind == "staff-role":
                 perms.update(**dict.fromkeys(STAFF_PERMS, True))
-            options = {"colour": discord.Colour.gold(), "mentionable": False} if step.name == "Neon Champion" else {}
+            options = {}
+            if step.name in COSMETIC_ROLE_COLOURS:
+                options["colour"] = COSMETIC_ROLE_COLOURS[step.name]
+            if step.name in COSMETIC_ROLE_COLOURS or step.name in {"Goons", "Goonets"}:
+                options["mentionable"] = False
             created[("role", step.name)] = await guild.create_role(
                 name=step.name, permissions=perms, reason=reason, **options
             )

@@ -1,0 +1,60 @@
+"""Explicit owner-confirmed campaign reset with a private, atomic archive."""
+from contextlib import closing
+from pathlib import Path
+import hashlib
+import sqlite3
+import time
+import uuid
+
+
+def _rows(db, guild_id):
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaigns'").fetchone()
+    if not exists:
+        return []
+    return db.execute("SELECT channel, data FROM campaigns WHERE guild=? ORDER BY channel",
+                      (str(guild_id),)).fetchall()
+
+
+def _digest(rows):
+    return tuple((str(channel), hashlib.sha256(data.encode("utf-8")).hexdigest()) for channel, data in rows)
+
+
+def snapshot_campaigns(path, guild_id):
+    """Preview only: opaque revision/data digests, no private sheet content."""
+    path = Path(path)
+    if not path.exists():
+        return ()
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        return _digest(_rows(db, guild_id))
+
+
+def archive_campaigns(path, guild_id, snapshot):
+    """Archive and remove exactly the previewed guild saves in one transaction."""
+    path = Path(path)
+    snapshot = tuple(snapshot)
+    if not path.exists():
+        if snapshot:
+            raise ValueError("Campaign data changed since preview. Nothing reset.")
+        return 0
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = _rows(db, guild_id)
+        if _digest(rows) != snapshot:
+            raise ValueError("Campaign data changed since preview. Nothing reset.")
+        if not rows:
+            return 0
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS campaign_reset_archive (
+                reset_id TEXT NOT NULL, guild TEXT NOT NULL, channel TEXT NOT NULL,
+                archived_at REAL NOT NULL, data TEXT NOT NULL,
+                PRIMARY KEY(reset_id, guild, channel)
+            )
+        """)
+        reset_id = uuid.uuid4().hex
+        now = time.time()
+        db.executemany("INSERT INTO campaign_reset_archive(reset_id,guild,channel,archived_at,data) VALUES (?,?,?,?,?)",
+                       [(reset_id, str(guild_id), str(channel), now, data) for channel, data in rows])
+        deleted = db.execute("DELETE FROM campaigns WHERE guild=?", (str(guild_id),)).rowcount
+        if deleted != len(rows):
+            raise ValueError("Campaign reset could not be verified. Nothing reset.")
+        return deleted

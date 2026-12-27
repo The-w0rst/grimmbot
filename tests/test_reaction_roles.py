@@ -59,7 +59,7 @@ def world(tmp_path, monkeypatch):
     guild = NS(id=1, owner_id=2)
     guild.default_role = Role(guild, 1, "@everyone", 0)
     guild.member_role = Role(guild, 3, "Member", 1)
-    role = Role(guild, 4, "Goonets", 2)
+    role = Role(guild, 4, "Arcade Fans", 2)
     top = Role(guild, 5, "GoonBot", 10, managed=True)
     admin_top = Role(guild, 6, "Administrator", 11)
     guild.roles = [guild.default_role, guild.member_role, role, top, admin_top]
@@ -104,7 +104,7 @@ async def test_signup_posts_to_member_channel_and_survives_restart(world):
     await create(world)
     world.guild.public.send.assert_awaited_once()
     body = world.guild.public.send.await_args.args[0]
-    assert "Pick this role!" in body and "Goonets" in body and rr.REACTION in body
+    assert "Pick this role!" in body and "Arcade Fans" in body and rr.REACTION in body
     mentions = world.guild.public.send.await_args.kwargs["allowed_mentions"]
     assert not mentions.everyone and not mentions.roles and not mentions.users
     world.guild.public.message.add_reaction.assert_awaited_once_with(rr.REACTION)
@@ -217,12 +217,12 @@ async def test_admin_invocation_stays_in_private_logs(world):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unsafe", [
-    "staff", "royalty", "member", "shield", "blessing", "cursed", "managed", "admin",
+    "staff", "royalty", "member", "shield", "blessing", "cursed", "managed", "admin", "goons", "goonets",
     "mute_members", "private_access", "channel_manage", "hierarchy", "welcome_send",
 ])
 async def test_unsafe_roles_rejected_on_creation(world, unsafe):
     role = world.role
-    protected = {"staff": "Staff", "royalty": "Royalty", "member": "Member", "shield": "Grimm's Shield",
+    protected = {"staff": "Staff", "royalty": "Royalty", "member": "Member", "goons": "Goons", "goonets": "Goonets", "shield": "Grimm's Shield",
                  "blessing": "Bloom's Blessing", "cursed": "Cursed"}
     if unsafe == "member":
         world.role = world.guild.member_role

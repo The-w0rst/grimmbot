@@ -3,6 +3,7 @@ import discord
 from discord.ext import commands
 from src.role_safety import safe_fun_role
 from src.custom_emoji import character_emoji
+from src.onboarding_picker import welcome_menu_link
 from src.server_layout import configured_text_channel
 
 COG_VERSION = "2.0"
@@ -40,6 +41,10 @@ class WelcomeCog(commands.Cog):
         channel = configured_text_channel(guild, 'welcome', 'new-here')
         return channel if channel and channel.permissions_for(guild.me).send_messages else None
 
+    def startup_channel(self, guild):
+        channel = configured_text_channel(guild, 'bot-playground', 'bot-playground')
+        return channel if channel and channel.permissions_for(guild.me).send_messages else None
+
     def greeting_line(self, guild, line):
         expression = "flower" if self.persona == "bloom" else "signature"
         return f"{line} {character_emoji(guild, self.persona, expression)}"
@@ -56,7 +61,7 @@ class WelcomeCog(commands.Cog):
         if self.persona not in STARTUP_LINES:
             return
         for guild in self.bot.guilds:
-            channel = self.welcome_channel(guild)
+            channel = self.startup_channel(guild)
             if channel and guild.id not in self.greeted:
                 self.greeted.add(guild.id)
                 await self.send_line(channel, self.greeting_line(guild, STARTUP_LINES[self.persona]))
@@ -73,8 +78,13 @@ class WelcomeCog(commands.Cog):
                     await member.add_roles(role, reason='Goon Squad welcome')
                 except discord.HTTPException:
                     pass
+        channel = self.welcome_channel(guild)
         line = WELCOME_LINES[self.persona].format(member=member.display_name)
-        await self.send_line(self.welcome_channel(guild), self.greeting_line(guild, line))
+        if self.persona == self.role_owner():
+            picker = await welcome_menu_link(guild, channel)
+            if picker:
+                line += f" Choose Goon (male), Goonet (female), or Neither at the optional [welcome role menu]({picker})."
+        await self.send_line(channel, self.greeting_line(guild, line))
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
