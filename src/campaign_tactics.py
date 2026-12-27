@@ -62,7 +62,7 @@ def hit_chance(dc, bonus):
     return 5 * sum(roll == 20 or (roll != 1 and roll + bonus >= dc) for roll in range(1, 21))
 
 
-def tactics_lines(chapter, boss, exchange, dc, bonus, damage, guard):
+def tactics_lines(chapter, boss, exchange, dc, bonus, damage, guard, retaliation=0):
     pattern = pattern_for(chapter, boss, exchange)
     lines = [f"Next telegraph: **{pattern.label}**. {pattern.explanation}",
              f"D20 vs DC {dc}; natural 1 misses, natural 20 hits and adds 2 damage."]
@@ -70,8 +70,8 @@ def tactics_lines(chapter, boss, exchange, dc, bonus, damage, guard):
         style = style_for(name, pattern)
         accuracy = bonus + style.accuracy
         low, high = max(1, 2 + damage + style.damage), max(1, 6 + damage + style.damage)
-        incoming_low = max(1, 1 + chapter // 2 - guard - style.protection)
-        incoming_high = max(1, 3 + chapter // 2 - guard - style.protection)
+        incoming_low = max(1, 1 + chapter // 2 - guard - style.protection + retaliation)
+        incoming_high = max(1, 3 + chapter // 2 - guard - style.protection + retaliation)
         lines.append(f"{name}: {hit_chance(dc, accuracy)}% hit (d20{accuracy:+d}); "
                      f"{low}–{high} damage (+2 on natural 20); "
                      f"{incoming_low}–{incoming_high} incoming if foe survives.")

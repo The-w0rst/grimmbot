@@ -103,7 +103,7 @@ and **Party Chat** voice, accessible to normal Members. Run the existing setup p
 and apply only after reviewing it. The campaign commands belong in #neon-goon-city;
 neither Goon nor ordinary random character chatter interrupts the campaign.
 
-1. Type **?cyberstart** to start or resume a shared, saved campaign.
+1. Type **?cyberstart easy|medium|hard** to choose the difficulty of a new shared campaign; ordinary **?cyberstart** resumes it (default Medium). Difficulty locks when the first character joins. Existing saves retain Medium.
 2. Each participant types **?cybercreate netrunner <background>** (or solo, ghost, face,
    medic, tech). Up to six players join the same campaign.
 3. **?cyberexplore** reveals a scene. **?cyberquest** shows the current objective.
@@ -188,7 +188,7 @@ requests the favor; ordinary character dialogue never applies it.
 The shared member collectible inventory contains 30 distinct Neon Goon City
 items (source `cyber`): four chapter souvenirs plus two boss trophies in
 each of the five chapters. They are fictional keepsakes, not usable gear,
-and do not change character stats or credits. The nine shop equipment items
+and do not change character stats or credits. The twelve shop equipment items
 remain separate in **?cyberinventory**.
 
 **?cybercatalog [chapter number]** lists names, rarities and unlocks. Each
@@ -299,3 +299,14 @@ changes the rules engine; only explicit campaign commands resolve mechanics.
 The journal records a controlled dialogue topic instead of raw questions.
 When optional AI narration is configured but unavailable, the same local
 storytelling takes over; saved progress, inventories, and turn order stay authoritative.
+
+### Campaign difficulty
+
+- **Easy:** skill and attack target numbers are 2 lower, enemy HP reduced by 2–4 as chapters advance, and retaliation reduced by 1 (minimum 1).
+- **Medium:** original balanced rules with no changes to existing saves.
+- **Hard:** target numbers rise by 1 and enemy HP rises by 1–3 as chapters advance. Retaliation remains unchanged to avoid overwhelming weaker classes.
+
+All difficulties retain routes, gear, boss identity, collectible rewards, and
+party-size scaling. The tactics preview uses the actual difficulty. New
+characters have the same starting resources on every mode. No difficulty
+change mid-campaign; use another campaign channel to start fresh.

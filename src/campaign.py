@@ -19,6 +19,20 @@ from src.campaign_tactics import STYLES, pattern_for, style_for, tactics_lines
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "campaigns.sqlite3"
 MAX_PARTY = 6
 MAX_JOURNAL = 24
+DIFFICULTIES = ("easy", "medium", "hard")
+
+
+def difficulty_modifiers(state):
+    """Modifiers scale gently with chapters; medium preserves legacy combat."""
+    mode = state.get("difficulty", "medium")
+    chapter = state["chapter"]
+    if mode == "easy":
+        return -2, -2 - chapter // 2, -1
+    if mode == "hard":
+        return 1, 1 + chapter // 2, 0
+    return 0, 0, 0
+
+
 SKILLS = ("combat", "tech", "stealth", "talk", "medicine")
 CLASSES = {
     "solo": {"combat": 4, "tech": 0, "stealth": 1, "talk": 1, "medicine": 0},
@@ -48,7 +62,7 @@ def _clean(value, limit):
 
 
 def _new():
-    return {"version": 2, "revision": 0, "players": {}, "chapter": 0, "progress": 0,
+    return {"version": 2, "difficulty": "medium", "revision": 0, "players": {}, "chapter": 0, "progress": 0,
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
             "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {}}
@@ -57,6 +71,7 @@ def _new():
 def _upgrade(state):
     """Upgrade old saved sheets in place without changing rolls, HP or inventory."""
     state["version"] = 2
+    state.setdefault("difficulty", "medium")
     state.setdefault("routes", {})
     state.setdefault("route_locks", [])
     if (state["progress"] or state["encounter"]) and state["chapter"] not in state["route_locks"]:
@@ -82,7 +97,8 @@ def quest(state):
         return None
     chapter = QUESTS[state["chapter"]]
     route = selected_route(state)
-    return (chapter[0], chapter[1], route.objective, route.foe, chapter[4] + route.dc_delta) if route else chapter
+    dc = chapter[4] + difficulty_modifiers(state)[0]
+    return (chapter[0], chapter[1], route.objective, route.foe, dc + route.dc_delta) if route else (*chapter[:4], dc)
 
 
 def active(state):
@@ -247,7 +263,8 @@ def describe(state):
         combat += f" | Next: {telegraph.label}"
     if enemy and enemy.get("villain") in VILLAINS:
         combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
-    return f"{objective}\nParty: {party}{combat}\nVictories: {state['wins']} | Retreats: {state['losses']}"
+    return (f"Difficulty: {state.get('difficulty', 'medium').title()} | {objective}\nParty: {party}{combat}\n"
+            f"Victories: {state['wins']} | Retreats: {state['losses']}")
 
 
 def tactics_preview(state, user):
@@ -264,7 +281,7 @@ def tactics_preview(state, user):
     bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
              + (2 if route and route.favored == "combat" else 0))
     return tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
-                         dc, bonus, damage, guard)
+                         dc, bonus, damage, guard, retaliation=difficulty_modifiers(state)[2])
 
 
 def context_summary(state):
@@ -356,6 +373,15 @@ class CampaignStore:
 
     def _action(self, state, user, action, *args):
         if action == "start":
+            if args and args[0]:
+                mode = str(args[0]).casefold()
+                if mode not in DIFFICULTIES:
+                    raise CampaignError("Choose ?cyberstart easy, medium, or hard.")
+                if state["players"] or state["chapter"] or state["progress"] or state["encounter"]:
+                    if mode != state["difficulty"]:
+                        raise CampaignError("Difficulty is locked once characters join. Resume with ?cyberstart.")
+                else:
+                    state["difficulty"] = mode
             return "Welcome to Neon Goon City. Your progress is saved. " + describe(state)
         if action == "create":
             kind = str(args[0]).casefold()
@@ -569,7 +595,8 @@ class CampaignStore:
                 hp_boost = min(4, 2 * history["defeats"])
                 dc_boost = min(2, history["defeats"])
                 boss = state["progress"] == 1
-                hp = 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1) + hp_boost + (3 if boss else 0)
+                hp = max(3, 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1)
+                         + hp_boost + (3 if boss else 0) + difficulty_modifiers(state)[1])
                 name = BOSSES[state["chapter"]][0] if boss else chapter[3]
                 state["encounter"] = {"name": name, "hp": hp, "max_hp": hp, "villain": rival,
                                       "dc": chapter[4] + dc_boost + (1 if boss else 0), "boss": boss, "contributors": [], "exchange": 0}
@@ -608,7 +635,8 @@ class CampaignStore:
                 collection += _queue_boss_rewards(state, foe, user)
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state) + collection
             else:
-                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection)
+                damage = max(1, self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
+                             + difficulty_modifiers(state)[2])
                 ward_line = ""
                 if player.get("grimm_guard_chapter") == state["chapter"] and damage > 1:
                     reduced = max(1, damage - 2)

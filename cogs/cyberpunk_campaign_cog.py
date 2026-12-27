@@ -447,7 +447,7 @@ class CyberpunkCampaignCog(commands.Cog):
     @commands.command(name="cyberhelp")
     async def cyber_help(self, ctx):
         await self._say(ctx, "**Neon Goon City** • six-player cooperative campaign\n"
-                        "?cyberstart — start or resume\n"
+                        "?cyberstart [easy|medium|hard] — start or resume; difficulty locks once players join\n"
                         "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
                         "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
                         "?cyberexplore — reveal the next scene\n"
@@ -464,9 +464,9 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cyberleave — leave, keeping your character. Progress is saved each turn.")
 
     @commands.command(name="cyberstart")
-    async def cyber_start(self, ctx):
+    async def cyber_start(self, ctx, difficulty: str = ""):
         """Start or resume without resetting progress."""
-        await self._action(ctx, "start")
+        await self._action(ctx, "start", difficulty)
 
     @commands.command(name="cybercreate", aliases=["cyberjoin"])
     async def cyber_create(self, ctx, char_class: str, *, background: str = ""):
