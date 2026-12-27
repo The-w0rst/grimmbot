@@ -69,6 +69,17 @@ These files are created locally and must never be committed or shared publicly:
 - `guild_data.sqlite3` – per-server XP and tags, including Discord member IDs.
 - `custom_commands.local.json` – per-server admin-defined commands.
 - `tags.legacy-*.local.json` – retained copies of old, globally scoped tags.
+- `nickname_effects.sqlite3` – reversible temporary nickname and role effects.
+- `judge_cases.sqlite3` – private pending cases and participant statements.
+- `durable_events.sqlite3` – scheduled reminders and Starboard repost state.
+- `moderation_warnings.sqlite3` – server-specific moderation warning history.
+- `gift_schedule.sqlite3` – restart-safe gift and daily curse schedules.
+
+SQLite write-ahead logs, shared-memory files, and journals are private too.
+Never commit or upload them. Keep the original ignored `curse_effects.json`
+when upgrading: it contains existing undo records that may be needed to
+restore a member's name. Public source updates do not publish new song
+content; supply any authorized local text assets separately.
 
 Back up these files with the bot stopped if you are moving installations.
 Public source updates do not replace them.

@@ -14,7 +14,6 @@
 import discord
 from discord.ext import commands
 import os
-import asyncio
 import openai
 import datetime
 
@@ -24,7 +23,9 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
-from src.custom_emoji import character_line
+from src.custom_emoji import character_line, send_character
+from src.nickname_effects import NicknameEffects, GRIMM_NICKNAMES
+from src.persona_responses import ResponsePool
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src import personality, squad_events
 import grimm_utils
@@ -284,23 +285,6 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
         return "Problem contacting OpenAI."
 
 
-async def _collect_statement(member: discord.Member, issue: str) -> str | None:
-    """DM ``member`` for their side of the issue."""
-    try:
-        await member.send(f"What's your side on '{issue}'?")
-    except discord.Forbidden:
-        return None
-
-    def check(m: discord.Message) -> bool:
-        return m.author == member and isinstance(m.channel, discord.DMChannel)
-
-    try:
-        msg = await bot.wait_for("message", check=check, timeout=120)
-    except asyncio.TimeoutError:
-        return None
-    return msg.content.strip()
-
-
 @bot.event
 async def on_guild_join(guild):
     logger.info("Joined guild: %s", guild.name)
@@ -508,29 +492,24 @@ async def flip(ctx, member: discord.Member = None):
     send_status("active", f"Flipped off {member.display_name}")
 
 
+nickname_effects = NicknameEffects()
+nickname_names = ResponsePool()
+
+
 @bot.command()
+@commands.guild_only()
 async def nickname(ctx, member: discord.Member = None):
-    """Playfully call someone a grumpy nickname."""
+    """Take a 24h Grimm nickname; only admins may select someone else."""
     member = member or ctx.author
-    names = [
-        "Bone-for-brains",
-        "Lopsided bonehead",
-        "Spineless clank",
-        "Gloomy goon",
-        "Dusty dingbat",
-        "Clattering fool",
-        "Creaky numbskull",
-        "Rattle-boned scatterbrain",
-        "Moldy misfit",
-        "Walking pile of leftovers",
-        "Half-baked horror",
-        "Crooked cranium",
-        "Shaky shinbone",
-        "Dust-covered dunce",
-        "Wobbly wishbone",
-    ]
-    await ctx.send(f"{member.mention}, you're a {random.choice(names)}.")
-    send_status("active", f"Called {member.display_name} a nickname")
+    label = nickname_names.choose(("nickname", ctx.guild.id, member.id), GRIMM_NICKNAMES)
+    await send_character(ctx, "grimm", await nickname_effects.apply(ctx.guild, ctx.author, member, "grimm", label))
+
+
+@bot.command()
+@commands.guild_only()
+async def unnickname(ctx, member: discord.Member = None):
+    """Undo a temporary Grimm nickname."""
+    await send_character(ctx, "grimm", await nickname_effects.clear(ctx.guild, ctx.author, member or ctx.author, "grimm"))
 
 
 # === BROODING & BONES ===
@@ -578,25 +557,9 @@ async def inventory(ctx):
 
 @bot.command(name="judge")
 @commands.cooldown(1, 60, commands.BucketType.user)
-async def judge(ctx, other: discord.Member, *, issue: str):
-    """Let Grimm judge an argument. Users DM their sides."""
-    side1 = await _collect_statement(ctx.author, issue)
-    if side1 is None:
-        await ctx.send(f"Couldn't get {ctx.author.display_name}'s statement.")
-        return
-    side2 = await _collect_statement(other, issue)
-    if side2 is None:
-        await ctx.send(f"Couldn't get {other.display_name}'s statement.")
-        return
-    prompt = (
-        f"Issue: {issue}\n"
-        f"User1 ({ctx.author.display_name}): {side1}\n"
-        f"User2 ({other.display_name}): {side2}\n"
-        "Give your verdict in character as Grimm."
-    )
-    reply = await chatgpt_reply(prompt, ctx)
-    for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
-        await ctx.send(chunk)
+async def judge(ctx, *, request: str = ""):
+    """Private judgement is unavailable until the judgement module loads."""
+    await ctx.send("Private judgement is temporarily unavailable. Please try again later.")
 
 
 # === RANDOM PROTECTIVE RESPONSES ===

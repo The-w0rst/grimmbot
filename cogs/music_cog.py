@@ -160,12 +160,17 @@ class MusicCog(commands.Cog):
         if dj and dj.active(ctx.guild.id):
             await ctx.send("Use the DJ stop command while the resident DJ is active.")
             return
-        if ctx.voice_client and (not ctx.author.voice or ctx.author.voice.channel != ctx.voice_client.channel):
+        voice = ctx.voice_client
+        if not voice or not voice.is_connected():
+            queued = self.queues.pop(ctx.guild.id, None)
+            await ctx.send("I'm not connected to a voice channel. Queue cleared." if queued
+                           else "I'm not connected to a voice channel; nothing to stop.")
+            return
+        if not ctx.author.voice or ctx.author.voice.channel != voice.channel:
             await ctx.send("Join the bot's voice channel first.")
             return
         self.queues.pop(ctx.guild.id, None)
-        if ctx.voice_client:
-            await ctx.voice_client.disconnect()
+        await voice.disconnect()
         await ctx.send("Disconnected.")
 
 

@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from cogs.curse_cog import CurseCog
-from src.curse_effects import CURSE_KEYWORDS, CURSE_RESPONSES, CurseLedger
+from src.curse_effects import CURSE_KEYWORDS, CURSE_RESPONSES
+from src.nickname_effects import NicknameEffects, NicknameLedger
 from src.persona_responses import ResponsePool
 
 
@@ -13,7 +14,7 @@ def make_cog(tmp_path):
     cog.responses = ResponsePool()
     cog.curse_responses = list(CURSE_RESPONSES)
     cog.curse_keywords = dict(CURSE_KEYWORDS)
-    cog.curses = CurseLedger(tmp_path / "curses.json")
+    cog.nicknames = NicknameEffects(NicknameLedger(tmp_path / "nicknames.sqlite3"))
     cog.admin_curses = ["Fish-Breath", "Captain Hairball", "Glitter-Paws"]
     cog.cursed_user_name = cog.cursed_user_id = None
     cog.daily_curses = {}
@@ -48,17 +49,17 @@ async def test_self_curse_reroll_applies_distinct_effect_and_undo_survives_resta
     cog = make_cog(tmp_path)
     ctx, member = context()
     await CurseCog.curse_me.callback(cog, ctx)
-    first = cog.curses.get(ctx.guild.id, member.id)
+    first = cog.nicknames.ledger.get(ctx.guild.id, member.id)
     assert member.nick == first["applied_nick"]
     await CurseCog.curse_me.callback(cog, ctx)
-    second = cog.curses.get(ctx.guild.id, member.id)
-    assert second["curse"] != first["curse"]
+    second = cog.nicknames.ledger.get(ctx.guild.id, member.id)
+    assert second["label"] != first["label"]
     assert second["original_nick"] == "Original"
     assert member.nick == second["applied_nick"]
     fresh = make_cog(tmp_path)
     await CurseCog.uncurse_me.callback(fresh, ctx)
     assert member.nick == "Original"
-    assert fresh.curses.get(ctx.guild.id, member.id) is None
+    assert fresh.nicknames.ledger.get(ctx.guild.id, member.id) is None
 
 
 @pytest.mark.asyncio
@@ -67,7 +68,7 @@ async def test_owner_and_protection_are_truthful(tmp_path):
     ctx, member = context(owner=True)
     await CurseCog.curse_me.callback(cog, ctx)
     member.edit.assert_not_awaited()
-    assert cog.curses.get(ctx.guild.id, member.id)["curse"] in cog.admin_curses
+    assert cog.nicknames.ledger.get(ctx.guild.id, member.id)["label"] in cog.admin_curses
     assert "unchanged" in ctx.send.call_args.args[0]
     ctx, member = context(protected=True)
     await CurseCog.curse_me.callback(cog, ctx)
@@ -90,7 +91,7 @@ async def test_undo_preserves_independent_nickname(tmp_path):
 async def test_admin_curse_alias_checks_target_hierarchy(tmp_path):
     cog = make_cog(tmp_path)
     ctx, member = context()
-    ctx.author = NS(id=888, top_role=5)
+    ctx.author = NS(id=888, top_role=5, guild_permissions=NS(administrator=True))
     member.top_role = 6
     await CurseCog.curse.callback(cog, ctx, member)
     assert "hierarchy" in ctx.send.call_args.args[0]

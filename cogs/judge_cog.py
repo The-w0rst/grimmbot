@@ -2,8 +2,8 @@ import discord
 from discord.ext import commands
 import asyncio
 import random
-from collections import Counter
-from src.logger import log_message
+import sqlite3
+from src.judge_cases import JudgeCaseStore, JudgeCaseError, MAX_SUBJECT
 
 COG_VERSION = "1.0"
 
@@ -253,12 +253,13 @@ NEGATIVE_WORDS = {
 
 
 class JudgeCog(commands.Cog):
-    """Relationship judge for the Goon Squad."""
+    """Private, persistent, opt-in judgement workflow for the Goon Squad."""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot: commands.Bot, store=None):
         self.bot = bot
-        # track cases for potential appeals
-        self.cases: dict[tuple[frozenset[int], str], dict] = {}
+        self.store = store or JudgeCaseStore()
+        self.persona = getattr(bot, "squad_persona", "grimm")
+        self.prefix = {"grimm": "!", "bloom": "*", "curse": "?"}.get(self.persona, "!")
 
     def _score_statement(self, text: str) -> int:
         """Return a simple score for ``text`` based on length and keywords."""
@@ -281,128 +282,234 @@ class JudgeCog(commands.Cog):
         line = random.choice(JUDGE_LINES[persona][vote])
         return f"{info['prefix']}{line}"
 
-    async def _collect_statement(
-        self, member: discord.Member, issue: str
-    ) -> str | None:
+    def _verdict(self, side1, side2):
+        """One transparent offline comparison, presented in three character voices."""
+        vote = self._decide_vote(side1, side2)
+        lines = [f"**{persona}**: {self._format_reason(persona, vote)}" for persona in PERSONALITIES]
+        verdict = "Both should compromise" if vote == "Both should compromise" else f"{vote} has the stronger score"
+        return ("**Private playful verdict** (not a moderation decision)\n"
+                "This compares a simple offline score of statement length and word choice; "
+                "the three characters present the same score, not independent votes.\n\n"
+                + "\n\n".join(lines) + f"\n\nResult: **{verdict}**.")
+
+    async def _send_dm(self, user_id, message):
         try:
-            await member.send(f"What's your side on the issue '{issue}'?")
-        except discord.Forbidden:
-            return None
+            user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+            if getattr(user, "bot", False):
+                return False
+            await user.send(message, allowed_mentions=discord.AllowedMentions.none())
+            return True
+        except (discord.HTTPException, AttributeError):
+            return False
 
-        def check(m: discord.Message) -> bool:
-            return m.author == member and isinstance(m.channel, discord.DMChannel)
+    def _instruction(self, case, user_id):
+        number = 1 if case.user1 == user_id else 2
+        other = case.user2 if number == 1 else case.user1
+        return (
+            f"Private {'appeal' if case.parent_id else 'judgement'} request: **{case.id}**.\n"
+            f"Subject: {case.subject}\n"
+            f"You are User{number}; the other participant is <@{other}>.\n"
+            "Only the two named participants can submit. This is optional; "
+            "your raw statement is not shared with the other member or an AI provider.\n"
+            f"DM me `{self.prefix}judgereply {case.id} <your side>` to opt in and submit. "
+            f"To decline or withdraw, DM `{self.prefix}judgecancel {case.id}`.\n"
+            "No time limit. The case waits until both reply, even after a restart."
+        )
 
-        try:
-            msg = await self.bot.wait_for("message", check=check, timeout=120)
-        except asyncio.TimeoutError:
-            return None
-        return msg.content.strip()
+    async def _invite(self, case):
+        sent = []
+        if case.state == "pending":
+            for user_id in (case.user1, case.user2):
+                if not case.submitted(user_id):
+                    sent.append(await self._send_dm(user_id, self._instruction(case, user_id)))
+        return all(sent)
 
-    async def _run_judgement(
-        self,
-        issue: str,
-        side_map: dict[int, str],
-        user1: discord.Member,
-        user2: discord.Member,
-    ) -> str:
-        results = {}
-        votes = []
-        for persona in ("Grimm", "Bloom", "Curse"):
-            vote = self._decide_vote(side_map[user1.id], side_map[user2.id])
-            reason = self._format_reason(persona, vote)
-            results[persona] = {"reason": reason, "vote": vote}
-            votes.append(vote)
-        counts = Counter(votes)
-        majority = None
-        for choice, cnt in counts.items():
-            if cnt >= 2:
-                majority = choice
-                break
-        lines = []
-        for persona in ("Grimm", "Bloom", "Curse"):
-            entry = results[persona]
-            lines.append(
-                f"**{persona}**: {entry['reason']} \n**Vote:** {entry['vote']}"
-            )
-        if majority:
-            lines.append(f"\nThe Goon Squad has ruled: {majority}.")
-        else:
-            lines.append("\nIt's a tie! Both of you need to compromise.")
-        return "\n\n".join(lines)
+    def _summary(self, case, user_id):
+        number = 1 if case.user1 == user_id else 2
+        other = case.user2 if number == 1 else case.user1
+        status = (
+            f"**Case {case.id} — {case.state}** (you are User{number})\n"
+            f"Subject: {case.subject}\n"
+            f"Your statement: {'received' if case.submitted(user_id) else 'not received'}; "
+            f"other participant: {'received' if case.submitted(other) else 'not received'}."
+        )
+        if case.state == "pending":
+            return status + "\n\n" + self._instruction(case, user_id)
+        if case.state == "decided":
+            status += "\n\n" + case.verdict
+            if case.parent_id is None:
+                status += f"\nDM `{self.prefix}appeal {case.id}` to request one optional appeal with fresh statements."
+        return status
+
+    async def _private_only(self, ctx):
+        if ctx.guild is not None:
+            await ctx.send("This action is private. DM this bot instead; don't post statements in the server.")
+            return False
+        return not getattr(ctx.author, "bot", False)
+
+    async def _store_error(self, ctx):
+        await ctx.send("The private case store is temporarily unavailable. No private details were posted; retry later.")
 
     @commands.command(name="judge")
     @commands.cooldown(1, 60, commands.BucketType.user)
-    async def judge(
-        self,
-        ctx: commands.Context,
-        users: commands.Greedy[discord.Member],
-        *,
-        issue: str,
-    ):
-        """Judge an argument between two people."""
-        if len(users) == 0:
-            await ctx.send("Mention the other participant.")
+    async def judge(self, ctx, users: commands.Greedy[discord.Member] = None, *, issue: str = ""):
+        """Open a private case: mention one other member and provide a brief, non-sensitive subject."""
+        users = users or []
+        if ctx.guild is None or not users or not issue.strip() or len(issue.strip()) > MAX_SUBJECT:
+            await ctx.send(f"Usage in a server: `{self.prefix}judge @member <brief subject>`. "
+                           "Keep the subject generic; both participants' actual statements are private DMs.")
             return
         if len(users) == 1:
-            user1 = ctx.author
-            user2 = users[0]
-        elif len(users) == 2 and ctx.author.guild_permissions.administrator:
-            user1, user2 = users[0], users[1]
+            user1, user2 = ctx.author, users[0]
+        elif len(users) == 2 and getattr(getattr(ctx.author, "guild_permissions", None), "administrator", False):
+            user1, user2 = users
         else:
-            await ctx.send("Only admins can judge for two other users.")
+            await ctx.send("Choose one other member; only a server administrator can invite two other members.")
             return
-
-        side1 = await self._collect_statement(user1, issue)
-        if side1 is None:
-            await ctx.send(f"Couldn't get {user1.display_name}'s statement.")
+        if (user1.id == user2.id or user1.bot or user2.bot
+                or any(getattr(getattr(m, "guild", None), "id", None) != ctx.guild.id for m in (user1, user2))):
+            await ctx.send("Choose two different human members of this server.")
             return
-        side2 = await self._collect_statement(user2, issue)
-        if side2 is None:
-            await ctx.send(f"Couldn't get {user2.display_name}'s statement.")
+        try:
+            case, created = await asyncio.to_thread(self.store.create, ctx.guild.id, self.persona, user1.id, user2.id, issue)
+        except JudgeCaseError as exc:
+            await ctx.send(str(exc))
             return
+        except (OSError, sqlite3.Error):
+            await self._store_error(ctx)
+            return
+        if case.persona != self.persona:
+            await ctx.send("A matching private case already exists on another squad bot. "
+                           "Participants can use that bot's private judgement status command.")
+            if case.participant(ctx.author.id):
+                other_prefix = {"grimm": "!", "bloom": "*", "curse": "?"}[case.persona]
+                await self._send_dm(
+                    ctx.author.id, f"The existing case is on {case.persona.title()}. "
+                    f"DM that bot `{other_prefix}judgestatus` to resume."
+                )
+            return
+        if case.state != "pending":
+            await ctx.send("A matching private case already exists. Participants can use private judgement status.")
+            return
+        if not created:
+            await ctx.send(f"Existing private case still pending. DM me `{self.prefix}judgestatus` to resume; no duplicate invitation was sent.")
+            return
+        delivered = await self._invite(case)
+        note = "Private case saved."
+        if delivered:
+            note += " Check the bot's DMs. No public statements or verdicts are posted."
+        else:
+            note += f" Some DMs could not be delivered. Participants can DM me `{self.prefix}judgestatus` to resume."
+        await ctx.send(note)
 
-        key = (frozenset({user1.id, user2.id}), issue.lower())
-        self.cases[key] = {
-            "users": (user1.id, user2.id),
-            "sides": {user1.id: side1, user2.id: side2},
-            "appealed": False,
-        }
+    @commands.command(name="judgereply")
+    async def judge_reply(self, ctx, case_id: str = "", *, statement: str = ""):
+        """DM the named case code and your statement. Pending cases never time out."""
+        if not await self._private_only(ctx):
+            return
+        if not case_id.strip() or not statement.strip():
+            await ctx.send(f"Usage: `{self.prefix}judgereply <case code> <your side>`. "
+                           f"Use `{self.prefix}judgestatus` to find your cases.")
+            return
+        try:
+            case, outcome = await asyncio.to_thread(self.store.submit, case_id, self.persona, ctx.author.id,
+                                                    statement, self._verdict)
+        except JudgeCaseError as exc:
+            await ctx.send(str(exc))
+            return
+        except (OSError, sqlite3.Error):
+            await self._store_error(ctx)
+            return
+        if outcome == "resolved":
+            # Persist verdict first; a failed DM can always be retrieved with judgestatus.
+            await ctx.send(self._summary(case, ctx.author.id), allowed_mentions=discord.AllowedMentions.none())
+            other = case.user2 if ctx.author.id == case.user1 else case.user1
+            delivered = await self._send_dm(other, self._summary(case, other))
+            if not delivered:
+                await ctx.send("The verdict is saved. The other participant can retrieve it privately later.")
+        elif outcome == "saved":
+            await ctx.send("Your statement is saved privately. The case will wait for the other participant, without a timeout.")
+        elif outcome == "duplicate":
+            await ctx.send("Your statement is already saved; no duplicate was added. The case is still pending.")
+        else:
+            await ctx.send("This case is closed. Use private judgement status to review it.")
 
-        result_text = await self._run_judgement(
-            issue, self.cases[key]["sides"], user1, user2
-        )
-        for member in {user1, user2}:
-            try:
-                await member.send(result_text)
-            except discord.Forbidden:
-                pass
-        await ctx.send("Judgement delivered via DM.")
-        log_message(f"Judge case {user1.id} vs {user2.id} issue '{issue}'")
+    @commands.command(name="judgestatus")
+    async def judge_status(self, ctx, case_id: str = ""):
+        """DM to list your own case codes, or view the saved status/verdict of one case."""
+        if not await self._private_only(ctx):
+            return
+        try:
+            if case_id.strip():
+                case = await asyncio.to_thread(self.store.get, case_id, self.persona, ctx.author.id)
+                await ctx.send(self._summary(case, ctx.author.id), allowed_mentions=discord.AllowedMentions.none())
+                return
+            cases = await asyncio.to_thread(self.store.list, self.persona, ctx.author.id)
+        except JudgeCaseError as exc:
+            await ctx.send(str(exc))
+            return
+        except (OSError, sqlite3.Error):
+            await self._store_error(ctx)
+            return
+        if not cases:
+            await ctx.send("No private judgement cases are assigned to you on this bot.")
+            return
+        chunks = [f"**Your private cases** — DM `{self.prefix}judgestatus <case code>` to view one."]
+        for case in cases:
+            label = f"{case.id} — {case.state}" + (" (appeal)" if case.parent_id else "")
+            if len(chunks[-1]) + len(label) + 1 > 1800:
+                chunks.append("**Your private cases (continued)**")
+            chunks[-1] += "\n" + label
+        for page in chunks:
+            await ctx.send(page)
+
+    @commands.command(name="judgecancel")
+    async def judge_cancel(self, ctx, case_id: str = ""):
+        """DM to cancel your pending judgement case. Either participant may cancel."""
+        if not await self._private_only(ctx):
+            return
+        if not case_id.strip():
+            await ctx.send(f"Usage: `{self.prefix}judgecancel <case code>`.")
+            return
+        try:
+            case, changed = await asyncio.to_thread(self.store.cancel, case_id, self.persona, ctx.author.id)
+        except JudgeCaseError as exc:
+            await ctx.send(str(exc))
+            return
+        except (OSError, sqlite3.Error):
+            await self._store_error(ctx)
+            return
+        await ctx.send("Case cancelled. Submitted statements were removed." if changed else "Case was already cancelled.")
+        if changed:
+            other = case.user2 if ctx.author.id == case.user1 else case.user1
+            await self._send_dm(other, f"Private case {case.id} was cancelled. No verdict was issued.")
 
     @commands.command(name="appeal")
-    @commands.cooldown(1, 60, commands.BucketType.user)
-    async def appeal(self, ctx: commands.Context, other: discord.Member, *, issue: str):
-        """Request a single rematch on a previous judgement."""
-        key = (frozenset({ctx.author.id, other.id}), issue.lower())
-        case = self.cases.get(key)
-        if not case:
-            await ctx.send("No judgement found for that issue.")
+    async def appeal(self, ctx, case_id: str = "", *, legacy_issue: str = ""):
+        """DM to request one appeal of a decided case, with fresh statements from both participants."""
+        if not await self._private_only(ctx):
             return
-        if case["appealed"]:
-            await ctx.send("You've already appealed this argument once.")
+        if not case_id.strip() or legacy_issue:
+            await ctx.send(f"Usage: `{self.prefix}appeal <case code>`. Find the code with private judgement status.")
             return
-        case["appealed"] = True
-        user1_id, user2_id = case["users"]
-        user1 = ctx.guild.get_member(user1_id)
-        user2 = ctx.guild.get_member(user2_id)
-        result_text = await self._run_judgement(issue, case["sides"], user1, user2)
-        for member in {user1, user2}:
-            try:
-                await member.send("Appeal result:\n" + result_text)
-            except discord.Forbidden:
-                pass
-        await ctx.send("Appeal processed. Check your DMs.")
-        log_message(f"Appeal case {user1_id} vs {user2_id} issue '{issue}'")
+        try:
+            case, created = await asyncio.to_thread(self.store.appeal, case_id, self.persona, ctx.author.id)
+        except JudgeCaseError as exc:
+            await ctx.send(str(exc))
+            return
+        except (OSError, sqlite3.Error):
+            await self._store_error(ctx)
+            return
+        if case.state == "pending":
+            if created:
+                delivered = await self._invite(case)
+                result = "Appeal opened."
+                if not delivered:
+                    result += " Some DMs could not be sent; participants can retrieve the case with private judgement status."
+            else:
+                result = "Existing appeal resumed; no duplicate invitation was sent."
+            await ctx.send(result)
+        await ctx.send(self._summary(case, ctx.author.id), allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot: commands.Bot):

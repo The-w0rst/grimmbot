@@ -25,7 +25,9 @@ from src import dj_preferences
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
-from src.custom_emoji import character_line
+from src.custom_emoji import character_line, send_character
+from src.nickname_effects import NicknameEffects, BLOOM_NICKNAMES
+from src.persona_responses import ResponsePool
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src.server_layout import public_announcement_channel
 from src import personality, squad_events
@@ -429,50 +431,68 @@ EPIC_LYRICS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def load_epic_lyrics(song: str) -> list[str]:
-    """Return lyric lines for ``song`` loaded from ``EPIC_LYRICS_DIR``."""
+    """Read authorized local lyric lines; missing/unreadable files are unavailable."""
     slug = song.lower().replace("'", "").replace("’", "").replace(" ", "_")
     path = EPIC_LYRICS_DIR / f"{slug}.txt"
-    if not path.exists():
+    try:
+        if not path.resolve().is_relative_to(EPIC_LYRICS_DIR.resolve()) or not path.is_file():
+            return []
+        with path.open(encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+    except (OSError, UnicodeError):
         return []
-    with path.open(encoding="utf-8") as f:
-        return [line.strip() for line in f if line.strip()]
 
 
 async def perform_drama(
     bot: commands.Bot, ctx: commands.Context, song: str | None = None
 ):
-    """Interactive EPIC sing-along helper."""
+    """Interactive EPIC sing-along using only available, authorized local text."""
     all_songs = [s for songs in epic_songs.values() for s in songs]
+    requested = song.strip().casefold() if song else ""
 
-    if song and song.lower() == "list":
-        msg_lines = ["**Available EPIC songs:**"]
+    if requested == "list":
+        pages = []
+        current = "**EPIC catalog** — ✅ local lyrics available; ❌ local lyrics missing.\n"
         for saga, songs in epic_songs.items():
-            msg_lines.append(f"__{saga}__")
-            msg_lines.extend(f"- {title}" for title in songs)
-        await ctx.send("\n".join(msg_lines))
+            lines = [f"__{saga}__"]
+            for title in songs:
+                available = epic_lyrics.get(title) or load_epic_lyrics(title)
+                marker = "✅" if available else "❌"
+                lines.append(f"{marker} {title}")
+            section = "\n".join(lines)
+            if len(current) + len(section) + 1 > 1900:
+                pages.append(current.rstrip())
+                current = ""
+            current += section + "\n"
+        pages.append(current.rstrip())
+        for page in pages:
+            await ctx.send(page)
         return
 
-    chosen = None
-    if song:
-        for s in all_songs:
-            if s.lower() == song.lower():
-                chosen = s
-                break
+    if requested:
+        chosen = next((s for s in all_songs if s.casefold() == requested), None)
         if not chosen:
             await ctx.send("Song not found. Use `*drama list` to see options.")
             return
+        lyrics = epic_lyrics.get(chosen) or load_epic_lyrics(chosen)
+        if not lyrics:
+            await ctx.send(
+                f"Local lyrics for **{chosen}** are missing. Use `*drama list` to see available songs, "
+                "or provide authorized lyrics in `localtracks/epic_lyrics`."
+            )
+            return
     else:
-        chosen = random.choice(all_songs)
+        available = [(title, epic_lyrics.get(title) or load_epic_lyrics(title)) for title in all_songs]
+        available = [(title, lines) for title, lines in available if lines]
+        if not available:
+            await ctx.send(
+                "No EPIC lyrics are available locally. Provide authorized local lyric text in "
+                "`localtracks/epic_lyrics`, or use `*drama list` to view the catalog."
+            )
+            return
+        chosen, lyrics = random.choice(available)
 
     await ctx.send(f"🎭 **EPIC: The Musical** – let's sing **{chosen}**!")
-
-    lyrics = epic_lyrics.get(chosen) or load_epic_lyrics(chosen)
-    if not lyrics:
-        await ctx.send(
-            "(Lyrics missing – add them in `localtracks/epic_lyrics` to sing along!)"
-        )
-        return
-
     await ctx.send("Type `full` for the entire song or `snippet` for a short excerpt.")
 
     def check(m: discord.Message) -> bool:
@@ -612,23 +632,6 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
         return "Problem contacting OpenAI."
 
 
-async def _collect_statement(member: discord.Member, issue: str) -> str | None:
-    """DM ``member`` for their side of the issue."""
-    try:
-        await member.send(f"What's your side on '{issue}'?")
-    except discord.Forbidden:
-        return None
-
-    def check(m: discord.Message) -> bool:
-        return m.author == member and isinstance(m.channel, discord.DMChannel)
-
-    try:
-        msg = await bot.wait_for("message", check=check, timeout=120)
-    except asyncio.TimeoutError:
-        return None
-    return msg.content.strip()
-
-
 # === On Ready ===
 
 
@@ -750,6 +753,26 @@ async def on_message(message):
     await bot.process_commands(message)
 
 
+nickname_effects = NicknameEffects()
+nickname_names = ResponsePool()
+
+
+@bot.command()
+@commands.guild_only()
+async def nickname(ctx, member: discord.Member = None):
+    """Take a 24h Bloom nickname; only admins may select someone else."""
+    member = member or ctx.author
+    label = nickname_names.choose(("nickname", ctx.guild.id, member.id), BLOOM_NICKNAMES)
+    await send_character(ctx, "bloom", await nickname_effects.apply(ctx.guild, ctx.author, member, "bloom", label), "care")
+
+
+@bot.command()
+@commands.guild_only()
+async def unnickname(ctx, member: discord.Member = None):
+    """Undo a temporary Bloom nickname."""
+    await send_character(ctx, "bloom", await nickname_effects.clear(ctx.guild, ctx.author, member or ctx.author, "bloom"), "care")
+
+
 # === Commands ===
 
 
@@ -846,9 +869,14 @@ async def play(ctx, *, query: str):
 @bot.command()
 async def stop(ctx):
     """Stop playback and disconnect."""
-    if ctx.voice_client and ctx.author.voice and ctx.author.voice.channel == ctx.voice_client.channel:
-        await ctx.voice_client.disconnect()
-        await ctx.send("Disconnected.")
+    if not ctx.voice_client or not ctx.voice_client.is_connected():
+        await ctx.send("I'm not connected to a voice channel; nothing to stop.")
+        return
+    if not ctx.author.voice or ctx.author.voice.channel != ctx.voice_client.channel:
+        await ctx.send("Join the bot's voice channel first.")
+        return
+    await ctx.voice_client.disconnect()
+    await ctx.send("Disconnected.")
 
 
 @bot.command()
@@ -933,25 +961,9 @@ async def story(ctx):
 
 @bot.command(name="judge")
 @commands.cooldown(1, 60, commands.BucketType.user)
-async def judge(ctx, other: discord.Member, *, issue: str):
-    """Ask Bloom to judge an argument between you and someone else."""
-    side1 = await _collect_statement(ctx.author, issue)
-    if side1 is None:
-        await ctx.send(f"Couldn't get {ctx.author.display_name}'s statement.")
-        return
-    side2 = await _collect_statement(other, issue)
-    if side2 is None:
-        await ctx.send(f"Couldn't get {other.display_name}'s statement.")
-        return
-    prompt = (
-        f"Issue: {issue}\n"
-        f"User1 ({ctx.author.display_name}): {side1}\n"
-        f"User2 ({other.display_name}): {side2}\n"
-        "Give your verdict in character as Bloom."
-    )
-    reply = await chatgpt_reply(prompt, ctx)
-    for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
-        await ctx.send(chunk)
+async def judge(ctx, *, request: str = ""):
+    """Private judgement is unavailable until the judgement module loads."""
+    await ctx.send("Private judgement is temporarily unavailable. Please try again later.")
 
 
 @bot.command()

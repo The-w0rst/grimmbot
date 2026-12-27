@@ -1,41 +1,4 @@
-"""Persistent cosmetic curse effects and non-repeating shuffled response pools."""
-import json
-from pathlib import Path
-
-STATE_PATH = Path(__file__).resolve().parents[1] / "config" / "curse_effects.json"
-
-
-class CurseLedger:
-    def __init__(self, path=None):
-        self.path = Path(path) if path else STATE_PATH
-
-    def _read(self):
-        if not self.path.exists():
-            return {}
-        return json.loads(self.path.read_text(encoding="utf-8"))
-
-    def _write(self, state):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(self.path)
-
-    def get(self, guild, member):
-        return self._read().get(str(guild), {}).get(str(member))
-
-    def set(self, guild, member, record):
-        state = self._read()
-        state.setdefault(str(guild), {})[str(member)] = record
-        self._write(state)
-
-    def remove(self, guild, member):
-        state = self._read()
-        state.get(str(guild), {}).pop(str(member), None)
-        self._write(state)
-
-    def list(self, guild):
-        return list(self._read().get(str(guild), {}).values())
-
+"""Curse personality response and keyword pools."""
 
 CURSE_RESPONSES = [
     'You smell like expired sushi. 🤢',

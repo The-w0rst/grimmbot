@@ -39,7 +39,14 @@ class GrimmExtraCog(commands.Cog):
     async def bonk(self, ctx, member: discord.Member | None = None):
         """Bonk a member with Grimm's trusty femur."""
         member = member or ctx.author
-        await send_character(ctx, "grimm", f"*bonks {member.display_name} on the head with a femur*")
+        lines = [
+            "*bonks {name} on the head with a femur*",
+            "*gently taps {name} with the emergency bone of judgment*",
+            "*deploys a tiny skeletal bonk against {name}'s questionable decisions*",
+            "*bonks {name} and politely files the incident under bone business*",
+        ]
+        line = self.responses.choose("bonk", lines).format(name=member.display_name)
+        await send_character(ctx, "grimm", line)
 
     @commands.command(name="inventory")
     async def show_inventory(self, ctx):

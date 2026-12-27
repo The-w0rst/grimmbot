@@ -7,6 +7,7 @@ from weakref import WeakValueDictionary
 import discord
 from discord.ext import commands
 
+from src.activity_logger import audit_action, audit_note
 from src.command_routing import admin_context
 from src.reaction_role_store import Binding, ReactionRoleStore
 from src.role_safety import SENSITIVE_ROLE_FLAGS, role_allowed, privileged
@@ -138,7 +139,10 @@ class ReactionRolesCog(commands.Cog):
                 return
             await ctx.send("The signup could not be completed and its incomplete message was removed. Check permissions and local storage.")
             return
-        await ctx.send(f"Signup posted in {channel.mention}: {message.jump_url}", allowed_mentions=discord.AllowedMentions.none())
+        audited = audit_action("reaction_role_signup", guild.id, actor_id=ctx.author.id, role_id=role.id,
+                               channel_id=channel.id, message_id=message.id)
+        await ctx.send(f"Signup posted in {channel.mention}: {message.jump_url}" + audit_note(audited),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     async def _update(self, payload, add):
         if payload.guild_id is None or str(payload.emoji) != REACTION:
@@ -182,8 +186,12 @@ class ReactionRolesCog(commands.Cog):
         try:
             if add and role not in member.roles:
                 await member.add_roles(role, reason="Self-assigned by reaction-role signup")
+                audit_action("reaction_role_added", guild.id, actor_id=member.id, target_id=member.id, role_id=role.id,
+                             channel_id=channel.id, message_id=binding.message_id)
             elif not add and role in member.roles:
                 await member.remove_roles(role, reason="Reaction-role signup removed")
+                audit_action("reaction_role_removed", guild.id, actor_id=member.id, target_id=member.id, role_id=role.id,
+                             channel_id=channel.id, message_id=binding.message_id)
         except discord.HTTPException:
             logger.warning("Discord declined a reaction-role update in guild %s", guild.id)
 

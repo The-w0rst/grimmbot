@@ -11,11 +11,9 @@
 # Project repository: https://github.com/The-w0rst/grimmbot
 
 import discord
-from src.role_safety import safe_fun_role
 from discord.ext import commands, tasks
 import random
 import os
-import asyncio
 import openai
 import datetime
 import logging
@@ -24,9 +22,11 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
-from src.custom_emoji import character_line
+from src.custom_emoji import character_line, send_character
+from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
+from src.persona_responses import ResponsePool
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
-from src.server_layout import public_announcement_channel
+from src.gift_schedule import GiftSchedule, gift_preview, run_daily_curses, run_gifts
 from src import personality, squad_events
 from pathlib import Path
 from src.logger import setup_logging, log_message
@@ -99,51 +99,44 @@ cursed_user_name = None
 # === Daily Curse Scheduler ===
 
 
-# Run the daily curse at noon local time
-@tasks.loop(time=datetime.time(hour=12))
+# Legacy fallback: use the same durable schedule as the production cog.
+daily_curse_schedule = GiftSchedule()
+
+
+def _daily_protected(member):
+    return any(role.name in {"Grimm's Shield", "Bloom's Blessing"} for role in member.roles)
+
+
+@tasks.loop(minutes=1)
 async def pick_daily_cursed():
-    global cursed_user_id, cursed_user_name
-    guild = discord.utils.get(bot.guilds)
-    if not guild:
-        return
-
-    members = [m for m in guild.members if not m.bot]
-    if not members:
-        return
-
-    chosen = random.choice(members)
-    cursed_user_id = chosen.id
-    cursed_user_name = chosen.display_name
-    channel = public_announcement_channel(guild)
-    if channel is None:
-        return
-    await channel.send(
-        f"😼 A new curse has been cast... {cursed_user_name} is now cursed for 24 hours."
+    await run_daily_curses(
+        bot, lambda guild: "Sushi Tax", _daily_protected,
+        schedule=daily_curse_schedule,
     )
 
 
-# Hand out a gift at noon local time
-@tasks.loop(time=datetime.time(hour=12))
+@tasks.loop(minutes=1)
 async def daily_gift():
-    """Give a random user a random gift from Curse."""
-    guild = discord.utils.get(bot.guilds)
-    if not guild:
-        return
-    members = [m for m in guild.members if not m.bot]
-    if not members:
-        return
-    recipient = random.choice(members)
+    """Give each guild a random gift at noon UTC once per day."""
+    await run_gifts(bot, "curse", _deliver_daily_gift, schedule=daily_curse_schedule)
+
+
+async def _deliver_daily_gift(guild, channel, recipient):
     gift = random.choice(gifts)
-    channel = public_announcement_channel(guild)
-    if channel is None:
-        return
-    if gift["positive"]:
-        line = random.choice(positive_gift_responses)
-    else:
-        line = random.choice(negative_gift_responses)
+    line = random.choice(positive_gift_responses if gift["positive"] else negative_gift_responses)
     await channel.send(
-        f"🎁 {recipient.display_name}, " + line.format(gift=gift["name"])
+        f"🎁 {recipient.display_name}, " + line.format(gift["name"]),
+        allowed_mentions=discord.AllowedMentions.none(),
     )
+
+
+@bot.command()
+@commands.guild_only()
+@commands.has_permissions(administrator=True)
+async def giftpreview(ctx):
+    """Preview the scheduled gift and the daily cosmetic curse."""
+    await gift_preview(ctx, "curse", gifts,
+                       curse_names=["Sushi Tax"], protected=_daily_protected)
 
 
 # === Curse Interactions ===
@@ -395,16 +388,16 @@ negative_gift_responses = [
 
 # Responses when the fent cloud knocks out a player
 fent_player_responses = [
-    "is knocked out by the fent cloud and vanishes for {minutes} minute(s).",
-    "succumbs to the haze. See you in {minutes} minute(s).",
-    "drops like a rock. Shadow banned for {minutes} minute(s)!",
-    "coughs and fades away for {minutes} minute(s).",
-    "can't handle the cloud and disappears for {minutes} minute(s).",
-    "is overwhelmed and poofs for {minutes} minute(s).",
-    "gets a face full of fent and dozes off for {minutes} minute(s).",
-    "slinks away, cursed, for {minutes} minute(s).",
-    "vanishes into the mist for {minutes} minute(s).",
-    "is whisked to the shadow realm for {minutes} minute(s).",
+    "is knocked out by the fent cloud and vanishes for {minutes} minute(s) (cosmetic only).",
+    "succumbs to the haze. See you in {minutes} minute(s) (cosmetic only).",
+    "pretends to be shadow-banned for {minutes} minute(s) (cosmetic only; no timeout or mute).",
+    "coughs and fades away for {minutes} minute(s) (cosmetic only).",
+    "can't handle the cloud and disappears for {minutes} minute(s) (cosmetic only).",
+    "is overwhelmed and poofs for {minutes} minute(s) (cosmetic only).",
+    "gets a face full of fent and dozes off for {minutes} minute(s) (cosmetic only).",
+    "slinks away, cursed, for {minutes} minute(s) (cosmetic only).",
+    "vanishes into the mist for {minutes} minute(s) (cosmetic only).",
+    "is whisked to the shadow realm for {minutes} minute(s) (cosmetic only).",
 ]
 
 # Responses when a bot gets hit by the fent cloud
@@ -456,23 +449,6 @@ async def chatgpt_reply(prompt: str, context=None) -> str:
     except Exception as exc:
         logger.error("OpenAI error: %s", type(exc).__name__)
         return "Problem contacting OpenAI."
-
-
-async def _collect_statement(member: discord.Member, issue: str) -> str | None:
-    """DM ``member`` for their side of the issue."""
-    try:
-        await member.send(f"What's your side on '{issue}'?")
-    except discord.Forbidden:
-        return None
-
-    def check(m: discord.Message) -> bool:
-        return m.author == member and isinstance(m.channel, discord.DMChannel)
-
-    try:
-        msg = await bot.wait_for("message", check=check, timeout=120)
-    except asyncio.TimeoutError:
-        return None
-    return msg.content.strip()
 
 
 # === On Ready ===
@@ -592,7 +568,9 @@ async def on_message(message):
         return
     lowered = message.content.lower()
 
-    if message.author.id == cursed_user_id:
+    daily = daily_curse_schedule.get(message.guild.id)
+    manual = nickname_effects.ledger.get(message.guild.id, message.author.id, persona="curse")
+    if ((daily and daily[0] == message.author.id) or manual) and not curse_protected(message.author):
         if random.random() < 0.2:
             await message.channel.send(
                 embed=embed_msg(
@@ -613,14 +591,33 @@ async def on_message(message):
 
 # === Manual Curse Assignment ===
 
+nickname_effects = NicknameEffects()
+nickname_names = ResponsePool()
+
+
+async def apply_nickname_curse(ctx, member, *, role=False):
+    if member.bot or curse_protected(member):
+        await send_character(ctx, "curse", f"{member.display_name} is protected from curses.")
+        return
+    label = nickname_names.choose(("curse", ctx.guild.id, member.id), CURSE_NAMES)
+    result = await nickname_effects.apply(ctx.guild, ctx.author, member, "curse", label, grant_cursed_role=role)
+    await send_character(ctx, "curse", result)
+
+
+@bot.command(aliases=["admin_curse"])
+@commands.guild_only()
+@commands.has_guild_permissions(administrator=True)
+async def curse(ctx, member: discord.Member):
+    """Admin: give someone a temporary harmless nickname curse."""
+    await apply_nickname_curse(ctx, member)
+
 
 @bot.command()
-@commands.has_permissions(administrator=True)
-async def curse(ctx, member: discord.Member):
-    global cursed_user_id, cursed_user_name
-    cursed_user_id = member.id
-    cursed_user_name = member.display_name
-    await ctx.send(f"😾 Manual curse activated. {member.display_name} is now cursed.")
+@commands.guild_only()
+@commands.has_guild_permissions(administrator=True)
+async def uncurse(ctx, member: discord.Member):
+    """Admin: undo a temporary nickname curse."""
+    await send_character(ctx, "curse", await nickname_effects.clear(ctx.guild, ctx.author, member, "curse"))
 
 
 # === Other Commands ===
@@ -628,10 +625,12 @@ async def curse(ctx, member: discord.Member):
 
 @bot.command()
 async def whois_cursed(ctx):
-    if cursed_user_name:
-        await ctx.send(f"😼 {cursed_user_name} is still cursed... for now.")
-    else:
-        await ctx.send("No one's cursed. Weak.")
+    records = nickname_effects.ledger.list(ctx.guild.id, persona="curse") if ctx.guild else []
+    lines = [f"{r['display_name']}: **{r['label']}**" for r in records[:20]]
+    daily = daily_curse_schedule.get(ctx.guild.id) if ctx.guild else None
+    if daily:
+        lines.append(f"Daily cosmetic curse: {daily[1]} — **{daily[2]}**")
+    await ctx.send("Active curses:\n" + "\n".join(lines) if lines else "No one's cursed. Weak.")
 
 
 @bot.command()
@@ -762,13 +761,13 @@ async def scratch(ctx, member: discord.Member = None):
 
 
 @bot.command()
+@commands.guild_only()
 async def pet(ctx):
     """Attempt to pet Curse."""
-    global cursed_user_id, cursed_user_name
     outcome = random.random()
     if outcome < 0.33:
         await ctx.send(
-            "😼 Curse hurls a fent brick into the ceiling fan! A cloud of fent fills the room."
+            "😼 Curse sends up an imaginary chaos cloud! Roleplay only; nobody is muted, timed out, or shadow-banned."
         )
         for member in ctx.guild.members:
             if member == bot.user:
@@ -789,58 +788,29 @@ async def pet(ctx):
     elif outcome < 0.66:
         await ctx.send("😼 *purrs softly* Maybe I'll spare you... for now.")
     else:
-        await ctx.send(
-            f"*scratches {ctx.author.display_name} and hisses.* You're cursed now!"
-        )
-        cursed_user_id = ctx.author.id
-        cursed_user_name = ctx.author.display_name
-        try:
-            await ctx.author.edit(nick=f"Cursed {ctx.author.display_name}")
-        except discord.Forbidden:
-            pass
-        guild = ctx.guild
-        role = discord.utils.get(guild.roles, name="Cursed")
-        if role is None and guild.me.guild_permissions.manage_roles:
-            role = await guild.create_role(
-                name="Cursed", colour=discord.Colour.purple()
-            )
-        if not safe_fun_role(guild, role):
-            return
-        try:
-            await ctx.author.add_roles(role)
-        except discord.Forbidden:
-            pass
+        await apply_nickname_curse(ctx, ctx.author, role=True)
 
 
 @bot.command()
+@commands.guild_only()
 async def curse_me(ctx):
-    global cursed_user_id, cursed_user_name
-    cursed_user_id = ctx.author.id
-    cursed_user_name = ctx.author.display_name
-    await ctx.send(f"😾 Fine. {ctx.author.display_name} is now cursed.")
+    """Opt in to a random cosmetic nickname curse for 24h."""
+    await apply_nickname_curse(ctx, ctx.author)
+
+
+@bot.command()
+@commands.guild_only()
+async def uncurse_me(ctx):
+    """Remove your temporary nickname curse."""
+    result = await nickname_effects.clear(ctx.guild, ctx.author, ctx.author, "curse")
+    await send_character(ctx, "curse", result)
 
 
 @bot.command(name="judge")
 @commands.cooldown(1, 60, commands.BucketType.user)
-async def judge(ctx, other: discord.Member, *, issue: str):
-    """Ask Curse to judge an argument."""
-    side1 = await _collect_statement(ctx.author, issue)
-    if side1 is None:
-        await ctx.send(f"Couldn't get {ctx.author.display_name}'s statement.")
-        return
-    side2 = await _collect_statement(other, issue)
-    if side2 is None:
-        await ctx.send(f"Couldn't get {other.display_name}'s statement.")
-        return
-    prompt = (
-        f"Issue: {issue}\n"
-        f"User1 ({ctx.author.display_name}): {side1}\n"
-        f"User2 ({other.display_name}): {side2}\n"
-        "Give your verdict in character as Curse."
-    )
-    reply = await chatgpt_reply(prompt, ctx)
-    for chunk in [reply[i:i + 1900] for i in range(0, len(reply), 1900)]:
-        await ctx.send(chunk)
+async def judge(ctx, *, request: str = ""):
+    """Private judgement is unavailable until the judgement module loads."""
+    await ctx.send("Private judgement is temporarily unavailable. Please try again later.")
 
 
 @bot.command()

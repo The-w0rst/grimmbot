@@ -67,10 +67,10 @@ def _restriction(check):
         perms = cells.get("perms", {})
         return ", ".join(key.replace("_", " ") for key, value in perms.items() if value) or "restricted"
     if name == "permission_check":
-        cells = dict(zip(check.__code__.co_freevars, (c.cell_contents for c in check.__closure__ or ())))
-        if not cells.get("allowed_roles") and not cells.get("allowed_users"):
+        # A role-gated member command is not an administrator-only command.
+        if getattr(check, "configured_roles", ()):
             return None
-        return "configured access"
+        return "configured user access" if getattr(check, "configured_user_allowlist", False) else None
     return "restricted"
 
 
@@ -83,6 +83,24 @@ def _restrictions(command, persona):
     if persona == "goon" and command.qualified_name not in GOON_INFO:
         labels.add("server administrator")
     return sorted(labels)
+
+
+def _configured_access(command):
+    notes = []
+    current = command
+    while current is not None:
+        for check in current.checks:
+            roles = getattr(check, "configured_roles", ())
+            if roles:
+                role_names = " or ".join(roles)
+                notes.append(f"Requires {role_names} role or server admin/owner.")
+                if getattr(check, "configured_user_allowlist", False):
+                    notes.append("Configured users are also allowed.")
+        current = current.parent
+    if command.cooldown:
+        rate = command.cooldown.rate
+        notes.append(f"Cooldown: {rate} {'use' if rate == 1 else 'uses'} per {command.cooldown.per:g}s.")
+    return " ".join(notes)
 
 
 def _category(command):
@@ -108,6 +126,9 @@ def catalog(bot, persona, admin=False):
         signature = command.signature.strip()
         usage = prefix + command.qualified_name + (" " + signature if signature else "")
         description = command.short_doc or DESCRIPTIONS.get(command.qualified_name) or f"Run {command.qualified_name.replace('_', ' ')}."
+        access = _configured_access(command)
+        if access:
+            description += " " + access
         if command.cog and command.cog.qualified_name == "CyberpunkCampaignCog":
             description += " In #neon-goon-city."
         aliases = [

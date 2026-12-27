@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "config" / "guild_data.sqlite3"
@@ -45,14 +46,18 @@ class GuildData:
     def __init__(self, path=None):
         self.path = Path(path) if path is not None else DB_PATH
         with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
             con.execute("""
                 CREATE TABLE IF NOT EXISTS xp (
                     guild_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     score INTEGER NOT NULL CHECK (score >= 0),
+                    last_awarded REAL,
                     PRIMARY KEY (guild_id, user_id)
                 )
             """)
+            if "last_awarded" not in {row[1] for row in con.execute("PRAGMA table_info(xp)")}:
+                con.execute("ALTER TABLE xp ADD COLUMN last_awarded REAL")
             con.execute("""
                 CREATE TABLE IF NOT EXISTS tags (
                     guild_id TEXT NOT NULL,
@@ -69,12 +74,15 @@ class GuildData:
             self.path.chmod(0o600)
         return con
 
-    def add_xp(self, guild_id, user_id):
+    def add_xp(self, guild_id, user_id, now=None, cooldown=30):
+        """Atomically award at most one point per cooldown across events/restarts."""
+        now = time.time() if now is None else now
         with closing(self._connect()) as con, con:
-            con.execute("""
-                INSERT INTO xp (guild_id, user_id, score) VALUES (?, ?, 1)
-                ON CONFLICT (guild_id, user_id) DO UPDATE SET score = score + 1
-            """, (str(guild_id), str(user_id)))
+            return con.execute("""
+                INSERT INTO xp (guild_id, user_id, score, last_awarded) VALUES (?, ?, 1, ?)
+                ON CONFLICT (guild_id, user_id) DO UPDATE SET score = score + 1, last_awarded = excluded.last_awarded
+                WHERE xp.last_awarded IS NULL OR excluded.last_awarded >= xp.last_awarded + ?
+            """, (str(guild_id), str(user_id), now, cooldown)).rowcount > 0
 
     def get_xp(self, guild_id, user_id):
         with closing(self._connect()) as con:

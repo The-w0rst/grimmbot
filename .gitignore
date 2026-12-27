@@ -88,3 +88,16 @@ config/command-help-*.local.tmp
 
 # Private local reaction-role bindings
 config/reaction_roles.sqlite3*
+
+# Private scheduled gifts and authorized local EPIC content
+config/gift_schedule.sqlite3*
+localtracks/epic_lyrics/*
+!localtracks/epic_lyrics/README.md
+config/nickname_effects.sqlite3*
+config/judge_cases.sqlite3*
+
+# Private moderation warning history
+config/moderation_warnings.sqlite3*
+
+# Private reminder and Starboard state
+config/durable_events.sqlite3*

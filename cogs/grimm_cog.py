@@ -1,8 +1,9 @@
-from src.server_layout import public_announcement_channel
+from src.gift_schedule import eligible_members, gift_preview, run_gifts
 from src.command_routing import public_chatter_allowed
 import discord
 from src.role_safety import safe_fun_role
 from src.persona_responses import ResponsePool
+from src.nickname_effects import NicknameEffects, GRIMM_NICKNAMES
 from src.permissions import apply_cooldown, permission_check
 from src.custom_emoji import gift_emoji, character_line, send_character
 from discord.ext import commands, tasks
@@ -49,6 +50,7 @@ class GrimmCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.responses = ResponsePool()
+        self.nicknames = NicknameEffects()
         self.user_interactions = {}
         self.gifts = [
             {"name": "a polished bone charm", "positive": True},
@@ -117,24 +119,16 @@ class GrimmCog(commands.Cog):
     async def cog_unload(self):
         self.daily_gift.cancel()
 
-    @tasks.loop(hours=24)
+    @tasks.loop(minutes=1)
     async def daily_gift(self):
-        """Give a random user a Grimm-style gift."""
-        await self.bot.wait_until_ready()
-        guild = discord.utils.get(self.bot.guilds)
-        if not guild:
-            return
-        members = [m for m in guild.members if not m.bot]
-        if not members:
-            return
-        recipient = random.choice(members)
-        interactions = self.user_interactions.get(recipient.id, 0)
+        """Poll every minute for a durable, once-per-24-hour guild gift."""
+        await run_gifts(self.bot, "grimm", self._deliver_gift)
+
+    async def _deliver_gift(self, guild, channel, recipient):
+        interactions = self.user_interactions.get((guild.id, recipient.id), 0)
         positive = interactions >= 5
         choices = [g for g in self.gifts if g["positive"] == positive]
         gift = random.choice(choices)
-        channel = public_announcement_channel(guild)
-        if channel is None:
-            return
         if positive:
             line = random.choice(self.positive_gift_responses)
             await self.apply_positive_effect(recipient)
@@ -142,11 +136,21 @@ class GrimmCog(commands.Cog):
             line = random.choice(self.negative_gift_responses)
             await self.apply_negative_effect(recipient)
         await channel.send(
-            f"{gift_emoji(guild, 'grimm')} {recipient.display_name}, " + line.format(gift=gift["name"])
+            f"{gift_emoji(guild, 'grimm')} {recipient.display_name}, " + line.format(gift=gift["name"]),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
+
+    @commands.command()
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def giftpreview(self, ctx):
+        """Preview a scheduled gift without changing the schedule or roles."""
+        await gift_preview(ctx, "grimm", self.gifts)
 
     async def apply_positive_effect(self, member: discord.Member):
         guild = member.guild
+        if member not in eligible_members(guild):
+            return
         role = discord.utils.get(guild.roles, name="Grimm's Shield")
         if role is None and guild.me.guild_permissions.manage_roles:
             role = await guild.create_role(
@@ -160,6 +164,8 @@ class GrimmCog(commands.Cog):
             pass
 
     async def apply_negative_effect(self, member: discord.Member):
+        if member not in eligible_members(member.guild):
+            return
         role = discord.utils.get(member.guild.roles, name="Grimm's Shield")
         if safe_fun_role(member.guild, role):
             try:
@@ -296,28 +302,20 @@ class GrimmCog(commands.Cog):
         send_status("active", f"Flipped off {member.display_name}")
 
     @commands.command()
+    @commands.guild_only()
     async def nickname(self, ctx, member: discord.Member = None):
-        """Playfully call someone a grumpy nickname."""
+        """Take a 24h Grimm nickname; only admins may select someone else."""
         member = member or ctx.author
-        names = [
-            'Bone-for-brains',
-            'Lopsided bonehead',
-            'Spineless clank',
-            'Gloomy goon',
-            'Dusty dingbat',
-            'Clattering fool',
-            'Creaky numbskull',
-            'Rattle-boned scatterbrain',
-            'Moldy misfit',
-            'Walking pile of leftovers',
-            'Half-baked horror',
-            'Crooked cranium',
-            'Shaky shinbone',
-            'Dust-covered dunce',
-            'Wobbly wishbone',
-        ]
-        await send_character(ctx, "grimm", f"{member.mention}, you're a {self.responses.choose('nickname', names)}.")
-        send_status("active", f"Called {member.display_name} a nickname")
+        label = self.responses.choose(("nickname", ctx.guild.id, member.id), GRIMM_NICKNAMES)
+        result = await self.nicknames.apply(ctx.guild, ctx.author, member, "grimm", label)
+        await send_character(ctx, "grimm", result)
+
+    @commands.command()
+    @commands.guild_only()
+    async def unnickname(self, ctx, member: discord.Member = None):
+        """Undo your Grimm nickname; admins may undo another member's."""
+        result = await self.nicknames.clear(ctx.guild, ctx.author, member or ctx.author, "grimm")
+        await send_character(ctx, "grimm", result)
 
     @commands.command()
     async def brood(self, ctx):
@@ -387,9 +385,8 @@ class GrimmCog(commands.Cog):
             return
         if message.author == self.bot.user or message.author.bot:
             return
-        self.user_interactions[message.author.id] = (
-            self.user_interactions.get(message.author.id, 0) + 1
-        )
+        key = (message.guild.id, message.author.id)
+        self.user_interactions[key] = self.user_interactions.get(key, 0) + 1
         # The standalone Grimm handler retains its full personality and editable keyword set.
         if (getattr(self.bot, "is_squad_supervisor", False) or getattr(self.bot, "squad_persona", "") == "grimm"
                 or message.content.startswith(("!", "*", "?", "~"))):

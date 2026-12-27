@@ -1,4 +1,3 @@
-import asyncio
 import json
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -27,21 +26,26 @@ def context(server, author):
 
 
 @pytest.mark.asyncio
-async def test_xp_callbacks_isolate_guilds_and_survive_restart(tmp_path):
+async def test_xp_callbacks_isolate_guilds_and_survive_restart(tmp_path, monkeypatch):
     path = tmp_path / "guild_data.sqlite3"
     common = member(101, "Common")
     a_only = member(102, "A only")
     b_only = member(103, "Secret B")
     robot = member(104, "Bot", bot=True)
     a, b = guild(10, common, a_only, robot), guild(20, common, b_only)
-    cog = XPCog(None, GuildData(path))
-    # Concurrent message handlers must not overwrite one another.
-    await asyncio.gather(*(cog.on_message(NS(guild=a, author=common)) for _ in range(16)))
-    await cog.on_message(NS(guild=a, author=a_only))
-    await cog.on_message(NS(guild=b, author=common))
-    await cog.on_message(NS(guild=b, author=b_only))
-    await cog.on_message(NS(guild=a, author=robot))
-    await cog.on_message(NS(guild=None, author=common))
+    monkeypatch.setattr("cogs.xp_cog.public_chatter_allowed", lambda _: True)
+    monkeypatch.setattr("cogs.xp_cog.member_readable", lambda *_: True)
+    now = [100.0]
+    cog = XPCog(None, GuildData(path), clock=lambda: now[0], cooldown=30)
+    chan = NS()
+    for _ in range(16):
+        await cog.on_message(NS(guild=a, author=common, content="hello", channel=chan))
+        now[0] += 30
+    await cog.on_message(NS(guild=a, author=a_only, content="hello", channel=chan))
+    await cog.on_message(NS(guild=b, author=common, content="hello", channel=chan))
+    await cog.on_message(NS(guild=b, author=b_only, content="hello", channel=chan))
+    await cog.on_message(NS(guild=a, author=robot, content="hello", channel=chan))
+    await cog.on_message(NS(guild=None, author=common, content="hello", channel=chan))
 
     restarted = XPCog(None, GuildData(path))
     ctx = context(a, common)
@@ -138,7 +142,7 @@ async def test_legacy_custom_commands_copy_to_private_file_without_cross_guild_l
     legacy.write_text(json.dumps(original))
     monkeypatch.setattr(custom_commands_cog, "COMMANDS_PATH", local)
     monkeypatch.setattr(custom_commands_cog, "LEGACY_COMMANDS_PATH", legacy)
-    monkeypatch.setattr(custom_commands_cog, "public_chatter_allowed", lambda _: True)
+    monkeypatch.setattr(custom_commands_cog, "public_chatter_allowed", lambda _, **kw: True)
     cog = custom_commands_cog.CustomCommandsCog(None)
     assert json.loads(local.read_text()) == original
     assert json.loads(legacy.read_text()) == original

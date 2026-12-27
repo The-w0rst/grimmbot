@@ -1,15 +1,14 @@
-from src.server_layout import public_announcement_channel
+from src.gift_schedule import GiftSchedule, gift_preview, run_daily_curses, run_gifts
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
-from src.role_safety import safe_fun_role, target_allowed
-from src.curse_effects import CurseLedger, CURSE_RESPONSES, CURSE_KEYWORDS
+from src.curse_effects import CURSE_RESPONSES, CURSE_KEYWORDS
+from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
 from src.persona_responses import ResponsePool
 from src.custom_emoji import gift_emoji, character_line, send_character
 from discord.ext import commands, tasks
 import random
 import os
 import asyncio
-import datetime
 from src.logger import log_message
 from config.settings import get_env_vars
 
@@ -23,12 +22,10 @@ CURSE_API_KEY_1, CURSE_API_KEY_2, CURSE_API_KEY_3 = get_env_vars(
     "CURSE_API_KEY_3",
 )
 
-CURSE_BLOCK_ROLES = ["Grimm's Shield", "Bloom's Blessing"]
-
 
 def is_protected(member: discord.Member) -> bool:
     """Check if a member has a role that blocks Curse."""
-    return any(role.name in CURSE_BLOCK_ROLES for role in member.roles)
+    return curse_protected(member)
 
 
 class CurseCog(commands.Cog):
@@ -38,11 +35,11 @@ class CurseCog(commands.Cog):
         self.bot = bot
         self.cursed_user_id = None
         self.cursed_user_name = None
-        self.daily_curses = {}
+        self.daily_curses = GiftSchedule()
         self.curse_responses = list(CURSE_RESPONSES)
         self.curse_keywords = {key: list(lines) for key, lines in CURSE_KEYWORDS.items()}
         self.responses = ResponsePool()
-        self.curses = CurseLedger()
+        self.nicknames = NicknameEffects()
         self.gifts = [
             {"name": "a bucket of fent", "positive": False},
             {"name": "some fresh sushi", "positive": True},
@@ -97,58 +94,7 @@ class CurseCog(commands.Cog):
         ]
         # Additional curses that administrators can inflict. These only tweak
         # nicknames or roles and never ban or kick a user.
-        self.admin_curses = [
-            "Fish-Breath",
-            "Glitter-Paws",
-            "Captain Hairball",
-            "Tuna Breath",
-            "Sir Whiskers",
-            "Meow Master",
-            "Sneaky Paws",
-            "Fuzzy Brain",
-            "Noodle Cat",
-            "Sock Stealer",
-            "Pillow Hog",
-            "Dust Bunny",
-            "Lint Licker",
-            "Yarn Chaser",
-            "Biscuit Bandit",
-            "Cranky Claws",
-            "Fent Sniffer",
-            "Sardine Breath",
-            "Laser Dodger",
-            "Couch Shredder",
-            "Midnight Muncher",
-            "Ghost Whisperer",
-            "Soggy Paws",
-            "Sleepy Tail",
-            "Glitter Magnet",
-            "Tuna Troublemaker",
-            "Whisker Wiggler",
-            "Sock Nibbler",
-            "Furball Frenzy",
-            "Shadow Sneaker",
-            "Yawn Master",
-            "Snack Thief",
-            "Paw Licker",
-            "Cuddle Dodger",
-            "Dream Chaser",
-            "Purr Monster",
-            "Tail Biter",
-            "Glitter Dodger",
-            "Scarf Snuggler",
-            "Crate Hider",
-            "Nap Champ",
-            "Spooky Snoozer",
-            "Bacon Beggar",
-            "Puzzle Whiskers",
-            "Nickname Nuisance",
-            "Whisker Wizard",
-            "Sleepy Sprite",
-            "Fancy Fangs",
-            "Cloud Hopper",
-            "Soft Stepper",
-        ]
+        self.admin_curses = list(CURSE_NAMES)
         self.positive_gift_responses = [
             "Curse reluctantly gives you {gift}.",
             "With a sly grin, Curse drops {gift} in your lap.",
@@ -161,11 +107,11 @@ class CurseCog(commands.Cog):
         ]
 
         self.fent_player_responses = [
-            "is knocked out by the fent cloud and vanishes for {minutes} minute(s).",
-            "succumbs to the haze. See you in {minutes} minute(s).",
-            "drops like a rock. Shadow banned for {minutes} minute(s)!",
-            "coughs and fades away for {minutes} minute(s).",
-            "can't handle the cloud and disappears for {minutes} minute(s).",
+            "pretends to vanish in the cartoon cloud for {minutes} minute(s) (cosmetic only).",
+            "pretends to nap for {minutes} minute(s) (cosmetic only).",
+            "pretends to be shadow-banned for {minutes} minute(s) (cosmetic only; no timeout or mute).",
+            "pretends to fade into the mist for {minutes} minute(s) (cosmetic only).",
+            "pretends to disappear for {minutes} minute(s) (cosmetic only).",
         ]
 
         self.fent_bot_responses = [
@@ -258,57 +204,47 @@ class CurseCog(commands.Cog):
         self.pick_daily_cursed.start()
         self.daily_gift.start()
 
-    # Run the daily curse at noon local time
+    # Poll for the noon-UTC occurrence, allowing one catch-up after today's noon.
     async def cog_unload(self):
         self.pick_daily_cursed.cancel()
         self.daily_gift.cancel()
 
-    @tasks.loop(time=datetime.time(hour=12))
+    @tasks.loop(minutes=1)
     async def pick_daily_cursed(self):
-        guild = discord.utils.get(self.bot.guilds)
-        if not guild:
-            return
-        members = [m for m in guild.members if not m.bot and not is_protected(m)]
-        if not members:
-            return
-        chosen = random.choice(members)
-        self.cursed_user_id = chosen.id
-        self.cursed_user_name = chosen.display_name
-        daily_name = self.responses.choose(("daily-curse", guild.id), self.admin_curses)
-        self.daily_curses[guild.id] = (chosen.id, chosen.display_name, daily_name)
-        channel = public_announcement_channel(guild)
-        if channel is None:
-            return
-        await channel.send(
-            f"😼 A new curse has been cast... {self.cursed_user_name} is now cursed with **{daily_name}** for 24 hours."
+        await run_daily_curses(
+            self.bot,
+            lambda guild: self.responses.choose(("daily-curse", guild.id), self.admin_curses),
+            is_protected, schedule=self.daily_curses,
         )
 
-    # Hand out a gift at noon local time
-    @tasks.loop(time=datetime.time(hour=12))
+    @tasks.loop(minutes=1)
     async def daily_gift(self):
-        """Give a random user a random gift from Curse."""
-        guild = discord.utils.get(self.bot.guilds)
-        if not guild:
-            return
-        members = [m for m in guild.members if not m.bot]
-        if not members:
-            return
-        recipient = random.choice(members)
+        """Give each guild a random gift at noon UTC once per day."""
+        await run_gifts(self.bot, "curse", self._deliver_gift, schedule=self.daily_curses)
+
+    @commands.command()
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def giftpreview(self, ctx):
+        """Preview the daily gift and curse without changing any saved effects."""
+        await gift_preview(ctx, "curse", self.gifts,
+                           curse_names=self.admin_curses, protected=is_protected)
+
+    async def _deliver_gift(self, guild, channel, recipient):
         gift = random.choice(self.gifts)
-        channel = public_announcement_channel(guild)
-        if channel is None:
-            return
         if gift["positive"]:
             line = random.choice(self.positive_gift_responses)
         else:
             line = random.choice(self.negative_gift_responses)
         await channel.send(
-            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"])
+            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"]),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
 
         if gift["name"] == "a bucket of fent":
             await channel.send(
-                f"{recipient.display_name}, do you want to start a fent party? (yes/no)"
+                f"{recipient.display_name}, start a *fictional* chaos-party scene? (yes/no) "
+                "No actual member restrictions or role changes."
             )
 
             def check(m: discord.Message) -> bool:
@@ -373,7 +309,8 @@ class CurseCog(commands.Cog):
             return
         lowered = message.content.lower()
         daily = self.daily_curses.get(message.guild.id)
-        if ((daily and daily[0] == message.author.id) or self.curses.get(message.guild.id, message.author.id)) and random.random() < 0.2:
+        manual = self.nicknames.ledger.get(message.guild.id, message.author.id, persona="curse")
+        if ((daily and daily[0] == message.author.id) or manual) and not is_protected(message.author) and random.random() < 0.2:
             line = f"{message.author.display_name}, {self.responses.choose('cursed-banter', self.curse_responses)}"
             await message.channel.send(character_line(message.guild, "curse", line))
             return
@@ -393,75 +330,31 @@ class CurseCog(commands.Cog):
             ])
             await message.channel.send(character_line(message.guild, "curse", line))
 
-    async def _apply_curse(self, ctx, member):
-        """Use the original 50 curse names as actual cosmetic effects."""
+    async def _apply_curse(self, ctx, member, *, grant_cursed_role=False):
+        """Use the original 50 curse names as reversible 24-hour cosmetic effects."""
         if member.bot or is_protected(member):
-            await ctx.send(f"{member.display_name} is protected from curses.")
+            await send_character(ctx, "curse", f"{member.display_name} is protected from curses.")
             return
-        guild = ctx.guild
-        previous = self.curses.get(guild.id, member.id)
-        base = previous["original_nick"] if previous and member.nick == previous["applied_nick"] else member.nick
-        base_name = base or member.name
-        curse = self.responses.choose(("curse", guild.id, member.id), self.admin_curses)
-        # Keep room for the curse name, and never stack successive prefixes.
-        nickname = f"{curse} {base_name}"[:32]
-        changeable = (member.id != guild.owner_id
-                      and guild.me.guild_permissions.manage_nicknames
-                      and member.top_role < guild.me.top_role)
-        # Record the intended effect before editing so a restart cannot lose undo data.
-        self.curses.set(guild.id, member.id, {
-            "curse": curse, "original_nick": base,
-            "applied_nick": nickname if changeable else None,
-            "display_name": base_name,
-        })
-        if changeable:
-            try:
-                await member.edit(nick=nickname, reason="CurseBot playful curse")
-            except discord.HTTPException:
-                changeable = False
-        if not changeable:
-            record = self.curses.get(guild.id, member.id)
-            record["applied_nick"] = previous["applied_nick"] if previous and member.nick == previous["applied_nick"] else None
-            self.curses.set(guild.id, member.id, record)
-        self.cursed_user_id = member.id
-        self.cursed_user_name = base_name
-        suffix = (f" Your nickname is now **{nickname}**." if changeable else
-                  " Your nickname stays unchanged (Discord role hierarchy or permissions); Curse will still tease you.")
-        await ctx.send(f"Curse rolls **{curse}** for {base_name}!{suffix} Use `?uncurse_me` to remove it.")
+        curse = self.responses.choose(("curse", ctx.guild.id, member.id), self.admin_curses)
+        result = await self.nicknames.apply(ctx.guild, ctx.author, member, "curse", curse, grant_cursed_role=grant_cursed_role)
+        await send_character(ctx, "curse", result)
 
     async def _clear_curse(self, ctx, member):
-        guild = ctx.guild
-        record = self.curses.get(guild.id, member.id)
-        if record is None:
-            await ctx.send("No saved nickname curse to remove.")
-            return
-        # Don't overwrite a nickname the member or staff changed independently.
-        if record["applied_nick"] is not None and member.nick == record["applied_nick"]:
-            try:
-                await member.edit(nick=record["original_nick"], reason="Remove playful CurseBot curse")
-            except discord.HTTPException:
-                await ctx.send("Discord would not let me restore that nickname; the saved curse remains so you can retry.")
-                return
-        self.curses.remove(guild.id, member.id)
-        if self.cursed_user_id == member.id:
-            self.cursed_user_id = self.cursed_user_name = None
-        await ctx.send(f"{member.display_name}, your curse has been lifted.")
+        result = await self.nicknames.clear(ctx.guild, ctx.author, member, "curse")
+        await send_character(ctx, "curse", result)
 
     @commands.command(aliases=["admin_curse"])
     @commands.guild_only()
-    @commands.has_permissions(administrator=True)
+    @commands.has_guild_permissions(administrator=True)
     async def curse(self, ctx, member: discord.Member):
-        """Admin: give a member a random harmless nickname curse."""
-        if member.id != ctx.author.id and not target_allowed(ctx.guild, ctx.author, member):
-            await ctx.send("That member is outside your moderation hierarchy.")
-            return
+        """Admin: give a member a random harmless 24h nickname curse."""
         await self._apply_curse(ctx, member)
 
     @commands.command()
     async def whois_cursed(self, ctx):
         """List the active named curses in this server."""
-        records = self.curses.list(ctx.guild.id) if ctx.guild else []
-        lines = [f"{r['display_name']}: **{r['curse']}**" for r in records[:20]]
+        records = self.nicknames.ledger.list(ctx.guild.id, persona="curse") if ctx.guild else []
+        lines = [f"{r['display_name']}: **{r['label']}**" for r in records[:20]]
         daily = self.daily_curses.get(ctx.guild.id) if ctx.guild else None
         if daily:
             lines.append(f"Daily curse: {daily[1]} — **{daily[2]}**")
@@ -508,12 +401,13 @@ class CurseCog(commands.Cog):
         await send_character(ctx, "curse", line.format(name=member.display_name))
 
     @commands.command()
+    @commands.guild_only()
     async def pet(self, ctx):
         """Attempt to pet Curse."""
         outcome = random.random()
         if outcome < 0.33:
             await ctx.send(
-                "😼 Curse hurls a fent brick into the ceiling fan! A cloud of fent fills the room."
+                "😼 Curse sends up an imaginary chaos cloud! Roleplay only; nobody is muted, timed out, or shadow-banned."
             )
             for member in ctx.guild.members:
                 if member == self.bot.user:
@@ -537,19 +431,7 @@ class CurseCog(commands.Cog):
             if is_protected(ctx.author):
                 await ctx.send(f"{ctx.author.display_name} is protected from curses.")
                 return
-            await self._apply_curse(ctx, ctx.author)
-            guild = ctx.guild
-            role = discord.utils.get(guild.roles, name="Cursed")
-            if role is None and guild.me.guild_permissions.manage_roles:
-                role = await guild.create_role(
-                    name="Cursed", colour=discord.Colour.purple()
-                )
-            if not safe_fun_role(guild, role):
-                return
-            try:
-                await ctx.author.add_roles(role)
-            except discord.Forbidden:
-                pass
+            await self._apply_curse(ctx, ctx.author, grant_cursed_role=True)
 
     @commands.command()
     @commands.guild_only()
@@ -565,12 +447,9 @@ class CurseCog(commands.Cog):
 
     @commands.command()
     @commands.guild_only()
-    @commands.has_permissions(administrator=True)
+    @commands.has_guild_permissions(administrator=True)
     async def uncurse(self, ctx, member: discord.Member):
         """Admin: undo a member's nickname curse."""
-        if member.id != ctx.author.id and not target_allowed(ctx.guild, ctx.author, member):
-            await ctx.send("That member is outside your moderation hierarchy.")
-            return
         await self._clear_curse(ctx, member)
 
     @commands.command()

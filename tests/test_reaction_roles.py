@@ -78,6 +78,7 @@ def world(tmp_path, monkeypatch):
     guild.fetch_member = AsyncMock(return_value=guild.member)
     bot = NS(get_guild=Mock(side_effect=lambda id_: guild if id_ == guild.id else None))
     ctx = NS(guild=guild, author=guild.author, channel=guild.logs, send=AsyncMock())
+    monkeypatch.setattr(rr, "audit_action", Mock(return_value=True))
     monkeypatch.setattr(command_routing, "private_logs", lambda g: g.logs)
     monkeypatch.setattr(rr, "configured_text_channel", lambda g, key, fallback: next(
         (channel for channel in g.channels if channel.name == fallback), None
@@ -122,6 +123,17 @@ async def test_signup_posts_to_member_channel_and_survives_restart(world):
     await restarted.on_raw_reaction_remove(payload(world, member=None))
     world.guild.fetch_member.assert_awaited_once_with(world.guild.member.id)
     world.guild.member.remove_roles.assert_awaited_once_with(world.role, reason="Reaction-role signup removed")
+    assert rr.audit_action.call_count == 3
+    assert [call.args[0] for call in rr.audit_action.call_args_list] == [
+        "reaction_role_signup", "reaction_role_added", "reaction_role_removed",
+    ]
+    for call in rr.audit_action.call_args_list:
+        assert call.args[1] == world.guild.id and call.kwargs["role_id"] == world.role.id
+        assert call.kwargs["channel_id"] == world.guild.public.id
+        assert call.kwargs["message_id"] == world.guild.public.message.id
+    assert rr.audit_action.call_args_list[0].kwargs["actor_id"] == world.guild.author.id
+    assert rr.audit_action.call_args_list[-1].kwargs["actor_id"] == world.guild.member.id
+    assert rr.audit_action.call_args_list[-1].kwargs["target_id"] == world.guild.member.id
 
 
 @pytest.mark.asyncio

@@ -1,19 +1,36 @@
+import asyncio
+import datetime
+import sqlite3
+
 import discord
 from discord.ext import commands
-import datetime
-from src.activity_logger import log_action
+
+from src.activity_logger import audit_action, audit_note
+from src.moderation_warnings import MAX_REASON, WarningStore, valid_reason
 from src.role_safety import target_allowed
 
-COG_VERSION = "1.5"
+COG_VERSION = "1.6"
+MAX_TIMEOUT_SECONDS = 28 * 24 * 60 * 60
+
+
+def can_moderate(ctx, member):
+    return (ctx.guild is not None and member.guild.id == ctx.guild.id
+            and target_allowed(ctx.guild, ctx.author, member))
 
 
 class ModerationCog(commands.Cog):
-    """Basic moderation commands. Version 1.4."""
+    """Basic moderation commands and durable private warning records."""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot: commands.Bot, store=None):
         self.bot = bot
-        self.warnings: dict[tuple[int, int], int] = {}
+        self.warning_store = store if store is not None else WarningStore()
         self.blacklist = {"badword"}
+
+    async def _valid_optional_reason(self, ctx, reason):
+        if reason is not None and valid_reason(reason) is None:
+            await ctx.send(f"Enter a reason of 1 to {MAX_REASON} characters, or omit the optional reason.")
+            return False
+        return True
 
     @commands.command()
     @commands.guild_only()
@@ -22,30 +39,91 @@ class ModerationCog(commands.Cog):
     async def mute(
         self, ctx, member: discord.Member, seconds: int, *, reason: str | None = None
     ):
-        """Temporarily mute a member."""
-        if not target_allowed(ctx.guild, ctx.author, member):
+        """Temporarily mute a member (1 second to 28 days)."""
+        if not can_moderate(ctx, member):
             await ctx.send("Role hierarchy prevents moderation of this member.")
             return
+        if not 1 <= seconds <= MAX_TIMEOUT_SECONDS:
+            await ctx.send("Choose a timeout from 1 second to 28 days.")
+            return
+        if not await self._valid_optional_reason(ctx, reason):
+            return
         try:
-            await member.timeout(datetime.timedelta(seconds=seconds), reason=reason)
-            await ctx.send(f"Muted {member.display_name} for {seconds} seconds.")
-            log_action(f"Muted {member.id} for {seconds}s", ctx.guild.id)
-        except Exception:
-            await ctx.send("Failed to mute.")
+            await member.timeout(datetime.timedelta(seconds=seconds), reason=valid_reason(reason))
+        except discord.HTTPException:
+            await ctx.send("Discord declined the timeout.")
+            return
+        audited = audit_action("member_muted", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id, seconds=seconds)
+        await ctx.send(f"Muted {member.display_name} for {seconds} seconds." + audit_note(audited))
 
-    @commands.command()
+    @commands.command(usage="<member> <reason>")
     @commands.guild_only()
     @commands.has_permissions(moderate_members=True)
     async def warn(self, ctx, member: discord.Member, *, reason: str | None = None):
-        """Warn a member and track warning count."""
-        if not ctx.guild or not target_allowed(ctx.guild, ctx.author, member):
+        """Record a persistent warning for a member. A reason is required; no DM is sent."""
+        if not can_moderate(ctx, member):
             await ctx.send("Role hierarchy prevents moderation of this member.")
             return
-        key = (ctx.guild.id, member.id)
-        count = self.warnings.get(key, 0) + 1
-        self.warnings[key] = count
-        await ctx.send(f"Warned {member.display_name}. Total warnings: {count}")
-        log_action(f"Warned {member.id} ({count} total)", ctx.guild.id)
+        reason = valid_reason(reason)
+        if reason is None:
+            await ctx.send(f"Include a warning reason of 1 to {MAX_REASON} characters.")
+            return
+        try:
+            warning_id, total = await asyncio.to_thread(
+                self.warning_store.add, ctx.guild.id, member.id, ctx.author.id, reason
+            )
+        except (OSError, sqlite3.Error):
+            await ctx.send("The warning could not be saved. No warning was recorded.")
+            return
+        audited = audit_action("member_warned", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id,
+                               warning_id=warning_id, count=total)
+        await ctx.send(f"Recorded warning #{warning_id} for {member.display_name}. Active warnings: {total}." + audit_note(audited))
+
+    @commands.command(name="warnings")
+    @commands.guild_only()
+    @commands.has_permissions(moderate_members=True)
+    async def list_warnings(self, ctx, member: discord.Member, limit: int = 10):
+        """List up to 20 active warning reasons for a member in this server."""
+        if ctx.guild is None or member.guild.id != ctx.guild.id or not 1 <= limit <= 20:
+            await ctx.send("Choose a member of this server and a limit from 1 to 20.")
+            return
+        try:
+            total, rows = await asyncio.to_thread(self.warning_store.active, ctx.guild.id, member.id, limit)
+        except (OSError, sqlite3.Error):
+            await ctx.send("Warning records are unavailable.")
+            return
+        chunk = f"**Active warnings for member {member.id}: {total}** (latest {len(rows)})"
+        for warning_id, actor_id, reason, when in rows:
+            reason = discord.utils.escape_markdown(discord.utils.escape_mentions(reason))
+            line = f"#{warning_id} | {when} | Moderator {actor_id}\n{reason}"
+            if len(chunk) + len(line) + 2 > 1800:
+                await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+                chunk = ""
+            chunk += ("\n\n" if chunk else "") + line
+        await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(name="clearwarnings", aliases=["clearwarns"], usage="<member> <reason>")
+    @commands.guild_only()
+    @commands.has_permissions(moderate_members=True)
+    async def clear_warnings(self, ctx, member: discord.Member, *, reason: str | None = None):
+        """Clear all active warnings for a member, with a required reason and retained history."""
+        if not can_moderate(ctx, member):
+            await ctx.send("Role hierarchy prevents moderation of this member.")
+            return
+        reason = valid_reason(reason)
+        if reason is None:
+            await ctx.send(f"Include a clearance reason of 1 to {MAX_REASON} characters.")
+            return
+        try:
+            count = await asyncio.to_thread(self.warning_store.clear, ctx.guild.id, member.id, ctx.author.id, reason)
+        except (OSError, sqlite3.Error):
+            await ctx.send("Warnings could not be cleared.")
+            return
+        if not count:
+            await ctx.send("No active warnings to clear.")
+            return
+        audited = audit_action("warnings_cleared", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id, count=count)
+        await ctx.send(f"Cleared {count} active warnings for {member.display_name}; private history retained." + audit_note(audited))
 
     @commands.command()
     @commands.guild_only()
@@ -53,12 +131,18 @@ class ModerationCog(commands.Cog):
     @commands.bot_has_permissions(kick_members=True)
     async def kick(self, ctx, member: discord.Member, *, reason: str | None = None):
         """Kick a member from the server."""
-        if not target_allowed(ctx.guild, ctx.author, member):
+        if not can_moderate(ctx, member):
             await ctx.send("Role hierarchy prevents moderation of this member.")
             return
-        await member.kick(reason=reason)
-        await ctx.send(f"Kicked {member.display_name}.")
-        log_action(f"Kicked {member.id}", ctx.guild.id)
+        if not await self._valid_optional_reason(ctx, reason):
+            return
+        try:
+            await member.kick(reason=valid_reason(reason))
+        except discord.HTTPException:
+            await ctx.send("Discord declined the kick.")
+            return
+        audited = audit_action("member_kicked", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id)
+        await ctx.send(f"Kicked {member.display_name}." + audit_note(audited))
 
     @commands.command()
     @commands.guild_only()
@@ -66,25 +150,36 @@ class ModerationCog(commands.Cog):
     @commands.bot_has_permissions(ban_members=True)
     async def ban(self, ctx, member: discord.Member, *, reason: str | None = None):
         """Ban a member from the server."""
-        if not target_allowed(ctx.guild, ctx.author, member):
+        if not can_moderate(ctx, member):
             await ctx.send("Role hierarchy prevents moderation of this member.")
             return
-        await member.ban(reason=reason)
-        await ctx.send(f"Banned {member.display_name}.")
-        log_action(f"Banned {member.id}", ctx.guild.id)
+        if not await self._valid_optional_reason(ctx, reason):
+            return
+        try:
+            await member.ban(reason=valid_reason(reason))
+        except discord.HTTPException:
+            await ctx.send("Discord declined the ban.")
+            return
+        audited = audit_action("member_banned", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id)
+        await ctx.send(f"Banned {member.display_name}." + audit_note(audited))
 
     @commands.command(name="clear")
     @commands.guild_only()
     @commands.has_permissions(manage_messages=True)
     @commands.bot_has_permissions(manage_messages=True)
     async def clear(self, ctx, amount: int = 5):
-        """Delete a number of recent messages."""
+        """Delete a number of recent messages in the current channel."""
         if not 1 <= amount <= 100:
             await ctx.send("Choose a number from 1 to 100.")
             return
-        deleted = await ctx.channel.purge(limit=amount + 1)
-        await ctx.send(f"Deleted {len(deleted)-1} messages.", delete_after=5)
-        log_action(f"Cleared {len(deleted)-1} messages", ctx.guild.id)
+        try:
+            deleted = await ctx.channel.purge(limit=amount + 1)
+        except discord.HTTPException:
+            await ctx.send("Discord declined the message cleanup.")
+            return
+        count = sum(message.id != ctx.message.id for message in deleted)
+        audited = audit_action("messages_cleared", ctx.guild.id, actor_id=ctx.author.id, channel_id=ctx.channel.id, count=count)
+        await ctx.send(f"Deleted {count} messages." + audit_note(audited), delete_after=5)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -92,8 +187,12 @@ class ModerationCog(commands.Cog):
             return
         if (message.channel.permissions_for(message.guild.me).manage_messages
                 and any(word in message.content.lower() for word in self.blacklist)):
-            await message.delete()
-            log_action(f"Automated moderation of member {message.author.id}", message.guild.id)
+            try:
+                await message.delete()
+            except discord.HTTPException:
+                return
+            audit_action("automated_moderation", message.guild.id, actor_id=message.guild.me.id,
+                         target_id=message.author.id, channel_id=message.channel.id, message_id=message.id)
             if not getattr(self.bot, "is_squad_supervisor", False):
                 await message.channel.send(f"{message.author.mention} watch your language!", delete_after=5)
 

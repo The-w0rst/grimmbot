@@ -7,6 +7,7 @@ import logging
 import random
 
 from src.custom_emoji import character_line
+from src.custom_trigger import custom_trigger_exists, trigger_name
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX_PERSONA = {'!': 'grimm', '*': 'bloom', '?': 'curse'}
@@ -15,10 +16,11 @@ GOON_COGS = ('admin_cog', 'ai_usage_cog', 'audit_cog', 'health_cog', 'logging_co
              'moderation_cog', 'permissions_cog', 'reaction_roles_cog', 'role_management_cog', 'server_setup_cog')
 PERSONA_COGS = {
     'grimm': ('grimm_cog', 'grimm_extra_cog', 'fun_cog', 'judge_cog', 'image_cog', 'trivia_cog',
-              'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog'),
-    'bloom': ('bloom_cog', 'announcement_cog', 'music_cog', 'dj_cog', 'polls_cog', 'reminder_cog', 'starboard_cog',
-              'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog'),
-    'curse': ('curse_cog', 'cyberpunk_campaign_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog', 'gpt_cog', 'welcome_cog'),
+              'utility_cog', 'xp_cog', 'squad_scene_cog', 'help_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog'),
+    'bloom': ('bloom_cog', 'judge_cog', 'announcement_cog', 'music_cog', 'dj_cog', 'polls_cog', 'reminder_cog', 'starboard_cog',
+              'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog'),
+    'curse': ('curse_cog', 'judge_cog', 'cyberpunk_campaign_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog',
+              'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog'),
 }
 
 
@@ -110,7 +112,7 @@ def admin_context(ctx):
     return getattr(getattr(command, 'root_parent', None) or command, 'name', '') == 'setupserver'
 
 
-def public_chatter_allowed(message):
+def public_chatter_allowed(message, *, allow_custom=False):
     guild = getattr(message, 'guild', None)
     channel = getattr(message, 'channel', None)
     if not guild or not channel or getattr(message.author, 'bot', False):
@@ -121,7 +123,14 @@ def public_chatter_allowed(message):
             ("campaign", "neon-goon-city"), ("welcome", "new-here"), ("starboard", "starboard"))):
         return False
     logs = private_logs(guild)
-    return (logs is None or channel.id != logs.id) and not message.content.startswith(COMMAND_PREFIXES)
+    if logs is not None and channel.id == logs.id:
+        return False
+    text = message.content.strip()
+    if text.startswith(COMMAND_PREFIXES):
+        return bool(allow_custom and text.startswith("?") and trigger_name(text))
+    # All independent persona processes consult the same ignored local map.
+    # An exact bare custom trigger belongs to Curse, not random/keyword chatter.
+    return allow_custom or not custom_trigger_exists(guild.id, text)
 
 
 def random_chatter_owner(message_id):

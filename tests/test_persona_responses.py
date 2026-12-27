@@ -37,7 +37,7 @@ async def test_grimm_restored_response_pools_and_cooldown(cogs):
     ctx = NS(send=AsyncMock(), author=NS(id=10, mention="<@10>", display_name="Tester", roles=[]))
     for name, expected in [
         ("protectbloom", 8), ("goon", 8), ("ominous", 8),
-        ("bloom", 8), ("curse", 8), ("roast", 8), ("shield", 8), ("nickname", 15)
+        ("bloom", 8), ("curse", 8), ("roast", 8), ("shield", 8)
     ]:
         ctx.send.reset_mock()
         command = getattr(grimm, name)
