@@ -1,6 +1,8 @@
 import random
 import asyncio
 from discord.ext import commands
+import discord
+from src.guild_data import GuildData
 
 COG_VERSION = "1.5"
 
@@ -52,8 +54,9 @@ def number_to_words(n: int) -> str:
 class TriviaCog(commands.Cog):
     """Randomized trivia game with 500 math questions. Version 1.4."""
 
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot: commands.Bot, data=None):
         self.bot = bot
+        self.data = data if data is not None else GuildData()
         self.questions = self._generate_questions(500)
         # add a few fixed general questions
         self.questions.extend(
@@ -102,8 +105,10 @@ class TriviaCog(commands.Cog):
     @commands.command()
     async def trivia(self, ctx):
         """Ask a random trivia question and wait for an answer."""
-        qa = random.choice(self.questions)
-        await ctx.send(qa["question"])
+        guild = getattr(ctx, "guild", None)
+        custom = await asyncio.to_thread(self.data.trivia_questions, guild.id) if guild else []
+        qa = random.choice(self.questions + custom)
+        await ctx.send(qa["question"], allowed_mentions=discord.AllowedMentions.none())
 
         def check(m):
             return m.channel == ctx.channel and m.author == ctx.author
@@ -111,16 +116,19 @@ class TriviaCog(commands.Cog):
         try:
             msg = await self.bot.wait_for("message", timeout=15.0, check=check)
         except asyncio.TimeoutError:
-            await ctx.send(f"Time's up! The answer was **{qa['answers'][0]}**.")
+            await ctx.send(f"Time's up! The answer was **{qa['answers'][0]}**.",
+                           allowed_mentions=discord.AllowedMentions.none())
         else:
             content = msg.content.lower().strip()
             if any(content == ans for ans in qa["answers"]):
                 await ctx.send("Correct!")
             else:
-                await ctx.send(f"Nope! The answer was **{qa['answers'][0]}**.")
+                await ctx.send(f"Nope! The answer was **{qa['answers'][0]}**.",
+                               allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="addtrivia")
     @commands.is_owner()
+    @commands.guild_only()
     async def add_trivia(self, ctx, *, qa: str):
         """Add a new trivia question. Use `question | ans1 ; ans2` format."""
         if "|" not in qa:
@@ -128,11 +136,14 @@ class TriviaCog(commands.Cog):
             return
         question, answers = [part.strip() for part in qa.split("|", 1)]
         answer_list = [a.strip().lower() for a in answers.split(";") if a.strip()]
-        if not answer_list:
-            await ctx.send("No answers provided.")
+        if not question or len(question) > 1000 or not answer_list or any(len(a) > 200 for a in answer_list):
+            await ctx.send("Enter a question up to 1000 characters and answers up to 200 characters each.")
             return
-        self.questions.append({"question": question, "answers": answer_list})
-        await ctx.send("Trivia question added.")
+        if not getattr(ctx, "guild", None):
+            await ctx.send("Add custom trivia in a server, not in DMs.")
+            return
+        await asyncio.to_thread(self.data.save_trivia, ctx.guild.id, question, answer_list)
+        await ctx.send("Trivia question saved for this server.")
 
 
 async def setup(bot: commands.Bot):

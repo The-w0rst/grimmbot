@@ -163,23 +163,33 @@ class ModerationCog(commands.Cog):
         audited = audit_action("member_banned", ctx.guild.id, actor_id=ctx.author.id, target_id=member.id)
         await ctx.send(f"Banned {member.display_name}." + audit_note(audited))
 
-    @commands.command(name="clear")
+    @commands.command(name="clear", usage="<amount> <#channel>")
     @commands.guild_only()
     @commands.has_permissions(manage_messages=True)
-    @commands.bot_has_permissions(manage_messages=True)
-    async def clear(self, ctx, amount: int = 5):
-        """Delete a number of recent messages in the current channel."""
-        if not 1 <= amount <= 100:
-            await ctx.send("Choose a number from 1 to 100.")
+    async def clear(self, ctx, amount: int = 0, channel: discord.TextChannel | None = None):
+        """Clear recent messages from an explicitly selected server channel, never Bot Logs."""
+        if not 1 <= amount <= 100 or channel is None:
+            await ctx.send("Usage: `~clear <1-100> <#channel>`. Choose the target channel explicitly.")
             return
+        if (channel.guild.id != ctx.guild.id or channel.id == ctx.channel.id
+                or channel.name.casefold() == "bot-logs"):
+            await ctx.send("Choose a different channel in this server; Bot Logs is protected.")
+            return
+        for member in (ctx.author, ctx.guild.me):
+            perms = channel.permissions_for(member)
+            if not (perms.view_channel and perms.manage_messages and perms.read_message_history):
+                await ctx.send("You and Goon need View Channel, Manage Messages and Read Message History there.")
+                return
         try:
-            deleted = await ctx.channel.purge(limit=amount + 1)
+            deleted = await channel.purge(limit=amount)
         except discord.HTTPException:
             await ctx.send("Discord declined the message cleanup.")
             return
-        count = sum(message.id != ctx.message.id for message in deleted)
-        audited = audit_action("messages_cleared", ctx.guild.id, actor_id=ctx.author.id, channel_id=ctx.channel.id, count=count)
-        await ctx.send(f"Deleted {count} messages." + audit_note(audited), delete_after=5)
+        count = len(deleted)
+        audited = audit_action("messages_cleared", ctx.guild.id, actor_id=ctx.author.id,
+                               channel_id=channel.id, count=count)
+        await ctx.send(f"Deleted {count} messages in {channel.mention}." + audit_note(audited),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):

@@ -1,6 +1,7 @@
 """Local guild-scoped member XP and tags; no unscoped reads."""
 from contextlib import closing
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -66,6 +67,14 @@ class GuildData:
                     PRIMARY KEY (guild_id, name)
                 )
             """)
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS trivia (
+                    guild_id TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    answers TEXT NOT NULL,
+                    PRIMARY KEY (guild_id, question)
+                )
+            """)
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,4 +128,18 @@ class GuildData:
         with closing(self._connect()) as con:
             return [row[0] for row in con.execute(
                 "SELECT name FROM tags WHERE guild_id = ? ORDER BY name", (str(guild_id),)
+            )]
+
+    def save_trivia(self, guild_id, question, answers):
+        with closing(self._connect()) as con, con:
+            con.execute("""
+                INSERT INTO trivia (guild_id, question, answers) VALUES (?, ?, ?)
+                ON CONFLICT (guild_id, question) DO UPDATE SET answers = excluded.answers
+            """, (str(guild_id), question, json.dumps(answers)))
+
+    def trivia_questions(self, guild_id):
+        with closing(self._connect()) as con:
+            return [{"question": q, "answers": json.loads(a)} for q, a in con.execute(
+                "SELECT question, answers FROM trivia WHERE guild_id = ? ORDER BY question",
+                (str(guild_id),)
             )]

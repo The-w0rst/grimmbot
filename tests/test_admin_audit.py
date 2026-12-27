@@ -167,7 +167,13 @@ async def test_moderation_audit_has_actor_target_and_validates_timeout(world):
     await mod.mute.callback(mod, ctx, member, 5, reason="private timeout reason")
     await mod.kick.callback(mod, ctx, member, reason="private kick reason")
     await mod.ban.callback(mod, ctx, member, reason="private ban reason")
+    perms = discord.Permissions(view_channel=True, manage_messages=True, read_message_history=True)
+    target = NS(id=114, guild=ctx.guild, name="bot-playground", mention="#bot-playground",
+                permissions_for=lambda _: perms, purge=AsyncMock(return_value=[NS(id=117)]))
     await mod.clear.callback(mod, ctx, amount=1)
+    ctx.channel.purge.assert_not_awaited()
+    await mod.clear.callback(mod, ctx, amount=1, channel=target)
+    target.purge.assert_awaited_once_with(limit=1)
     member.timeout.assert_awaited_once()
     member.kick.assert_awaited_once()
     member.ban.assert_awaited_once()
@@ -175,7 +181,7 @@ async def test_moderation_audit_has_actor_target_and_validates_timeout(world):
     assert "member_muted actor=102 target=108 seconds=5" in content
     assert "member_kicked actor=102 target=108" in content
     assert "member_banned actor=102 target=108" in content
-    assert "messages_cleared actor=102 channel=112 count=1" in content
+    assert "messages_cleared actor=102 channel=114 count=1" in content
     assert "private" not in content
     assert len(content.splitlines()) == 4
 
@@ -229,3 +235,23 @@ async def test_roasters_gate_allows_admin_owner_and_role_not_regular_members_and
     expected = command_help.catalog(bot, "grimm")
     assert len(expected) == 1 and "Roasters role" in expected[0]["description"] and "10s" in expected[0]["description"]
     assert not command_help.catalog(bot, "grimm", admin=True)
+
+
+@pytest.mark.asyncio
+async def test_clear_rejects_private_logs_cross_guild_and_missing_permissions(world):
+    mod, ctx = world.mod, world.ctx
+    perms = discord.Permissions(view_channel=True, manage_messages=True, read_message_history=True)
+
+    def target(guild, id_, name, allowed=perms):
+        return NS(id=id_, guild=guild, name=name, mention="#" + name,
+                  permissions_for=lambda _: allowed, purge=AsyncMock())
+    targets = [
+        target(ctx.guild, ctx.channel.id, "bot-logs"),
+        target(ctx.guild, 123, "bot-logs"),
+        target(NS(id=999), 124, "general"),
+        target(ctx.guild, 125, "general", discord.Permissions.none()),
+    ]
+    for channel in targets:
+        await mod.clear.callback(mod, ctx, amount=5, channel=channel)
+        channel.purge.assert_not_awaited()
+    assert not audit.guild_log_path(world.guild.id).exists()

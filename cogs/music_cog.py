@@ -168,6 +168,9 @@ class MusicCog(commands.Cog):
     @commands.command(name="next")
     async def next_song(self, ctx):
         """Skip to the next song in the queue."""
+        if ctx.guild is None:
+            await ctx.send("Use music queue controls in a server rather than a DM.")
+            return
         dj = self.bot.get_cog("DJCog")
         if dj and dj.active(ctx.guild.id):
             await ctx.send("Use the DJ skip command while the resident DJ is active.")
@@ -184,19 +187,28 @@ class MusicCog(commands.Cog):
     @commands.command(name="queue")
     async def queue_list(self, ctx):
         """Display the upcoming songs."""
+        if ctx.guild is None:
+            await ctx.send("Use music queue controls in a server rather than a DM.")
+            return
         queue = self.queues.get(ctx.guild.id, [])
         if not queue:
             await ctx.send("Queue is empty.")
             return
-        msg = "Upcoming songs:\n" + "\n".join(
-            f"{idx + 1}. {item.get('title', 'unknown')}"
-            for idx, item in enumerate(queue)
-        )
-        await ctx.send(msg)
+        page = "Upcoming songs:\n"
+        for idx, item in enumerate(queue):
+            line = f"{idx + 1}. {item.get('title', 'unknown')}"[:500] + "\n"
+            if len(page) + len(line) > 1900:
+                await ctx.send(page, allowed_mentions=discord.AllowedMentions.none())
+                page = "Upcoming songs (continued):\n"
+            page += line
+        await ctx.send(page, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command()
     async def stop(self, ctx):
         """Stop playback and disconnect."""
+        if ctx.guild is None:
+            await ctx.send("Use music queue controls in a server rather than a DM.")
+            return
         dj = self.bot.get_cog("DJCog")
         if dj and dj.active(ctx.guild.id):
             await ctx.send("Use the DJ stop command while the resident DJ is active.")

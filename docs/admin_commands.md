@@ -37,3 +37,7 @@ users in the command configuration, the current server owner, and current server
 administrators. Its per-user 10-second cooldown still applies. The regular
 `!help` menu shows the role requirement. No role is created or granted
 automatically.
+
+- `~clear <1-100> <#channel>` clears messages only from the explicit target
+  channel. Run it from Bot Logs; Bot Logs itself is protected. Both the admin
+  and Goon must have target-channel permissions.
