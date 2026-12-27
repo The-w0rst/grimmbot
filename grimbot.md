@@ -1,51 +1,14 @@
-# 💀💀💀
+# Curse’s quick-start guide
 
-## Curse's Introduction
+Hey, mortals. Get the squad running without handing your keys to the underworld.
 
-Hey there, mortals. It's **Curse**, your favorite chaotic cat, here to walk you through setting up the whole Grimmbot gang. Follow these steps and you'll have Grimm, Bloom, and me running in no time.
+1. Install Git and Python 3.10 or newer.
+2. Clone the repository, then run `python install.py` (Windows: `py -3 install.py` if needed). Use `python install.py --preview` for a no-change walkthrough.
+3. Choose full squad or individual characters. Discord bot tokens are required for selected bots; AI and Spotify catalog keys are optional. Enter tokens only in the local masked prompt. Read [INSTALL.md](INSTALL.md) for Developer Portal intents, permissions, and the five invitation choices.
+4. Launch the chosen profile. For the full squad, Goon supervises Grimm, Bloom and Curse. Goon's administration goes only in Bot Logs.
+5. Create and invite the bots to your Discord server. Preview `~setupserver preview fresh Goon Squad` for a new server or `~setupserver preview existing` for an existing one. Inspect the exact preview and confirm `~setupserver apply <code>` only when ready. Existing access blockers must be resolved first; the installer itself does not modify the server. Newcomers see New Here until choosing their own title, and existing members keep their roles.
+6. Use `!help`, `*help`, `?help`, or `~help` in the correct private channel for the current command menu. See [command.txt](command.txt) for the shipped list, [the player handbook](docs/gameplay-README.md) for Neon Goon City, and [the admin guide](docs/admin_commands.md) for explicitly confirmed cleanup. Startup greetings stay in Bot Playground.
 
-### Quick Setup
-1. Install Python 3.10 or newer.
-2. Run the bootstrap script directly:
-   ```bash
-   bash <(curl -L https://raw.githubusercontent.com/The-w0rst/grimmbot/main/bootstrap.sh)
-   ```
-   It checks prerequisites, installs everything, and launches the installer.
-3. When prompted, enter your Discord tokens and API keys. They are saved to `config/setup.env`.
-4. The script automatically runs `diagnostics.py` to verify the setup.
-5. Launch any bot you want:
-   ```bash
-   python grimm_bot.py   # or bloom_bot.py, curse_bot.py, goon_bot.py
-   ```
+**Updating:** Stop the running bots, run `python install.py --update`, then explicitly restart after it succeeds. Updating isn't a server reset or a permission change. See [INSTALL.md](INSTALL.md) for full instructions. Keep the private configuration and saves out of Git.
 
-### Manual Setup
-Prefer to do things yourself? Fine.
-1. Clone the repo and jump in:
-   ```bash
-   git clone https://github.com/The-w0rst/grimmbot.git
-   cd grimmbot
-   ```
-2. Install dependencies:
-   ```bash
-   pip install -r requirements/base.txt
-   ```
-   If you prefer to use the helper `setup.sh` script, it installs from
-   `requirements.txt` which includes the base packages along with
-   `requests` and `beautifulsoup4` needed for the music cog.
-3. Install FFmpeg if you want to play music. See
-   [`docs/music_setup.md`](docs/music_setup.md) for details.
-4. Copy the environment template and fill in your tokens:
-   ```bash
-   cp config/env_template.env config/setup.env
-   ```
-5. Run `python install.py` to fill in the file interactively, or edit it manually.
-6. Launch any of the bot files above and you're done.
-
-### Updating
-Stay current with the latest features:
-
-```bash
-./update.sh
-```
-
-Enjoy the chaos, courtesy of yours truly.
+Enjoy the chaos. — Curse

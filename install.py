@@ -15,7 +15,7 @@ import sys
 import tempfile
 import warnings
 import venv
-from src.invite_permissions import MATRIX, PRESETS, invite_url
+from src.invite_permissions import MATRIX, PRESETS, MANAGED_PRESETS, PRESET_NOTES, invite_url
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATE_PATH = ROOT / "config" / "env_template.env"
@@ -195,23 +195,87 @@ def profile_menu():
     return PROFILES[choice]
 
 
+PERMISSION_CHOICES = {
+    "1": "basic", "2": "voice", "3": "managed", "4": "administrator", "5": "managed_text",
+}
+PERMISSION_OPTIONS = [
+    "1  Basic chat (no voice, automatic roles or moderation)",
+    "2  Chat + voice / resident DJ (no server changes)",
+    "3  Server management + voice (recommended full squad)",
+    "4  Administrator (unrestricted Discord permissions; optional)",
+    "5  Server management, text only (no voice/DJ permissions)",
+]
+
+
 def permission_menu():
-    panel("DISCORD ACCESS | CHOOSE A PERMISSION PRESET", [
-        "1  Basic chat (no voice or moderation)",
-        "2  Chat + voice / resident DJ (no server changes)",
-        "3  Server management + voice (recommended for fresh servers)",
-        "4  Administrator (all Discord permissions; optional)",
-    ])
+    panel("DISCORD ACCESS | CHOOSE A PERMISSION PRESET", PERMISSION_OPTIONS)
     for feature, access in MATRIX:
         print(f"  {feature}: {access}")
-    print("  Caller permissions, bot role hierarchy and Discord intents still apply.")
-    choice = prompt_choice("Invite permissions", {"1", "2", "3", "4"}, "3")
-    preset = {"1": "basic", "2": "voice", "3": "managed", "4": "administrator"}[choice]
+    print("  Invite requests only; the installer never changes Discord permissions.")
+    print("  Setup needs Manage Channels/Manage Roles; server rename and welcome-channel changes need Manage Server.")
+    print("  Role hierarchy, channel permissions and separately enabled Discord intents still apply.")
+    choice = prompt_choice("Invite permissions", PERMISSION_CHOICES, "3")
+    preset = PERMISSION_CHOICES[choice]
     if preset == "administrator":
         status("Administrator bypasses channel permission overrides and grants full server access.", False)
+        print("  Normal managed setup and member onboarding do not require Administrator on the bots.")
         if not ask_yes("Explicitly request Administrator on the invite links?", False):
             preset = "managed"
+    print(f"  Selected: {PRESETS[preset][0]}. {PRESET_NOTES[preset]}")
     return preset
+
+
+def onboarding_guidance(required, preset, values=None):
+    """Describe an optional, separately confirmed Discord workflow, not an automatic install action."""
+    panel("OPTIONAL DISCORD SERVER SETUP", [
+        "No Discord layout or role changes happen just by installing or updating.",
+        "When verified gated access is explicitly confirmed, Newcomer can only read New Here.",
+        "Choosing Goon / Goonet in New Here grants ordinary Member plus the selected title",
+        "and removes Newcomer. Neither leaves an arrival-only newcomer waiting; established Members keep Member.",
+        "Thirty personality cosmetic roles carry no extra permissions; Staff is manually trusted.",
+        "Character startup notices go only to Bot Playground; welcomes go to New Here.",
+    ])
+    if "DISCORD_TOKEN" not in required:
+        print("  Single-persona install: Goon's server setup, role picker and cleanup are unavailable.")
+        return
+    if preset not in MANAGED_PRESETS:
+        print("  Selected preset lacks role/channel management; automatic onboarding and server setup are limited.")
+        print("  Choose Managed or Managed Text and approve required Discord permissions to enable them.")
+        return
+    if values is not None:
+        disabled = []
+        for field in sorted(required):
+            base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+            if values.get(f"{base}_MEMBERS_INTENT", "false").lower() != "true":
+                disabled.append(base)
+        if disabled:
+            status("Server Members Intent is OFF locally for: " + ", ".join(disabled) + ". Member-driven features may be unavailable.", False)
+            print("  Enable it in the Developer Portal, then reconfigure those bots before relying on automatic onboarding.")
+    print("  After inviting and starting Goon, preview optional Discord setup.")
+    print("  Fresh server: ~setupserver preview fresh Goon Squad")
+    print("  Existing server: ~setupserver preview existing")
+    print("  Existing channels get a separately previewed Newcomer gate only when the complete roster")
+    print("  proves no existing readable member loses access. Unsafe changes are blocked, not silently applied.")
+    print("  The gate never widens private Staff/Royalty access. Existing members retain their roles.")
+    print("  Optional full managed layout: ~setupserver preview managed <current server name>")
+    print("  Review all proposed channel/role access changes and blockers before confirming.")
+    print("  Apply only the reviewed five-minute token: ~setupserver apply <code>.")
+    print("  Use private Bot Logs (server administrator); initial setup can bootstrap it.")
+    print("  Optional cleanup is separate, server-owner only: ~cleanupserver preview (chat only)")
+    print("  or ~cleanupserver preview campaign (also archives/resets campaign test state).")
+    print("  Messages are deleted permanently; nothing happens until ~cleanupserver apply <code>.")
+    print("  Cleanup protects current pickers/signups and Bot Logs; never runs automatically.")
+
+
+def update_guidance():
+    panel("UPGRADE | NO AUTOMATIC DISCORD CHANGES", [
+        "A Git update refreshes code/dependencies; it does not change server access or clear chat.",
+        "Local credentials, artwork and saved campaign data are not reconfigured by this command.",
+        "Stop running bots before updating; explicitly restart them after a successful update.",
+        "To review new features, run install.py --preview (no files or Discord changes).",
+        "Existing-server onboarding/access is optional: review the server setup preview after restart.",
+        "No automatic role reset, message deletion or campaign reset is part of an update.",
+    ])
 
 
 def invite_links(values, required):
@@ -227,7 +291,7 @@ def invite_links(values, required):
         if app_id:
             print(f"  {base}: {invite_url(app_id, preset)}")
     print("  If you skipped app IDs, generate invites from the Discord Developer Portal.")
-    print("  Once GoonBot is online, run !permissions to check what's actually enabled.")
+    print("  Once GoonBot is online, run ~permissions in private Bot Logs to check actual access and intents.")
     print("  Optional organization watchdog: open a separate terminal and run install.py --monitor.")
 
 
@@ -301,7 +365,16 @@ def summary(values, profile, required, preview=False):
     preset = values.get("DISCORD_PERMISSION_PRESET")
     if preset in PRESETS:
         lines.append(f"Invite permission preset: {PRESETS[preset][0]}")
-    lines.append(f"Server Members Intent: {values.get('GOON_MEMBERS_INTENT', 'false').upper()} (Goon)")
+    member_states = []
+    for field in sorted(required):
+        base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+        enabled = values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true"
+        member_states.append(f"{base}: {'ON' if enabled else 'OFF'}")
+    lines.append("Server Members Intent (local settings): " + ", ".join(member_states))
+    if preset in PRESETS:
+        lines.append(PRESET_NOTES[preset])
+    if "DISCORD_TOKEN" in required:
+        lines.append("Optional onboarding and managed layout require a separate Discord preview/confirmation.")
     for key, name, _, prefix in PERSONAS:
         if f"{key}_DISCORD_TOKEN" in required:
             lines.append(f"{name:7} {prefix}  Discord: {secret_status(values.get(f'{key}_DISCORD_TOKEN'))}")
@@ -437,8 +510,12 @@ def configure_env(required=None, profile="Full squad", preset=None):
     if preset:
         values["DISCORD_PERMISSION_PRESET"] = preset
         print("  Application IDs are public identifiers, not secret tokens.")
-        print("  Enable Server Members Intent in the Discord Developer Portal if you want member events.")
-        members = ask_yes("Have you enabled Server Members Intent for the selected bots?", False)
+        print("  Server Members Intent is separate from the invite permissions.")
+        print("  Enable it for newcomer role assignment, greetings and other member-event features.")
+        print("  Only answer yes if you enabled it for all selected bots in the Developer Portal.")
+        bases = ["GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN") for field in required]
+        retained = bool(bases) and all(existing.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true" for base in bases)
+        members = ask_yes("Have you enabled Server Members Intent for the selected bots?", retained)
         for field in required:
             base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
             values[f"{base}_MEMBERS_INTENT"] = str(members).lower()
@@ -446,7 +523,7 @@ def configure_env(required=None, profile="Full squad", preset=None):
         "1. Open https://discord.com/developers/applications",
         "2. Create a separate application for each selected bot.",
         "3. In Bot, copy the bot token privately; enable Message Content Intent.",
-        "   Enable Server Members Intent only if you want member events.",
+        "   Server Members Intent is needed for automatic newcomer onboarding and member event features.",
         "4. In General Information, copy the public Application ID.",
         "   This wizard will print invitation links after you confirm setup.",
     ])
@@ -587,7 +664,7 @@ def preview():
         "1  Full squad | 2  Grimm | 3  Bloom | 4  Curse"
     ])
     panel("DISCORD ACCESS", [
-        "1 Basic | 2 Voice/DJ | 3 Managed | 4 Administrator",
+        *PERMISSION_OPTIONS,
         *[f"{feature}: {access}" for feature, access in MATRIX],
         "Administrator requires a separate confirmation.",
     ])
@@ -606,6 +683,8 @@ def preview():
     summary(values, "Full squad", REQUIRED_VARS, preview=True)
     step(5, "LAUNCH", "Choose a bot, the full squad, or exit.")
     panel("READY", ["1 Grimm   2 Bloom   3 Curse   4 Full squad   0 Exit"])
+    onboarding_guidance(REQUIRED_VARS, "managed")
+    update_guidance()
     print("Curse: That was painless. This is a preview; no files changed.")
 
 
@@ -641,10 +720,12 @@ def main():
     if args.doctor:
         return local_doctor(args.online)
     if args.update:
+        update_guidance()
         if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
             print("Update refused: uncommitted files exist. Commit or stash them yourself first.")
             return 1
         subprocess.check_call(["git", "pull", "--ff-only"])
+        status("Source updated. No Discord setup, cleanup, or bot restart was performed.")
         args.repair = True
     if args.repair:
         result = install_requirements(args)
@@ -667,9 +748,7 @@ def main():
             return 0
         step(5, "FINISH", "Your local configuration is ready.")
         status("Invite the bots to your Discord test server.")
-        if "DISCORD_TOKEN" in required:
-            print("  Fresh server: !setupserver preview fresh Goon Squad")
-            print("  Optional role-based access: !setupserver preview managed Goon Squad")
+        onboarding_guidance(required, preset, config)
         if not config.get("_PREFLIGHT_FAILED"):
             from asset_setup import available, interactive
             if available():

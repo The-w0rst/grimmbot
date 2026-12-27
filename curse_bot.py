@@ -560,6 +560,11 @@ async def on_message(message):
 
     ctx = await bot.get_context(message)
     if ctx.valid:
+        # Skip even malformed public test commands before discord.py parses
+        # arguments or generates error-handler responses.
+        if getattr(ctx.command, "name", None) == "cybertest" and (
+                message.guild is not None or message.channel.type is not discord.ChannelType.private):
+            return
         if owner_for(ctx.prefix, ctx.invoked_with) == "curse":
             await bot.invoke(ctx)
         return

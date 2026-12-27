@@ -1,7 +1,7 @@
 # Cogs Overview
 
 Curse here again. Here's a quick summary of each cog bundled with Grimmbot and
-what mischief it adds. All cogs are currently **v2.0.3**.
+what mischief they add. Modules are versioned individually; the profiles in `src/command_routing.py` determine what is actually loaded. The [command reference](../command.txt) and in-game help reflect current registrations.
 
 | Cog | Purpose |
 | --- | ------- |
@@ -15,12 +15,12 @@ what mischief it adds. All cogs are currently **v2.0.3**.
 | `trivia_cog.py` | Simple trivia mini‑game. |
 | `music_cog.py` | Queue authorized local audio tracks, with optional Spotify catalog links. |
 | `moderation_cog.py` | Basic moderation commands (`kick`, `ban`, `clear`). |
-| `gpt_cog.py` | ChatGPT based chat command and mention replies. Requires `OPENAI_API_KEY`. |
-| `cyberpunk_campaign_cog.py` | Lightweight cyberpunk themed DnD campaign using ChatGPT. See [cyberpunk_adventure.md](cyberpunk_adventure.md) for expanded scenarios. |
+| `gpt_cog.py` | Optional AI chat and mention replies; requires configured API credentials. Core command features remain API-free. |
+| `cyberpunk_campaign_cog.py` | Persistent offline-first Neon Goon City campaign with optional AI narration, equipment, boss progression, trades, and owner-only test controls. See [gameplay-README.md](gameplay-README.md). |
 | `help_cog.py` | Provides `help` commands for each bot and a `helpall` summary. |
 | `health_cog.py` | Shows a unified health menu for the squad. |
 | `goon_cog.py` | The whole squad chiming in together. |
-| `judge_cog.py` | Simple relationship judge that lets the squad weigh in via DM. |
+| `judge_cog.py` | Persistent private judgement cases, requiring both parties’ replies without a public timeout. |
 | `custom_commands_cog.py` | Admin-defined text responses triggered by keywords. |
 | `tag_cog.py` | Save and retrieve short notes or taglines. |
 | `utility_cog.py` | General server and user info commands. |
@@ -29,6 +29,6 @@ what mischief it adds. All cogs are currently **v2.0.3**.
 | `api_integration_cog.py` | Fetch data from external APIs. |
 | `sentiment_cog.py` | Simple vibe check sentiment analysis. |
 
-All cogs declare a `COG_VERSION` constant for easy tracking of updates. Load them one by one with `goon_bot.py` or the Admin commands.
+Newer feature modules include `collection_cog.py`, `character_bond_cog.py`, `local_events_cog.py`, `server_setup_cog.py`, `server_cleanup_cog.py`, `owner_gift_cog.py`, `permissions_cog.py`, `nickname_cleanup_cog.py`, and `welcome_cog.py`. See the links in README and the current command reference. Goon loads only its administrator modules; individual characters load their own profiles.
 For music playback details see [`music_setup.md`](music_setup.md).
 Happy gooning, - Curse

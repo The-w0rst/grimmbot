@@ -94,9 +94,10 @@ def picker_binding(path, guild_id):
 
 def protected_ids(guild, picker):
     # Read the mapping directly, so a malformed config never silently falls through.
-    mapping = read_state().get(str(guild.id), {}).get("channels", {})
+    state = read_state().get(str(guild.id), {})
+    mapping = state.get("channels", {})
     reserved = {mapping.get("bot-logs")}
-    welcome = {mapping.get("welcome")}
+    welcome = {mapping.get("welcome"), state.get("arrival_gate", {}).get("welcome_id")}
     for key, fallback in (("bot-logs", "bot-logs"), ("welcome", "new-here")):
         channel = configured_text_channel(guild, key, fallback)
         if channel is not None:

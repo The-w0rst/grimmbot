@@ -8,7 +8,7 @@ import time
 import discord
 from discord.ext import commands
 
-from src import server_layout
+from src import server_layout, arrival_gate
 from src.onboarding_picker import PickerError, PickerPlan, PickerService
 
 COG_VERSION = "1.0"
@@ -24,6 +24,7 @@ class Preview:
     template: dict
     plan: list
     picker_plan: PickerPlan | None = None
+    gate_plan: arrival_gate.GatePlan | None = None
 
 
 async def send_lines(ctx, lines):
@@ -81,12 +82,16 @@ class ServerSetupCog(commands.Cog):
             plan = server_layout.plan_layout(ctx.guild, template, mode, name)
             missing = server_layout.missing_permissions(ctx.guild, plan)
             picker_plan = await self.picker.plan(ctx.guild, template, mode)
-        except (ValueError, OSError, KeyError, PickerError, sqlite3.Error) as exc:
+            gate_plan = await arrival_gate.plan(ctx.guild, template, plan, mode)
+            if gate_plan and gate_plan.steps:
+                missing = sorted(set(missing) | {flag for flag in ("manage_roles", "manage_channels")
+                                                 if not getattr(ctx.guild.me.guild_permissions, flag, False)})
+        except (ValueError, OSError, KeyError, PickerError, arrival_gate.GateError, sqlite3.Error, discord.HTTPException) as exc:
             await ctx.send(f"Setup preview failed: {exc}")
             return
         token = secrets.token_hex(4)
         self.pending[ctx.guild.id] = Preview(
-            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan, picker_plan
+            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan, picker_plan, gate_plan
         )
         lines = [f"**Server setup preview ({mode}):**"]
         lines.extend(f"• {step.display()}" for step in plan)
@@ -94,6 +99,8 @@ class ServerSetupCog(commands.Cog):
             lines.append("No layout changes needed; applying will save the channel mapping.")
         if picker_plan is not None:
             lines.append(picker_plan.display())
+        if gate_plan is not None:
+            lines.extend(gate_plan.display())
         if mode in server_layout.MANAGED_MODES:
             lines.extend([
                 "Managed mode replaces overrides only on listed template channels and moves them as shown.",
@@ -103,12 +110,18 @@ class ServerSetupCog(commands.Cog):
             ])
         else:
             lines.extend([
-                "Existing channels and roles will not be deleted, moved, or overwritten.",
-                "New roles get no elevated permissions. Only newly created bot-log channels are private.",
+                "Existing channels and roles will not be deleted or moved.",
+                ("Only the listed @everyone/Newcomer overrides will change; every other existing overwrite is retained."
+                 if gate_plan is not None else "Existing channel and role permissions stay unchanged."),
+                "New roles get no elevated permissions.",
             ])
         if missing:
             lines.append("Missing bot permissions: " + ", ".join(missing))
-        lines.append(f"To apply this exact preview within five minutes: `{ctx.prefix}setupserver apply {token}`")
+        if gate_plan is not None and gate_plan.blockers:
+            self.pending.pop(ctx.guild.id, None)
+            lines.append("Nothing will change. Resolve the arrival gate blockers and preview again.")
+        else:
+            lines.append(f"To apply this exact preview within five minutes: `{ctx.prefix}setupserver apply {token}`")
         await send_lines(ctx, lines)
 
     @setup_server.command(name="apply")
@@ -131,21 +144,36 @@ class ServerSetupCog(commands.Cog):
                 template = server_layout.read_template()
                 current = server_layout.plan_layout(ctx.guild, template, preview.mode, preview.name)
                 picker_plan = await self.picker.plan(ctx.guild, template, preview.mode)
-                if template != preview.template or current != preview.plan or picker_plan != preview.picker_plan:
+                gate_plan = await arrival_gate.plan(ctx.guild, template, current, preview.mode)
+                if (template != preview.template or current != preview.plan or picker_plan != preview.picker_plan
+                        or gate_plan != preview.gate_plan):
                     await ctx.send("The server or template changed. Preview again before applying.")
                     return
                 missing = server_layout.missing_permissions(ctx.guild, current)
+                if gate_plan is not None:
+                    if gate_plan.blockers:
+                        await send_lines(ctx, gate_plan.display() + ["Nothing changed. Resolve blockers and preview again."])
+                        return
+                    if gate_plan.steps:
+                        missing = sorted(set(missing) | {flag for flag in ("manage_roles", "manage_channels")
+                                                         if not getattr(ctx.guild.me.guild_permissions, flag, False)})
                 if missing:
                     await ctx.send("Missing bot permissions: " + ", ".join(missing))
                     return
-                if preview.mode in server_layout.MANAGED_MODES and current:
-                    server_layout.backup_access(ctx.guild, current)
+                if ((preview.mode in server_layout.MANAGED_MODES and current) or (gate_plan is not None and gate_plan.steps)):
+                    backup = list(current) + (gate_plan.backup_changes() if gate_plan is not None else [])
+                    server_layout.backup_access(ctx.guild, backup)
                 created = await server_layout.apply_layout(
                     ctx.guild, current, f"Server setup approved by {ctx.author.id}", completed
                 )
                 layout = server_layout.capture_layout(ctx.guild, template, created)
+                if gate_plan is not None:
+                    layout["arrival_gate"] = await arrival_gate.apply(
+                        ctx.guild, gate_plan, layout, f"Arrival gate approved by {ctx.author.id}", completed, ctx.author.id
+                    )
+                    completed.append("Arrival gate verified: only New Here is readable before Member selection.")
                 server_layout.save_state(ctx.guild.id, layout)
-            except (discord.HTTPException, ValueError, OSError, KeyError, PickerError, sqlite3.Error) as exc:
+            except (discord.HTTPException, ValueError, OSError, KeyError, PickerError, arrival_gate.GateError, sqlite3.Error) as exc:
                 await send_lines(ctx, [f"Setup stopped: {exc}", "Completed actions:",
                                        *(completed or ["No changes applied."]), "Preview again to continue."])
                 return

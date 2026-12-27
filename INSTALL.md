@@ -41,17 +41,68 @@ does not include Python's venv module, install that module first.
 Use `--configure-only` to save and exit without launching. Use `--no-color`
 for plain terminal output.
 
-## Fresh Discord server
+## Optional server layout and newcomer onboarding
 
-Create a test server yourself and invite the configured bot applications using
-the Discord Developer Portal's OAuth2 URL generator. Give the bots only the
-permissions needed for the features you want; server setup needs Manage
-Channels, Manage Roles, and Manage Server only for a confirmed rename.
-Do not give Administrator just to make installation easier.
+Create a test server yourself and invite the configured bots. Choose Managed
+(Text Only) for a text-only squad or Managed with Voice for the DJ. Normal
+setup does **not** require the bot's Administrator permission. The person
+issuing setup must be a server administrator in private Bot Logs; before
+that channel exists, only setup can bootstrap it.
 
-Once GoonBot is online, run `!setupserver preview fresh Goon Squad` as a server
-administrator, inspect the exact additions and optional rename, then apply the
-one-time code. For an existing server use `!setupserver preview existing`.
+For a new server, start Goon and run
+`~setupserver preview fresh Goon Squad` to see the starter channels, ordinary
+roles and gated onboarding layout. For an existing server,
+`~setupserver preview existing` adds missing elements and explicitly previews
+safe Newcomer gate access changes. Existing public channels receive a previewed
+@everyone view denial only if complete roster verification proves no existing
+readable human loses view via independent role or member access. Unsafe changes
+are blocked and listed; private Staff/Royalty channels are not widened. Use
+`~setupserver preview managed <current server name>` if you also intentionally
+want the full managed layout while retaining the existing server's name. Read all
+proposed changes and blockers before applying. Confirm exactly the displayed
+`~setupserver apply <code>` within five minutes. The installer never applies
+a Discord server layout merely by saving config or updating its code.
+
+When confirmed onboarding can safely enforce gated access, new arrivals
+receive a low-access **Newcomer** role and see only **New Here**. Selecting
+**Goon** or **Goonet** in that channel grants ordinary **Member** access and
+the selected Goons/Goonets title, and removes Newcomer. Neither keeps a
+not-yet-onboarded user arrival-only; established Members can clear either title
+without losing Member access. No gender is inferred. The titles do not grant
+privileged permissions. Existing members retain their existing roles;
+they are not mass-reset to Newcomer. Review any proposed channel overwrites
+for existing users' access. If the gate cannot be safely enforced, resolve
+the reported blocker instead of assuming that it is active.
+
+- The responsible bots need **Server Members Intent** for member-triggered
+  onboarding, **Manage Roles** for granting/removing ordinary roles, and a bot
+  role above the manageable roles. Setup requires **Manage Channels** and
+  **Manage Roles**; renaming the server or configuring the welcome channel
+  additionally requires **Manage Server**. Subject to the exact plan, creation
+  of the optional Staff role requires its specific moderation permissions too.
+- The setup creates thirty themed, non-privileged cosmetic role choices (ten
+  per character), plus the other template roles. It does not hand out Staff:
+  administrators grant trusted staff access manually.
+- Startup posts from the character bots go only to configured Bot Playground;
+  actual newcomer welcomes go to New Here. Missing channel permissions may
+  prevent a post, but there is no arbitrary public fallback.
+- If using Basic or Voice, server layout and automatic role management lack
+  requested permissions. Manage the server yourself or explicitly choose a
+  managed preset and approve the needed Discord access.
+
+### Separately confirmed cleanup (not part of setup or updating)
+
+Only the actual server owner in private Bot Logs can request the destructive
+cleanup command. Ordinary setup and upgrades never run it.
+
+- `~cleanupserver preview` lists eligible text-message counts without deletion.
+- `~cleanupserver preview campaign` also previews a campaign test-save reset
+  (the old saves are archived privately in the campaign database).
+- Only if intended, issue the exact `~cleanupserver apply <code>` within five
+  minutes. Message deletion is permanent. Bot Logs, active chooser/signups
+  and other protected posts are excluded. Roles, members, channels and shared
+  collectibles are not reset. See [admin commands](docs/admin_commands.md)
+  for exact bounds, protections and archive behavior.
 
 ## Voice and resident DJ
 
@@ -87,19 +138,27 @@ The wizard generates optional invite links using public application IDs
 and the permission preset you select. It never changes Discord permissions
 or invites a bot automatically.
 
-| Feature | Basic | Voice | Managed | Administrator |
-| --- | --- | --- | --- | --- |
-| Chat, embeds, games | Yes | Yes | Yes | Yes |
-| Voice / resident DJ | No | Yes | Yes | Yes |
-| Server setup / rename | No | No | Yes | Yes |
-| Role management / moderation | No | No | Yes | Yes |
-| Bypass channel overwrites | No | No | No | Yes |
+| Feature | 1 Basic | 2 Voice | 3 Managed | 4 Administrator | 5 Managed Text |
+| --- | --- | --- | --- | --- | --- |
+| Chat, embeds, games | Yes | Yes | Yes | Yes | Yes |
+| Voice / resident DJ | No | Yes | Yes | Yes | No |
+| Server setup / rename | No | No | Yes | Yes | Yes |
+| Role management / moderation | No | No | Yes | Yes | Yes |
+| Newcomer onboarding / title picker | No | No | Yes* | Yes* | Yes* |
+| Owner-confirmed cleanup | No | No | Yes* | Yes* | Yes* |
+| Bypass channel overwrites | No | No | No | Yes | No |
 
-Managed is recommended for the intended fresh-server layout. Administrator
-is optional and requires explicit confirmation. Discord role hierarchy,
-the requesting user's own permissions, separately enabled privileged intents,
-FFmpeg, and API credentials still govern the actual features. Run
-`!permissions` after inviting GoonBot to see real granted permissions and intents.
+*Requires the separate authorized setup or cleanup workflow; onboarding
+also needs Server Members Intent and manageable role hierarchy.* These are
+invitation-request permissions, not a guarantee of effective access. Managed
+with voice (3) remains the default and Managed Text (5) requests no voice
+capabilities. Administrator (4) is optional and requires explicit confirmation;
+it bypasses Discord channel boundaries and is unnecessary for normal setup.
+Channel overwrites, role hierarchy, the requesting person's own permissions,
+privileged intents, FFmpeg and API credentials govern what actually works.
+Run `~permissions` in private Bot Logs after inviting Goon to see its actual
+granted permissions, intents and limitations; check the character bots' own
+permissions as well.
 
 ### Discord connection checklist
 
@@ -114,9 +173,11 @@ FFmpeg, and API credentials still govern the actual features. Run
    Information**, copy the public Application ID for the invite-link prompt.
 4. Confirm the permission preset and masked configuration. Open each printed
    URL yourself, select your test server and review the requested permissions.
-5. Launch the full squad. Put the bot roles above any ordinary roles they need
-   to assign, but below protected staff roles. Check `!permissions`, then use
-   `!setupserver preview fresh Goon Squad` and approve the exact preview.
+5. Launch the full squad. Place each bot above the ordinary roles it manages,
+   below unrelated protected roles. Goon needs sufficient hierarchy for any
+   Staff-role creation/movement explicitly included in a managed preview.
+   Check `~permissions`, then preview the optional server layout and gated
+   onboarding as described above. Apply only the exact approved plan.
 
 Usage caps are shared across all bot processes and default to conservative daily
 and per-minute limits. You can change them during setup or in config/setup.env.
@@ -148,7 +209,11 @@ Use these maintenance commands from the checkout:
 - `python install.py --doctor --online`: optionally verify tokens and Discord intents.
 - `python install.py --repair`: install/repair dependency versions without launching.
 - `python install.py --update`: fast-forward a clean Git checkout and repair dependencies.
-  This refuses dirty checkouts instead of overwriting changes.
+  This refuses dirty checkouts instead of overwriting changes. Stop the bots
+  before updating and explicitly restart them afterward. The updater does not
+  run Discord setup, change permissions, mass-assign roles, delete messages,
+  or reset saves. To opt in to newer layout/access features, use a fresh
+  preview after restart and review all changes before confirming.
 
 A single supervisor manages Grimm, Bloom and Curse, attempts up to three bounded
 backoff restarts when a child exits unexpectedly, and stops retrying if repeated

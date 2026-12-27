@@ -108,3 +108,6 @@ config/character_bonds.sqlite3*
 
 # Persistent welcome role-picker mappings (private per server).
 config/onboarding_picker.sqlite3*
+
+# Private per-campaign story whisper preferences (no message bodies).
+config/campaign_whispers.sqlite3*

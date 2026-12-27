@@ -25,6 +25,7 @@ class Change:
     access: str = ""
     channel_id: int = 0
     snapshot: tuple = ()
+    arrival: bool = False
 
     def display(self):
         if self.kind == "rename":
@@ -44,6 +45,8 @@ class Change:
         where = f" in {self.category}" if self.category else ""
         private = " (private)" if self.private else ""
         access = f" — {access_label(self.access)}" if self.access else ""
+        if self.arrival and self.access:
+            access += " (Newcomer read-only; @everyone read-only)" if self.access == "welcome" else " (Newcomer and @everyone View Channel denied)"
         return f"Create {self.kind}: {self.name}{where}{private}{access}"
 
 
@@ -168,7 +171,7 @@ def trusted_bots(guild):
     return list(members.values())
 
 
-def access_overwrites(guild, access, kind, created=None):
+def access_overwrites(guild, access, kind, created=None, arrival=False):
     created = created or {}
 
     def role(name):
@@ -192,12 +195,21 @@ def access_overwrites(guild, access, kind, created=None):
         overwrites[role("Member" if access == "members" else "Royalty")] = allowed
     for bot in trusted_bots(guild):
         overwrites[bot] = allowed
+    if arrival:
+        from src.arrival_gate import arrival_overwrite
+        overwrites[role("Newcomer")] = arrival_overwrite(access == "welcome")
     return overwrites
 
 
-def matching_access(guild, channel, access, kind):
+def matching_access(guild, channel, access, kind, arrival=False):
     try:
-        return channel.overwrites == access_overwrites(guild, access, kind)
+        current = dict(channel.overwrites)
+        if arrival:
+            # The separately previewed arrival gate owns only this override.
+            newcomer = unique_named(guild.roles, "Newcomer")
+            if newcomer is not None:
+                current.pop(newcomer, None)
+        return current == access_overwrites(guild, access, kind)
     except ValueError:
         return False
 
@@ -214,13 +226,14 @@ def plan_layout(guild, template, mode="existing", name=None):
     if mode not in {"existing", "fresh", *MANAGED_MODES}:
         raise ValueError("Choose existing, fresh, managed or managed-clean mode.")
     managed = mode in MANAGED_MODES
-    if managed:
+    gate = "Newcomer" in template["roles"]
+    if managed or gate:
         required_roles = {"Staff"}
         for specs in template["categories"].values():
             for spec in specs:
                 access = spec.get("access")
-                if access and access not in ACCESS_LABELS:
-                    raise ValueError(f"Unknown access policy: {access}")
+                if (gate and not access) or (access and access not in ACCESS_LABELS):
+                    raise ValueError(f"Unknown or missing access policy: {access}")
                 if access in {"members", "royalty"}:
                     required_roles.add("Member" if access == "members" else "Royalty")
         if not required_roles.issubset(template["roles"]):
@@ -234,11 +247,16 @@ def plan_layout(guild, template, mode="existing", name=None):
     changes = []
     # New Discord roles are placed at the bottom. Create new self-selectable
     # labels after Member and other template roles; never reposition existing labels.
-    label_names = {"goons", "goonets"}
+    label_names = {"goons", "goonets", "newcomer"}
     ordered_roles = ([role for role in template["roles"] if role.casefold() not in label_names]
                      + [role for role in template["roles"] if role.casefold() in label_names])
+    if gate and "Staff" in ordered_roles:
+        # Discord inserts new roles at the bottom: create Staff before Member,
+        # then Member before the cosmetic labels and arrival role.
+        ordered_roles.remove("Staff")
+        ordered_roles.insert(0, "Staff")
     for role in ordered_roles:
-        if role == "Staff" and not managed:
+        if role == "Staff" and not (managed or gate):
             continue
         if layout_role(guild, role) is None:
             changes.append(Change("staff-role" if managed and role == "Staff" else "role", role))
@@ -257,16 +275,16 @@ def plan_layout(guild, template, mode="existing", name=None):
         for spec in channels:
             kind, channel_name = spec["type"], spec["name"]
             existing = scoped_channel(guild, kind, channel_name, category) if managed else unique_named(channel_items(guild, kind), channel_name)
-            access = spec.get("access", "") if managed else ""
+            access = spec.get("access", "") if managed or (gate and existing is None) else ""
             if existing is None:
-                changes.append(Change(kind, channel_name, category, spec.get("private", False), access=access))
+                changes.append(Change(kind, channel_name, category, spec.get("private", False), access=access, arrival=gate))
             elif access and (getattr(getattr(existing, "category", None), "name", None) != category
-                             or not matching_access(guild, existing, access, kind)):
+                             or not matching_access(guild, existing, access, kind, arrival=gate)):
                 changes.append(Change("access", channel_name, category, access=access, channel_id=existing.id,
-                                      snapshot=snapshot_channel(existing), previous=kind))
-            if managed and spec.get("key") == "welcome" and getattr(guild, "system_channel", None) != existing:
+                                      snapshot=snapshot_channel(existing), previous=kind, arrival=gate))
+            if (managed or gate) and spec.get("key") == "welcome" and getattr(guild, "system_channel", None) != existing:
                 changes.append(Change("welcome", channel_name, category, channel_id=existing.id if existing else 0))
-            elif managed and spec.get("key") == "welcome" and existing is None:
+            elif (managed or gate) and spec.get("key") == "welcome" and existing is None:
                 changes.append(Change("welcome", channel_name, category))
     if managed and "Intake" in template["categories"]:
         intake = unique_named(guild.categories, "Intake")
@@ -320,7 +338,7 @@ async def apply_layout(guild, plan, reason, completed):
             options = {}
             if step.name in COSMETIC_ROLE_COLOURS:
                 options["colour"] = COSMETIC_ROLE_COLOURS[step.name]
-            if step.name in COSMETIC_ROLE_COLOURS or step.name in {"Goons", "Goonets"}:
+            if step.name in COSMETIC_ROLE_COLOURS or step.name in {"Goons", "Goonets", "Newcomer", "Member"}:
                 options["mentionable"] = False
             created[("role", step.name)] = await guild.create_role(
                 name=step.name, permissions=perms, reason=reason, **options
@@ -343,7 +361,7 @@ async def apply_layout(guild, plan, reason, completed):
             category = created_categories.get(step.category) or unique_named(guild.categories, step.category)
             kwargs = {"category": category, "reason": reason}
             if step.access:
-                kwargs["overwrites"] = access_overwrites(guild, step.access, step.kind, created)
+                kwargs["overwrites"] = access_overwrites(guild, step.access, step.kind, created, arrival=step.arrival)
             elif step.private:
                 kwargs["overwrites"] = {
                     guild.default_role: discord.PermissionOverwrite(view_channel=False),
@@ -358,7 +376,7 @@ async def apply_layout(guild, plan, reason, completed):
             if step.kind == "archive" and channel.members:
                 raise ValueError("Default voice is now occupied; preview again.")
             category = created_categories.get(step.category) or unique_named(guild.categories, step.category)
-            kwargs = {"category": category, "overwrites": access_overwrites(guild, step.access, step.previous, created),
+            kwargs = {"category": category, "overwrites": access_overwrites(guild, step.access, step.previous, created, arrival=step.arrival),
                       "reason": reason}
             if step.kind == "archive":
                 kwargs["name"] = "legacy-general"

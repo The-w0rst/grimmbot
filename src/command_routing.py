@@ -119,6 +119,9 @@ def public_chatter_allowed(message, *, allow_custom=False):
     channel = getattr(message, 'channel', None)
     if not guild or not channel or getattr(message.author, 'bot', False):
         return False
+    from src.member_channels import pending_arrival
+    if pending_arrival(guild, message.author):
+        return False
     if getattr(channel, 'name', '').casefold() in {'bot-logs', 'neon-goon-city'}:
         return False
     if any(matches_channel(channel, key, name) for key, name in (

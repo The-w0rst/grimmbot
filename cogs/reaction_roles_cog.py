@@ -10,6 +10,7 @@ from discord.ext import commands
 from src.activity_logger import audit_action, audit_note
 from src.command_routing import admin_context
 from src.cosmetic_roles import COSMETIC_ROLE_NAMES
+from src.member_channels import ordinary_roles, member_readable, pending_arrival
 from src.reaction_role_store import Binding, ReactionRoleStore
 from src.role_safety import SENSITIVE_ROLE_FLAGS, role_allowed, privileged
 from src.server_layout import configured_text_channel
@@ -21,20 +22,13 @@ logger = logging.getLogger(__name__)
 # Member gates and bot-awarded roles are not opt-in labels.
 PROTECTED_NAMES = {
     "neon champion", "goons", "goonets",
-    "member", "staff", "royalty", "server booster", "grimm's shield",
+    "member", "staff", "royalty", "newcomer", "server booster", "grimm's shield",
     "bloom's blessing",
 } | COSMETIC_ROLE_NAMES
 SENSITIVE_FLAGS = set(SENSITIVE_ROLE_FLAGS) | {
     "manage_nicknames", "mute_members", "deafen_members", "move_members",
     "create_events", "create_guild_expressions", "manage_emojis_and_stickers",
 }
-
-
-def ordinary_roles(guild):
-    """Use @everyone plus the managed layout's unambiguous ordinary Member role."""
-    members = [role for role in guild.roles
-               if role.name.casefold() == "member" and not role.managed and not privileged(role)]
-    return [guild.default_role] + (members if len(members) == 1 else [])
 
 
 def ordinary_view(guild, channel):
@@ -47,11 +41,15 @@ def member_visible(guild, channel):
         return False
     # Staff/royalty channels cannot accidentally become signup destinations if
     # someone changes their permissions. Honor the saved IDs as well as names.
-    for name in ("bot-logs", "royalty-chat"):
-        configured = configured_text_channel(guild, name, name)
+    for key, name in (("welcome", "new-here"), ("bot-logs", "bot-logs"), ("royalty-chat", "royalty-chat")):
+        configured = configured_text_channel(guild, key, name)
         if channel.name.casefold() == name or (configured is not None and channel.id == configured.id):
             return False
+    if not member_readable(guild, channel):
+        return False
     for role in ordinary_roles(guild):
+        if getattr(role, "managed", False) or privileged(role):
+            continue
         perms = channel.permissions_for(role)
         if perms.view_channel and perms.read_message_history and perms.add_reactions:
             return True
@@ -180,7 +178,7 @@ class ReactionRolesCog(commands.Cog):
                 member = await guild.fetch_member(payload.user_id)
             except discord.HTTPException:
                 return
-        if member.bot or member.id != payload.user_id or member.guild.id != guild.id:
+        if member.bot or member.id != payload.user_id or member.guild.id != guild.id or pending_arrival(guild, member):
             return
         perms = channel.permissions_for(member)
         if not perms.view_channel or not perms.read_message_history:

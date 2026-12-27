@@ -10,7 +10,7 @@ from weakref import WeakValueDictionary
 
 import discord
 
-from src import server_layout
+from src import server_layout, arrival_gate
 
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "onboarding_picker.sqlite3"
 ROLE_NAMES = ("Goons", "Goonets")
@@ -19,6 +19,11 @@ MENU_TEXT = (
     MENU_TITLE + "\nChoose Goon (male), Goonet (female), or Neither below. "
     "Pick the label you prefer; you can change your choice or remove both at any time. "
     "These are cosmetic roles only, and do not change your Member access."
+)
+ARRIVAL_MENU_TEXT = (
+    MENU_TITLE + "\nChoose Goon (male) or Goonet (female) to receive Member access and leave arrival-only New Here. "
+    "Pick the label you prefer; no gender is inferred. Neither keeps new arrivals here, or clears the labels "
+    "for established Members without removing Member access. You can change your cosmetic choice later."
 )
 CUSTOM_IDS = {"goon-squad:onboard:goon", "goon-squad:onboard:goonet", "goon-squad:onboard:neither"}
 logger = logging.getLogger(__name__)
@@ -220,7 +225,8 @@ class PickerService:
     def _register(self, binding, view=None):
         old = self._views.get(binding.guild_id)
         if old and old[0] == binding.message_id and not old[1].is_finished():
-            return
+            if view is None or view is old[1]:
+                return
         if old:
             old[1].stop()
         view = view or PickerView(self, binding.guild_id)
@@ -251,6 +257,13 @@ class PickerService:
             role_ids = tuple(layout["roles"][name] for name in ROLE_NAMES)
             roles, channels = await guild.fetch_roles(), await guild.fetch_channels()
             _role_snapshot(guild, roles, channels, role_ids)
+            gate = layout.get("arrival_gate", {})
+            promotion = gate.get("version") == arrival_gate.VERSION
+            if arrival_gate.NAME in layout["roles"] and not promotion:
+                raise PickerError("Arrival access is not verified. Run setup again before enabling the welcome picker.")
+            if promotion:
+                arrival_gate.validate(guild, roles, channels, gate, layout["channels"], require_system_channel=False)
+            menu_text = ARRIVAL_MENU_TEXT if promotion else MENU_TEXT
             channel = _welcome_channel(guild, channels, channel_id)
             previous = await asyncio.to_thread(self.store.get, guild.id)
             message = None
@@ -279,23 +292,32 @@ class PickerService:
                     raise PickerError("Conflicting onboarding menus exist. Ask staff to review them before creating another.")
                 message = found[0] if found else None
             view = None
-            if message is None:
+            posted = message is None
+            if posted:
                 view = PickerView(self, guild.id)
-                message = await channel.send(MENU_TEXT, view=view, allowed_mentions=discord.AllowedMentions.none())
+                message = await channel.send(menu_text, view=view, allowed_mentions=discord.AllowedMentions.none())
+            elif message.content != menu_text:
+                # Explicit approved setup may refresh the existing bot-owned
+                # message in place; never post a second chooser just to update text.
+                replacement = PickerView(self, guild.id)
+                message = await message.edit(content=menu_text, view=replacement,
+                                             allowed_mentions=discord.AllowedMentions.none())
+                view = replacement
             binding = Binding(guild.id, channel.id, message.id, guild.me.id, *role_ids)
             try:
                 await asyncio.to_thread(self.store.put, binding)
             except (OSError, sqlite3.Error):
                 if view is not None:
                     view.stop()
+                if posted:
                     try:
                         await message.delete()
                     except discord.HTTPException:
                         pass  # Next setup can recover the bot-owned marker instead of duplicating it.
                 raise PickerError("The welcome menu mapping could not be saved. Re-run setup to recover it.") from None
             self._register(binding, view)
-            return f"Welcome role menu {'posted' if view is not None else 'reused'} in #{channel.name}."
-        except (KeyError, OSError, sqlite3.Error, discord.HTTPException) as exc:
+            return f"Welcome role menu {'posted' if posted else 'reused'} in #{channel.name}."
+        except (KeyError, OSError, arrival_gate.GateError, sqlite3.Error, discord.HTTPException) as exc:
             raise PickerError("The welcome menu could not be verified or configured. Check channel permissions and rerun setup.") from exc
 
     async def forget_messages(self, guild_id, channel_id, message_ids):
@@ -328,10 +350,10 @@ class PickerService:
             async with lock:
                 try:
                     result = await self._choose(interaction, choice)
-                except PickerError as exc:
+                except (PickerError, arrival_gate.GateError) as exc:
                     result = str(exc)
                 except (OSError, ValueError, sqlite3.Error, discord.HTTPException):
-                    result = "Discord could not finish the choice. Only the two cosmetic roles were involved; retry or ask staff."
+                    result = "Discord could not finish the choice. Your selection can be retried safely; ask staff if access is still pending."
         try:
             await interaction.followup.send(result, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
@@ -340,7 +362,8 @@ class PickerService:
     async def _choose(self, interaction, choice):
         guild, user = interaction.guild, interaction.user
         binding = await asyncio.to_thread(self.store.get, guild.id)
-        configured = server_layout.read_state().get(str(guild.id), {}).get("channels", {}).get("welcome")
+        state = server_layout.read_state().get(str(guild.id), {})
+        configured = state.get("channels", {}).get("welcome")
         if (binding is None or guild.me is None or interaction.message is None
                 or binding.bot_id != guild.me.id or binding.channel_id != interaction.channel_id
                 or binding.channel_id != configured or binding.message_id != interaction.message.id
@@ -353,6 +376,15 @@ class PickerService:
             raise PickerError("This role picker is only for your own server membership.")
         roles, channels = await guild.fetch_roles(), await guild.fetch_channels()
         labels, top = _role_snapshot(guild, roles, channels, (binding.goons_id, binding.goonets_id))
+        gate = state.get("arrival_gate", {})
+        promotion = gate.get("version") == arrival_gate.VERSION
+        if arrival_gate.NAME in state.get("roles", {}) and not promotion:
+            raise PickerError("Arrival setup is not verified; ask staff to run setup again.")
+        newcomer = ordinary = None
+        if promotion:
+            if interaction.message.content != ARRIVAL_MENU_TEXT:
+                raise PickerError("This welcome menu needs to be refreshed by setup before it can grant Member access.")
+            newcomer, ordinary, top = arrival_gate.validate(guild, roles, channels, gate, state["channels"])
         channel = _welcome_channel(guild, channels, binding.channel_id)
         if not channel.permissions_for(member).view_channel:
             raise PickerError("You do not have access to this welcome menu.")
@@ -361,7 +393,7 @@ class PickerService:
         if not current_ids.issubset(fresh_roles) or any(fresh_roles[role_id] >= top for role_id in current_ids):
             raise PickerError("Goon cannot safely manage roles above its own role. Ask staff.")
         wanted = None if choice == "neither" else labels[0 if choice == "goon" else 1]
-        if wanted is not None and wanted.id not in current_ids and not any(
+        if not promotion and wanted is not None and wanted.id not in current_ids and not any(
                 fresh_roles[role_id] >= wanted for role_id in current_ids):
             raise PickerError("Wait until your Member role is assigned before choosing a cosmetic label, or ask staff.")
         # Remove the opposite label before adding a new one. Never replace a
@@ -371,8 +403,24 @@ class PickerService:
                 await member.remove_roles(role, reason="Member chose their own cosmetic squad label")
         if wanted is not None and wanted.id not in current_ids:
             await member.add_roles(wanted, reason="Member chose their own cosmetic squad label")
-        return ("Both optional squad labels are cleared. Your Member access is unchanged." if wanted is None
-                else f"Your chosen cosmetic role is {wanted.name}. Your Member access is unchanged.")
+        if promotion:
+            if wanted is None and ordinary.id not in current_ids:
+                return "Neither selected; your access stays in New Here. Choose Goon or Goonet whenever you want to join the member channels."
+            if ordinary.id not in current_ids:
+                # Recheck the whole gate before the only access-granting action.
+                newcomer, ordinary, _ = await arrival_gate.current_gate(guild)
+                await member.add_roles(ordinary, reason="Newcomer selected their own squad label")
+            # A join handler may have added Newcomer while the selection was in flight.
+            latest = await guild.fetch_member(member.id)
+            latest_ids = _member_role_ids(latest)
+            if ordinary.id not in latest_ids:
+                raise PickerError("Member access has not been confirmed yet. Retry your choice.")
+            if newcomer.id in latest_ids:
+                await latest.remove_roles(newcomer, reason="Member completed newcomer onboarding")
+            return ("Both optional squad labels are cleared. Your Member access is unchanged." if wanted is None
+                    else f"Your chosen role is {wanted.name}. Member access is ready.")
+        return ("Both optional squad labels are cleared. Your existing access is unchanged." if wanted is None
+                else f"Your chosen cosmetic role is {wanted.name}. Your existing access is unchanged.")
 
 
 async def welcome_menu_link(guild, channel, store=None):
@@ -384,10 +432,11 @@ async def welcome_menu_link(guild, channel, store=None):
         binding = await asyncio.to_thread(store.get, guild.id)
         if binding is None or binding.channel_id != channel.id:
             return None
-        configured = server_layout.read_state().get(str(guild.id), {}).get("channels", {}).get("welcome")
-        if configured != binding.channel_id:
+        state = server_layout.read_state().get(str(guild.id), {})
+        configured = state.get("channels", {}).get("welcome")
+        if configured != binding.channel_id or state.get("arrival_gate", {}).get("version") != arrival_gate.VERSION:
             return None
         message = await channel.fetch_message(binding.message_id)
-        return message.jump_url if valid_menu(message, binding.bot_id) else None
+        return message.jump_url if valid_menu(message, binding.bot_id) and message.content == ARRIVAL_MENU_TEXT else None
     except (OSError, ValueError, sqlite3.Error, discord.HTTPException):
         return None

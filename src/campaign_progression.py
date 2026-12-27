@@ -48,13 +48,19 @@ def new_equipment():
     return dict.fromkeys(SLOTS)
 
 
+def gear_allowed(player, item, gear):
+    """Class restrictions remain intact except individually injected test gear."""
+    return (not gear.allowed_class or gear.allowed_class == player["class"].casefold()
+            or item in player.get("test_gear_overrides", []))
+
+
 def gear_effects(player, skill=None):
     """Add only benefits of owned, actually equipped gear."""
     skill_bonus = damage = guard = 0
     for slot, item in player.get("equipment", {}).items():
         gear = GEAR.get(item)
         if (not gear or gear.slot != slot or player["inventory"].get(item, 0) < 1
-                or (gear.allowed_class and gear.allowed_class != player["class"].casefold())):
+                or not gear_allowed(player, item, gear)):
             continue
         skill_bonus += sum(bonus for name, bonus in gear.skills if name == skill)
         damage += gear.damage

@@ -9,7 +9,7 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview,
-                          attribute_summary, initiative_summary, progress_summary, length_summary)
+                          attribute_summary, initiative_summary, progress_summary, length_summary, TEST_MARK)
 from src.campaign_progression import (route_summary, villain_summary, shop_summary, equipment_summary,
                                       catalog_entries, charge_summary, class_catalog)
 from src.server_layout import configured_text_channel
@@ -17,6 +17,7 @@ from src.campaign_trade import list_equipment_trades
 from src.campaign_champion import ChampionRoleError, enable_champion_role, grant_champion_role
 from src import server_layout
 from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
+from src.campaign_whispers import WhisperStore, whisper_key, deliver_whisper
 
 COG_VERSION = "2.2"
 logger = logging.getLogger(__name__)
@@ -32,6 +33,23 @@ def ai_enabled():
     return OPENAI_KEY_CYCLE is not None and os.getenv("CURSE_GPT_ENABLED", "true").casefold() == "true"
 
 
+TEST_USAGE = ("DM Curse: ?cybertest <server_id> <campaign_channel_id> "
+              "<status|enable|next|gear|restore|credits|xp> [value]. "
+              "Enable Discord Developer Mode and copy the server ID and Neon Goon City channel ID.")
+
+
+def private_test_context(ctx):
+    return (ctx.guild is None and getattr(ctx.channel, "type", None) is discord.ChannelType.private
+            and not getattr(ctx.author, "bot", False))
+
+
+def _snowflake(value):
+    if not value.isascii() or not value.isdecimal() or len(value) > 20:
+        return None
+    number = int(value)
+    return number if 0 < number < 2 ** 64 else None
+
+
 class NarrationUnavailable(str):
     """Preserve a readable status while distinguishing API failure from narration."""
 
@@ -39,10 +57,11 @@ class NarrationUnavailable(str):
 class CyberpunkCampaignCog(commands.Cog):
     """Persistent multiplayer cyberpunk tabletop campaign with optional AI narration."""
 
-    def __init__(self, bot: commands.Bot, store=None, award_campaign=None):
+    def __init__(self, bot: commands.Bot, store=None, award_campaign=None, whispers=None):
         self.bot = bot
         self.store = store or CampaignStore()
         self.award_campaign = award_campaign
+        self.whispers = whispers or WhisperStore(self.store.path.with_name("campaign_whispers.sqlite3"))
         self.champion_locks = {}
         self.opponents = {
             "Grimm": "Grimm cracks his bony knuckles. \"Let's see what you've got.\"",
@@ -345,6 +364,10 @@ class CyberpunkCampaignCog(commands.Cog):
             return NarrationUnavailable("Sorry, I couldn't reach ChatGPT.")
 
     async def cog_check(self, ctx):
+        # Let this command's callback silently ignore public invocation, and
+        # perform fresh target ownership validation before any database access.
+        if getattr(getattr(ctx, "command", None), "name", None) == "cybertest":
+            return True
         if not ctx.guild:
             return False
         channel = configured_text_channel(ctx.guild, "campaign", "neon-goon-city")
@@ -460,9 +483,13 @@ class CyberpunkCampaignCog(commands.Cog):
         except (OSError, sqlite3.Error):
             await self._say(ctx, "Campaign storage is unavailable; no turn was confirmed.")
             return None
+        if state.get("cheat_assisted") and TEST_MARK not in result:
+            result = TEST_MARK + "\n" + result
         await self._say(ctx, result)
         await self._flush_collection(ctx, state)
         await self._flush_champions(ctx, state)
+        if action in {"explore", "choose"}:
+            await deliver_whisper(ctx, self.store, self.whispers, state)
         if narrate or action in {"choose", "heal", "rest", "favor"}:
             reaction = action_reaction(state, action, result, actor_id=ctx.author.id)
             companion = companion_reaction(state, action, result)
@@ -499,6 +526,7 @@ class CyberpunkCampaignCog(commands.Cog):
                         "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
                         "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
                         "?cyberexplore — reveal the next scene\n"
+                        "?cyberwhispers [on|off|status|request] — optional private story hints via DM\n"
                         "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
                         "?cybervillains — view recurring rivals and battle history\n"
                         "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
@@ -545,6 +573,71 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._flush_champions(ctx, state)
         except (OSError, sqlite3.Error, ChampionRoleError) as exc:
             await self._say(ctx, str(exc) if isinstance(exc, ChampionRoleError) else "Champion setup unavailable.")
+
+    async def _private_test_target(self, ctx, guild_id, channel_id):
+        """Verify the actual current Discord owner and exact configured text channel."""
+        guild_number, channel_number = _snowflake(guild_id), _snowflake(channel_id)
+        if guild_number is None or channel_number is None:
+            return None
+        try:
+            guild = await self.bot.fetch_guild(guild_number)
+            if guild.id != guild_number or guild.owner_id != ctx.author.id:
+                return None
+            channel = await self.bot.fetch_channel(channel_number)
+            if (channel.id != channel_number or getattr(channel, "type", None) is not discord.ChannelType.text
+                    or getattr(getattr(channel, "guild", None), "id", None) != guild_number):
+                return None
+            configured = server_layout.read_state().get(str(guild_number), {}).get("channels", {}).get("campaign")
+            if configured is not None:
+                if configured != channel_number:
+                    return None
+            else:
+                # Legacy installs may not have a captured ID. Match only a
+                # unique current text channel with the conventional exact name.
+                channels = await guild.fetch_channels()
+                candidates = [c.id for c in channels
+                              if getattr(c, "type", None) is discord.ChannelType.text and c.name == "neon-goon-city"]
+                if candidates != [channel_number] or channel.name != "neon-goon-city":
+                    return None
+            return guild_number, channel_number, ctx.author.id
+        except (discord.HTTPException, discord.InvalidData, OSError, ValueError, AttributeError, TypeError):
+            return None
+
+    @commands.command(name="cybertest", extras={"server_owner_only": True})
+    async def cyber_test(self, ctx, guild_id: str = "", channel_id: str = "", operation: str = "status", *, value: str = ""):
+        """Owner-only DM to Curse: use server ID, campaign channel ID and test action."""
+        if not private_test_context(ctx):
+            return  # Never reply, announce or delete a user's message in a public channel.
+        if not guild_id or not channel_id:
+            await self._say(ctx, TEST_USAGE)
+            return
+        target = await self._private_test_target(ctx, guild_id, channel_id)
+        if target is None:
+            await self._say(ctx, "Unable to verify ownership of that configured campaign. Check both IDs and try again.")
+            return
+        operation = operation.casefold()
+        value = value.strip()
+        try:
+            if operation == "status":
+                state = await asyncio.to_thread(self.store.load, *target[:2])
+                status = TEST_MARK if state and state.get("cheat_assisted") else "Normal campaign; test mode disabled."
+                await self._say(ctx, status +
+                                "\n" + TEST_USAGE +
+                                "\nActions: enable CONFIRM; next <easy|medium|hard|normal>; gear <item_key>; restore;" +
+                                " credits <1–1000>; xp <1–300>." +
+                                ("\nNext encounter override: " + state["next_test_difficulty"].title()
+                                 if state and state.get("next_test_difficulty") else ""))
+                return
+            # Deliberately do not call _action: ordinary gameplay flushes
+            # collectible/title announcements and may narrate in the channel.
+            result, state = await asyncio.to_thread(self.store.apply, *target, "test", operation, value)
+            if state.get("cheat_assisted") and TEST_MARK not in result:
+                result = TEST_MARK + "\n" + result
+            await self._say(ctx, result)
+        except CampaignError as exc:
+            await self._say(ctx, str(exc))
+        except (OSError, sqlite3.Error):
+            await self._say(ctx, "Campaign storage unavailable; no test change was confirmed.")
 
     @commands.command(name="cyberstart")
     async def cyber_start(self, ctx, difficulty: str = "", *, length: str = ""):
@@ -711,6 +804,56 @@ class CyberpunkCampaignCog(commands.Cog):
                 await self._say(ctx, tactics_preview(state, ctx.author.id))
             except CampaignError as exc:
                 await self._say(ctx, str(exc))
+
+    @commands.command(name="cyberwhispers")
+    async def cyber_whispers(self, ctx, mode: str = "status"):
+        """Manage personal opt-in private story hints (one attempt per chapter)."""
+        mode = mode.casefold()
+        if mode not in {"on", "off", "status", "request"}:
+            await self._say(ctx, "Use ?cyberwhispers on, off, status, or request.")
+            return
+        # Verify campaign scope even for direct callback calls.
+        channel = configured_text_channel(ctx.guild, "campaign", "neon-goon-city") if ctx.guild else None
+        if channel is None or channel.id != ctx.channel.id:
+            return
+        try:
+            state = await asyncio.to_thread(self.store.load, *self._ids(ctx)[:2])
+            key = whisper_key(ctx, state)
+            if key is None:
+                await self._say(ctx, "Join a campaign with ?cybercreate before setting story whispers.")
+                return
+            if mode in {"on", "off"}:
+                player = state["players"].get(str(ctx.author.id), {})
+                if mode == "on" and (not player.get("active") or player.get("paused")):
+                    await self._say(ctx, "Only active party members can enable story whispers.")
+                    return
+                await asyncio.to_thread(self.whispers.set_enabled, key, mode == "on")
+            if mode == "request":
+                await deliver_whisper(ctx, self.store, self.whispers, state)
+                # Same acknowledgement regardless of eligibility, previous
+                # delivery or blocked DMs. Never disclose a secret was sent.
+                await self._say(ctx, "Story whispers are private, optional, and limited to one attempt per chapter. "
+                                "Explore or choose a route first; enable server DMs if needed.")
+            else:
+                enabled = await asyncio.to_thread(self.whispers.enabled, key)
+                await self._say(ctx, f"Your story whispers are {'enabled' if enabled else 'disabled'} for this campaign. "
+                                "Use ?cyberwhispers on/off anytime.")
+        except (OSError, sqlite3.Error):
+            await self._say(ctx, "Private story preferences are temporarily unavailable.")
+
+    @commands.Cog.listener()
+    async def on_member_remove(self, member):
+        try:
+            await asyncio.to_thread(self.whispers.forget_member, member.guild.id, member.id)
+        except (OSError, sqlite3.Error):
+            pass
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild):
+        try:
+            await asyncio.to_thread(self.whispers.forget_guild, guild.id)
+        except (OSError, sqlite3.Error):
+            pass
 
     @commands.command(name="cyberexplore")
     async def cyber_explore(self, ctx):

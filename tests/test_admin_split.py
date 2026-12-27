@@ -45,14 +45,16 @@ async def test_three_greeters_one_member_assignment_and_no_reconnect_repeat(monk
     member = NS(bot=False, display_name='Tester', guild=guild, roles=[], add_roles=AsyncMock())
     monkeypatch.setenv('INSTALL_PROFILE', 'Full squad')
     monkeypatch.setattr(welcome, 'configured_text_channel', lambda g, key, fallback: playground if key == 'bot-playground' else channel)
-    monkeypatch.setattr(welcome, 'safe_fun_role', lambda *a: True)
+    newcomer_assignment = AsyncMock()
+    monkeypatch.setattr(welcome, 'assign_newcomer', newcomer_assignment)
     greeters = [welcome.WelcomeCog(NS(squad_persona=p, guilds=[guild])) for p in ('grimm', 'bloom', 'curse')]
     for cog in greeters:
         await cog.on_ready()
         await cog.on_ready()
         await cog.on_member_join(member)
     assert channel.send.await_count == 3
-    member.add_roles.assert_awaited_once()
+    newcomer_assignment.assert_awaited_once_with(member)
+    member.add_roles.assert_not_awaited()
     text = [call.args[0] for call in channel.send.await_args_list]
     assert all(any(name in line for line in text) for name in ('Grimm', 'Bloom', 'Curse'))
     member.bot = True

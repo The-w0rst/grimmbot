@@ -46,9 +46,10 @@ Each cog has a `COG_VERSION` for tracking updates. Check the [`docs`](docs) fold
 
 #### To Clarify the Cogs Section
 
-Cogs are modular command sets stored inside the `cogs/` directory. When you run
-`goon_bot.py`, every file that ends with `_cog.py` is loaded automatically.
-You can add or remove them at runtime using the Admin commands (`load`,
+Cogs are modular command sets stored inside `cogs/`. Goon supervises the three
+character processes and loads only approved administrative cogs. Each persona
+loads its own command set. The bot application owner can manage allowed Goon
+administrative cogs in private Bot Logs using the Admin commands (`load`,
 `unload`, `reload`). For guidance on writing your own, see
 [`docs/creating_cogs.md`](docs/creating_cogs.md).
 
@@ -160,7 +161,11 @@ Use each bot's prefix followed by `help` for a quick rundown:
 !status    # check health of all bots
 ```
 
-For more details on every cog, including the GPT-powered ones, see [`docs/cogs_overview.md`](docs/cogs_overview.md).
+The [current command reference](command.txt) is generated from all four offline startup catalogs. In Discord, `!help-admin`, `*help-admin`, `?help-admin` and `~help-admin` list restricted commands with their required access; Goon uses private Bot Logs, including `~help` and `~permissions`.
+
+The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybertest` for ID-targeted testing controls, then explicitly enable one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign. Public invocations do not execute. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls.
+
+For details on the modules, see [`docs/cogs_overview.md`](docs/cogs_overview.md).
 
 ## Testing
 Install the dev dependencies and run the test suite:
@@ -223,25 +228,32 @@ Remember to keep all API keys secret. You are responsible for any usage costs
 or violations incurred while operating the bots.
 
 
-### Discord server setup (administrator only)
+### Optional Discord server setup (server administrator only)
 
-Customize the desired server name, roles, channel names and categories in
-`config/server_template.json`, then start GoonBot.
+The installer and updater configure code and local credentials; they never
+automatically change a Discord server's roles, channels or messages. Customize
+the desired layout in `config/server_template.json`, start Goon, then preview
+in private Bot Logs (or bootstrap setup when it does not yet exist).
 
-- `!setupserver preview fresh Goon Squad`: preview the complete starter layout
-  and a server rename. The server name is optional and defaults to the template.
-- `!setupserver preview existing`: preview missing roles, categories, and
-  channels without renaming anything.
-- `!setupserver apply <code>`: apply the exact preview within five minutes,
-  from the administrator who requested it.
+- `~setupserver preview fresh Goon Squad` previews the fresh gated starter layout.
+- `~setupserver preview existing` adds missing template elements and previews
+  distinct Newcomer gate changes. A public channel's @everyone view denial is
+  proposed only when complete roster verification proves no existing readable
+  human loses view. Unsafe changes are blocked; private Staff/Royalty access
+  is never widened by the gate. Existing mode does not rename the server.
+- `~setupserver preview managed Goon Squad` previews the full managed layout,
+  channel permissions and optional gated onboarding.
+- For an existing server, supply its current name explicitly in managed mode
+  to avoid a rename, and review proposed access changes before applying.
+- `~setupserver apply <code>` applies the reviewed exact preview within five
+  minutes, by the administrator who requested it.
 
-The setup never deletes or moves an existing channel, edits existing roles,
-or grants elevated permissions to new roles. A new bot-log channel is private;
-an existing log channel is not changed. The bot needs Manage Channels and
-Manage Roles for creation and Manage Server only for an explicitly confirmed
-rename. Review the preview before applying. On failure, it reports completed
-actions; a fresh preview safely resumes. Successful setup records server-specific
-channel IDs in `config/guild_layouts.json` (ignored by Git).
+Normal managed setup needs Manage Channels and Manage Roles (plus Manage
+Server for welcome-channel configuration or a rename, and specific moderation
+flags if creating Staff). Bot Administrator is **not required**. Hierarchy and
+channel overwrites still limit the actual actions. On partial failure, inspect
+the completed actions and preview again. Server-specific channel IDs are
+stored in ignored `config/guild_layouts.json`.
 
 ### Resident DJ (optional)
 
@@ -285,8 +297,9 @@ masked review. To start manually from the environment on Windows, use
 `.venv\Scripts\python.exe goon_bot.py`; on Linux/macOS use
 `.venv/bin/python goon_bot.py`.
 
-The setup wizard also offers Basic, Voice/DJ, Managed Server, and explicit
-Administrator invite permission presets with a feature matrix. Enter a bot's
+The setup wizard offers Basic, Voice/DJ, Managed Server with Voice, explicitly
+confirmed Administrator, and option 5 Managed Text (no voice permissions)
+with a feature matrix. Managed is sufficient for ordinary setup and onboarding. Enter a bot's
 public application ID to get an invite link for that choice. Check the actual
 granted permissions with `!permissions` once GoonBot is in Discord.
 
@@ -355,27 +368,41 @@ Edit the text personalities locally with `python personality_editor.py bloom`
 (or grimm/curse). No Discord user can edit those files through chat.
 Voice interactions are deferred; voice playback is only for authorized local media.
 
-#### Optional managed access layout
+#### Optional managed access layout and Newcomer gate
 
-- `!setupserver preview managed Goon Squad` previews full channel permissions,
-  moves template channels into their intended categories, sets Intake first and
-  configures its welcome channel. Newcomers can read Intake, Member can access
-  general chat and voice, Royalty gets its own channels, and Staff and the
-  configured squad can access bot logs. Administrators can bypass channel
-  restrictions. Goon's existing welcome listener assigns Member to new users
-  when the Members intent and role hierarchy permit it.
-- `!setupserver preview managed-clean Goon Squad` also archives the unused
-  default General voice channel, if present, in Bot management as
-  `legacy-general`. It never deletes channels or their history.
-- Both modes explicitly preview replacements of overwrites on template
-  channels, and add a Staff moderation role (no Administrator) if needed.
-  Staff assignment is manual; the setup never assigns privileged roles.
-  Existing role permissions are not rewritten. Put Goon above the template
-  roles before setup; existing members may need Member assigned manually.
-  Managed setup saves recent pre-change channel overrides and role/category
-  positions in ignored `config/guild_access_backups.json` for manual recovery.
-- The original `fresh` and `existing` modes remain additive. Apply only the
-  exact preview using `!setupserver apply <code>`.
+- `~setupserver preview managed <server name>` previews managed role-based
+  access, moving template channels and configuring Intake/New Here.
+  Safely confirmed onboarding gives newcomers the low-access Newcomer role
+  and only read access to New Here. Self-selecting Goon or Goonet grants
+  ordinary Member plus the chosen title and removes Newcomer. Neither keeps
+  an arrival-only user in New Here; established Members can drop both labels
+  without losing Member access. No gender is inferred.
+- Existing members retain their existing roles; review explicitly previewed
+  channel overwrite changes so their access remains appropriate. If setup cannot
+  safely enforce the gate, resolve the reported blockers. Administrators can
+  bypass channel overwrites by Discord design, which is why bot Administrator
+  is unnecessary and not recommended for normal setup.
+- The thirty personality cosmetic roles are zero-permission, non-privileged
+  titles. Staff is a separately trusted moderation role, assigned manually.
+  Place bot roles above ordinary roles they need to manage, not indiscriminately
+  above all protected roles.
+- `~setupserver preview managed-clean <server name>` additionally previews
+  archiving the unused default General voice channel if present. This is an
+  access/layout operation, not message deletion. Managed setup keeps local
+  pre-change backups in ignored `config/guild_access_backups.json`.
+- Review and apply only an exact `~setupserver apply <code>` preview. Installation,
+  routine restart and upgrade do not perform either access or history cleanup.
+
+#### Separate, destructive post-test cleanup (server owner only)
+
+In private Bot Logs, `~cleanupserver preview` previews eligible chat history
+for deletion; `~cleanupserver preview campaign` also previews an archived
+campaign-save reset. Only the server owner may apply the exact five-minute
+token using `~cleanupserver apply <code>`. Chat deletions are permanent;
+campaign saves selected for reset are archived privately. Active onboarding
+and reaction-role signup posts, Bot Logs and other protected messages are
+excluded; roles, members, channels and shared collectibles remain. This is
+never automatic. See [cleanup safeguards](docs/admin_commands.md).
 
 ### Optional sticker, emoji and visual branding setup
 
@@ -410,12 +437,14 @@ The public character bots own their cogs and existing command prefixes continue
 to route to one appropriate bot (for example `!dj` or `*dj` routes to Bloom).
 The three persona bots post a short startup hello only in the configured
 `bot-playground` channel, and greet genuine newcomers in the configured
-`new-here` channel, never an arbitrary fallback channel. The approved server
-setup can also publish one optional self-selection role menu there for Goon,
-Goonet or Neither. See [onboarding setup](docs/onboarding_picker.md).
-Bloom grants Member once for a full squad; a single-persona install grants it
-from the selected bot. No public welcome DMs are sent and Goon records member
-events in private logs. Legacy person-specific Jojo scheduled chatter is not
+`new-here` channel, never an arbitrary fallback channel. The approved server setup can publish the optional gated onboarding
+menu there. Newcomer arrivals see only New Here in a correctly configured
+gate; their Goon/Goonet selection grants ordinary Member plus the chosen
+title and removes Newcomer. Existing members retain their roles. See
+[onboarding setup](docs/onboarding_picker.md). Member-driven features require
+the relevant Members Intent and safe bot hierarchy; single-persona installs
+do not provide Goon's role picker or server management. No public welcome DMs
+are sent and Goon records member events in private logs. Legacy person-specific Jojo scheduled chatter is not
 loaded by default.
 
 A bot with Administrator may still appear in a channel's member list even

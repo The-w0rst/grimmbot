@@ -16,10 +16,16 @@ class PermissionsCog(commands.Cog):
         member = ctx.guild.me
         channel_perms = ctx.channel.permissions_for(member)
         server_perms = member.guild_permissions
+        role_assignment = missing(server_perms, ("manage_roles",))
+        if not self.bot.intents.members:
+            role_assignment.append("server_members_intent")
         checks = [
             ("Chat and commands (this channel)", missing(channel_perms, BASIC_FLAGS)),
             ("Voice and DJ (server default)", missing(server_perms, VOICE_FLAGS)),
-            ("Server setup", missing(server_perms, ("manage_channels", "manage_roles", "manage_guild"))),
+            ("Server setup", missing(server_perms, ("manage_channels", "manage_roles"))),
+            ("Rename / configure welcome channel", missing(server_perms, ("manage_guild",))),
+            ("Newcomer onboarding and role picker (prerequisites)", role_assignment),
+            ("Owner-confirmed cleanup (server default)", missing(server_perms, ("view_channel", "read_message_history", "manage_messages"))),
             ("Moderation and roles", missing(server_perms, MANAGEMENT_FLAGS)),
         ]
         lines = ["**Goon Squad | Permission check**"]
@@ -30,11 +36,23 @@ class PermissionsCog(commands.Cog):
             "Administrator: " + ("ON" if server_perms.administrator else "OFF"),
             "Message Content Intent: " + ("ON" if self.bot.intents.message_content else "OFF"),
             "Server Members Intent: " + ("ON" if self.bot.intents.members else "OFF"),
-            "AI and Spotify features also need their own credentials; voice needs FFmpeg.",
-            "Channel overwrites and role hierarchy may restrict even a manager; "
-            "member event features need the Server Members Intent in the Developer Portal.",
+            "READY reports permission/intent prerequisites, not a verified Newcomer gate or working role hierarchy.",
+            "This checks Goon's own access when run in Bot Logs; character bots have separate permissions/intents.",
+            "Managed access is sufficient for normal setup. Administrator is not required and bypasses channel overwrites.",
+            "Newcomer onboarding requires verified, confirmed server setup; the picker grants Member + chosen title and removes Newcomer.",
+            "Role assignment requires a manageable role below the bot, and each bot's relevant member intent.",
+            "Thirty cosmetic roles grant no extra permissions; actual channel access and unmanageable roles can still limit actions.",
+            "AI needs credentials; Spotify links work without keys (optional catalog credentials). Voice needs FFmpeg and authorized audio.",
+            "Cleanup is never automatic; only the server owner can preview and separately confirm exact eligible deletions.",
         ])
-        await ctx.send("\n".join(lines), allowed_mentions=discord.AllowedMentions.none())
+        page = ""
+        for line in lines:
+            if page and len(page) + len(line) + 1 > 1900:
+                await ctx.send(page, allowed_mentions=discord.AllowedMentions.none())
+                page = ""
+            page += ("\n" if page else "") + line
+        if page:
+            await ctx.send(page, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def setup(bot):

@@ -80,6 +80,8 @@ def _restrictions(command, persona):
     labels = set()
     current = command
     while current is not None:
+        if getattr(current, "extras", {}).get("server_owner_only"):
+            labels.add("server owner only")
         labels.update(label for check in current.checks if (label := _restriction(check)))
         current = current.parent
     if persona == "goon" and command.qualified_name not in GOON_INFO:
@@ -132,7 +134,8 @@ def catalog(bot, persona, admin=False):
         if access:
             description += " " + access
         if command.cog and command.cog.qualified_name == "CyberpunkCampaignCog":
-            description += " In #neon-goon-city."
+            description += (" DM Curse; explicit server and campaign channel IDs." if command.name == "cybertest"
+                            else " In #neon-goon-city.")
         aliases = [
             prefix + (command.full_parent_name + " " if command.parent else "") + alias + (" " + signature if signature else "")
             for alias in command.aliases

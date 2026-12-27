@@ -296,7 +296,7 @@ async def test_changed_welcome_channel_does_not_duplicate_prior_menu(world):
 async def test_welcome_link_only_for_one_character_when_verified_menu_exists(world, monkeypatch):
     binding = await setup_picker(world)
     monkeypatch.setenv("INSTALL_PROFILE", "Full squad")
-    monkeypatch.setattr(welcome_cog, "safe_fun_role", lambda *_: False)
+    monkeypatch.setattr(welcome_cog, "assign_newcomer", AsyncMock())
     world.welcome.send.reset_mock()
     greeters = [welcome_cog.WelcomeCog(NS(squad_persona=name, guilds=[world.guild])) for name in ("grimm", "bloom", "curse")]
     for greeter in greeters:
@@ -305,8 +305,8 @@ async def test_welcome_link_only_for_one_character_when_verified_menu_exists(wor
         await greeter.on_member_join(world.member)
     assert world.playground.send.await_count == 3 and world.welcome.send.await_count == 3
     greeting_lines = [call.args[0] for call in world.welcome.send.await_args_list]
-    assert sum("welcome role menu" in line for line in greeting_lines) == 1
-    assert "Bloom" in greeting_lines[1] and "Neither" in greeting_lines[1]
+    assert sum("welcome role menu" in line for line in greeting_lines) == 0
+    assert "Bloom" in greeting_lines[1]
     world.welcome.messages.pop(binding.message_id)
     world.welcome.send.reset_mock()
     await greeters[1].on_member_join(world.member)

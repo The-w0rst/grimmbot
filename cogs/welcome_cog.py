@@ -1,7 +1,7 @@
 import os
 import discord
 from discord.ext import commands
-from src.role_safety import safe_fun_role
+from src.arrival_gate import assign_newcomer
 from src.custom_emoji import character_emoji
 from src.onboarding_picker import welcome_menu_link
 from src.server_layout import configured_text_channel
@@ -26,7 +26,7 @@ GOODBYE_LINES = {
 
 
 class WelcomeCog(commands.Cog):
-    """Three visible greeters, one automatic role grant, no public Goon responses."""
+    """Three visible greeters, one low-access arrival-role grant, no public Goon responses."""
 
     def __init__(self, bot):
         self.bot = bot
@@ -72,18 +72,13 @@ class WelcomeCog(commands.Cog):
             return
         guild = member.guild
         if self.persona == self.role_owner():
-            role = discord.utils.get(guild.roles, name='Member')
-            if safe_fun_role(guild, role) and role not in member.roles:
-                try:
-                    await member.add_roles(role, reason='Goon Squad welcome')
-                except discord.HTTPException:
-                    pass
+            await assign_newcomer(member)
         channel = self.welcome_channel(guild)
         line = WELCOME_LINES[self.persona].format(member=member.display_name)
         if self.persona == self.role_owner():
             picker = await welcome_menu_link(guild, channel)
             if picker:
-                line += f" Choose Goon (male), Goonet (female), or Neither at the optional [welcome role menu]({picker})."
+                line += f" Choose Goon (male) or Goonet (female) at the [welcome role menu]({picker}) to unlock Member access, or Neither to wait."
         await self.send_line(channel, self.greeting_line(guild, line))
 
     @commands.Cog.listener()

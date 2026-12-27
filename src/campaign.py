@@ -14,7 +14,7 @@ from src.campaign_trade import offer_equipment_trade, resolve_equipment_trade
 from src.campaign_progression import (
     GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
     new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
-    charge_remaining, charge_summary, RECHARGE_PRICE,
+    charge_remaining, charge_summary, RECHARGE_PRICE, gear_allowed,
 )
 
 from src.campaign_tactics import STYLES, pattern_for, style_for, tactics_lines
@@ -78,9 +78,13 @@ def _start_settings(state, args):
     state["progress_goal"] = configured_progress_goal(mode, pacing)
 
 
-def difficulty_modifiers(state):
+TEST_MARK = "TEST MODE — cheat-assisted campaign."
+TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp"}
+
+
+def difficulty_modifiers(state, override=None):
     """Modifiers scale gently with chapters; medium preserves legacy combat."""
-    mode = state.get("difficulty", "medium")
+    mode = override or state.get("difficulty", "medium")
     chapter = state["chapter"]
     if mode == "easy":
         return -2, -2 - chapter // 2, -1
@@ -116,7 +120,7 @@ def attributes(player):
         item = player.get("equipment", {}).get(slot)
         gear = GEAR.get(item)
         if (gear and gear.slot == slot and player["inventory"].get(item, 0)
-                and (not gear.allowed_class or gear.allowed_class == player["class"].casefold())):
+                and gear_allowed(player, item, gear)):
             for key, bonus in gear.attributes:
                 values[key] = max(0, min(5, values[key] + bonus))
     return values
@@ -183,7 +187,7 @@ def _new():
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
             "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {},
-            "champion_role_id": None, "champion_awards": {}}
+            "champion_role_id": None, "champion_awards": {}, "cheat_assisted": False}
 
 
 def _upgrade(state):
@@ -206,6 +210,7 @@ def _upgrade(state):
     state.setdefault("companion_favors", {})
     state.setdefault("champion_role_id", None)
     state.setdefault("champion_awards", {})
+    state.setdefault("cheat_assisted", False)
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
         player["equipment"].setdefault("cyberware", None)
@@ -404,7 +409,12 @@ def describe(state):
         combat += f" | Next: {telegraph.label}"
     if enemy and enemy.get("villain") in VILLAINS:
         combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
-    return (f"Difficulty: {state.get('difficulty', 'medium').title()} | {length_summary(state)} | {objective}\nParty: {party}{combat}\n"
+    test = TEST_MARK + "\n" if state.get("cheat_assisted") else ""
+    if state.get("next_test_difficulty"):
+        test += f"Next encounter override: {state['next_test_difficulty'].title()} (one fight).\n"
+    if enemy and enemy.get("test_difficulty"):
+        test += f"Current encounter override: {enemy['test_difficulty'].title()}.\n"
+    return (test + f"Difficulty: {state.get('difficulty', 'medium').title()} | {length_summary(state)} | {objective}\nParty: {party}{combat}\n"
             f"Victories: {state['wins']} | Retreats: {state['losses']}")
 
 
@@ -415,9 +425,17 @@ def finale_bonus(state, player, boss):
         item = player.get("equipment", {}).get(slot)
         gear = GEAR.get(item)
         if (gear and gear.bonded and gear.slot == slot and player["inventory"].get(item, 0)
-                and gear.allowed_class == player["class"].casefold()):
+                and gear_allowed(player, item, gear)):
             return 2
     return 0
+
+
+def next_encounter_modifiers(state):
+    """Return encounter DC delta, absolute HP adjustment and retaliation adjustment."""
+    override = state.get("next_test_difficulty") if state.get("cheat_assisted") else None
+    normal_dc, _, _ = difficulty_modifiers(state)
+    dc, hp, retaliation = difficulty_modifiers(state, override)
+    return dc - normal_dc, hp, retaliation, override
 
 
 def tactics_preview(state, user):
@@ -426,18 +444,24 @@ def tactics_preview(state, user):
     chapter = _require_quest(state)
     foe = state["encounter"]
     boss = foe.get("boss", False) if foe else is_final_progress_point(state)
+    delta, _, next_retaliation, override = next_encounter_modifiers(state)
     dc = foe.get("dc", chapter[4]) if foe else (
-        chapter[4] + min(2, state["villains"][villain_id(state)]["defeats"]) + int(boss)
+        chapter[4] + min(2, state["villains"][villain_id(state)]["defeats"]) + int(boss) + delta
     )
+    retaliation = (foe.get("test_retaliation", difficulty_modifiers(state)[2]) if foe else next_retaliation)
+    effective = foe.get("test_difficulty") if foe else override
     skill_bonus, damage, guard = gear_effects(player, "combat")
     route = selected_route(state)
     bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
              + (2 if route and route.favored == "combat" else 0))
     relic = finale_bonus(state, player, boss)
     stage = ("Current encounter: " if foe else "Next fight: ") + ("chapter boss" if boss else "ordinary proxy")
-    return (f"{length_summary(state)} | Chapter progress: {progress_summary(state)} | {stage}\n"
+    test = TEST_MARK + "\n" if state.get("cheat_assisted") else ""
+    if effective:
+        test += f"{'Current' if foe else 'Next'} encounter override: {effective.title()} (one fight).\n"
+    return (test + f"{length_summary(state)} | Chapter progress: {progress_summary(state)} | {stage}\n"
             + tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
-                            dc, bonus + relic, damage + relic, guard, retaliation=difficulty_modifiers(state)[2],
+                            dc, bonus + relic, damage + relic, guard, retaliation=retaliation,
                             reflex_guard=int(attributes(player)["reflex"] >= 4)) + "\n" + charge_summary(player))
 
 
@@ -484,15 +508,25 @@ class CampaignStore:
                                (str(guild), str(channel))).fetchone()
             state = _upgrade(json.loads(row[0])) if row else None
             if state is None:
-                if action not in {"start", "create"}:
+                if action not in {"start", "create", "test"}:
                     raise CampaignError("Start with ?cyberstart and create your character.")
                 state = _new()
             if state["campaign_id"] is None:
                 state["campaign_id"] = uuid.uuid4().hex
             result = self._action(state, str(user), action, *args)
             state["revision"] += 1
-            _log(state, result)
+            # The exact private owner operation belongs only in the audit
+            # table, never in the player-facing journal or narrator context.
+            _log(state, "The owner made a private test-mode adjustment." if action == "test" else result)
             self._save(conn, guild, channel, state)
+            if action == "test":
+                conn.execute("""CREATE TABLE IF NOT EXISTS campaign_test_audit (
+                    guild TEXT NOT NULL, channel TEXT NOT NULL, campaign_id TEXT NOT NULL,
+                    actor TEXT NOT NULL, operation TEXT NOT NULL, value TEXT NOT NULL,
+                    revision INTEGER NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+                conn.execute("INSERT INTO campaign_test_audit (guild,channel,campaign_id,actor,operation,value,revision) "
+                             "VALUES (?,?,?,?,?,?,?)", (str(guild), str(channel), state["campaign_id"], str(user),
+                                                        args[0], str(args[1]), state["revision"]))
             return result, state
 
     def remember(self, guild, channel, revision, line):
@@ -544,7 +578,70 @@ class CampaignStore:
             self._save(conn, guild, channel, state)
             return True
 
+    def _test(self, state, user, operation, value):
+        if operation not in TEST_ACTIONS:
+            raise CampaignError("Unknown test action.")
+        if operation == "enable":
+            if value != "CONFIRM":
+                raise CampaignError("Use the private Curse test command with enable CONFIRM to permanently mark this campaign.")
+            if state.get("cheat_assisted"):
+                raise CampaignError("This save is already permanently marked as test mode.")
+            state["cheat_assisted"] = True
+            return TEST_MARK + " This mark cannot be removed in place."
+        if not state.get("cheat_assisted"):
+            raise CampaignError("Enable test mode explicitly before using cheats.")
+        if operation == "next":
+            mode = value.casefold()
+            if mode not in (*DIFFICULTIES, "normal"):
+                raise CampaignError("Choose easy, medium, hard or normal (clear override).")
+            _require_quest(state)
+            if state["encounter"]:
+                raise CampaignError("Finish the current encounter before configuring the next one.")
+            state["next_test_difficulty"] = None if mode == "normal" else mode
+            return ("Next encounter returns to campaign difficulty." if mode == "normal"
+                    else f"Next encounter uses {mode.title()} difficulty; one encounter only.")
+        player = _player(state, user)
+        if state["encounter"] and operation != "restore":
+            raise CampaignError("Grant gear, credits or XP outside combat.")
+        if operation == "gear":
+            item = value.casefold()
+            gear = GEAR.get(item)
+            if not gear:
+                raise CampaignError("Unknown equipment key. Use ?cybershop or ?cybergear <class> [page].")
+            if player["inventory"].get(item):
+                raise CampaignError("You already own that equipment.")
+            player["inventory"][item] = 1
+            if gear.allowed_class and gear.allowed_class != player["class"].casefold():
+                player.setdefault("test_gear_overrides", []).append(item)
+            return f"Test equipment granted: {gear.label}. Equip via ?cyberequip {item} outside combat."
+        if operation == "restore":
+            if value:
+                raise CampaignError("Use the private Curse test command with restore and no value.")
+            player["hp"] = player["max_hp"]
+            for item, gear in GEAR.items():
+                if gear.capacity and player["inventory"].get(item, 0):
+                    player.setdefault("charges", {})[item] = gear.capacity
+            if state["turn"] not in ready(state):
+                state["turn"] = next(iter(ready(state)), None)
+            return "Test restoration: your HP and rechargeable gear are full; no turn spent."
+        cap = 1000 if operation == "credits" else 300
+        if not value.isdecimal() or len(value) > 4 or not 1 <= int(value) <= cap:
+            raise CampaignError(f"Choose a number from 1 to {cap}.")
+        amount = int(value)
+        if player[operation] + amount > cap:
+            raise CampaignError(f"Test {operation} cannot exceed {cap} total.")
+        player[operation] += amount
+        if operation == "xp":
+            old = player["level"]
+            player["level"] = 1 + player["xp"] // 30
+            increase = 3 * (player["level"] - old)
+            player["max_hp"] += increase
+            player["hp"] = min(player["max_hp"], player["hp"] + increase)
+        return f"Test {operation} added: {amount}. Total {player[operation]}."
+
     def _action(self, state, user, action, *args):
+        if action == "test":
+            return self._test(state, user, *args)
         if action == "championconfig":
             # Only the owner-authorized Discord command calls this with validated role ID.
             state["champion_role_id"] = int(args[0]) if args and args[0] is not None else 0
@@ -661,7 +758,7 @@ class CampaignStore:
                 gear = GEAR.get(item)
                 if gear is None or not player["inventory"].get(item):
                     raise CampaignError("Equip an owned item from ?cyberinventory.")
-                if gear.allowed_class and gear.allowed_class != player["class"].casefold():
+                if not gear_allowed(player, item, gear):
                     raise CampaignError("That gear belongs to a different class.")
                 player["equipment"][gear.slot] = item
                 return f"Equipped {gear.label} in the {gear.slot} slot."
@@ -794,13 +891,19 @@ class CampaignStore:
                 hp_boost = min(4, 2 * history["defeats"])
                 dc_boost = min(2, history["defeats"])
                 boss = is_final_progress_point(state)
+                delta, hp_mod, retaliation, override = next_encounter_modifiers(state)
                 hp = max(3, 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1)
-                         + hp_boost + (3 if boss else 0) + difficulty_modifiers(state)[1])
+                         + hp_boost + (3 if boss else 0) + hp_mod)
                 name = BOSSES[state["chapter"]][0] if boss else chapter[3]
                 state["encounter"] = {"name": name, "hp": hp, "max_hp": hp, "villain": rival,
-                                      "dc": chapter[4] + dc_boost + (1 if boss else 0), "boss": boss, "contributors": [], "exchange": 0}
+                                      "dc": chapter[4] + dc_boost + (1 if boss else 0) + delta, "boss": boss, "contributors": [], "exchange": 0}
+                if override:
+                    state["encounter"]["test_difficulty"] = override
+                    state["encounter"]["test_retaliation"] = retaliation
+                    state["next_test_difficulty"] = None
+                    intro = f"Test override: {override.title()} for this encounter only. "
                 defenses = f" with improved defenses (+{hp_boost} HP, +{dc_boost} DC)" if hp_boost else ""
-                intro = f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
+                intro += f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
                 history["encounters"] += 1
                 initiative = roll_initiative(state, self.rng)
                 if initiative:
@@ -844,7 +947,7 @@ class CampaignStore:
                 result += "Victory! +10 XP and +5 credits each. " + _progress(state, self.loot_rng) + collection
             else:
                 raw = (self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
-                       + difficulty_modifiers(state)[2]
+                       + foe.get("test_retaliation", difficulty_modifiers(state)[2])
                        - int(mode == "guarded" and attributes(player)["reflex"] >= 4))
                 damage = max(1, raw)
                 ward_line = ""

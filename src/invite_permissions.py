@@ -15,19 +15,36 @@ MANAGEMENT_FLAGS = (
     "manage_messages", "moderate_members", "kick_members", "ban_members",
     "manage_roles", "manage_channels", "manage_guild", "view_audit_log", "manage_nicknames",
 )
+# Keep the numeric request masks dependency-free so install.py --preview works
+# before discord.py is installed. Tests cross-check them against discord.py.
+_BASIC = 379968
+_VOICE = 36700160
+_MANAGEMENT = 1099780071606 | (1 << 27)
 PRESETS = {
-    "basic": ("Basic chat", 379968),
-    "voice": ("Chat + voice / DJ", 379968 | 36700160),
-    "managed": ("Full server management + voice", 379968 | 36700160 | (1099780071606 | (1 << 27))),
+    "basic": ("Basic chat", _BASIC),
+    "voice": ("Chat + voice / DJ", _BASIC | _VOICE),
+    "managed": ("Full server management + voice", _BASIC | _VOICE | _MANAGEMENT),
     "administrator": ("Administrator (unrestricted Discord permissions)", 8),
+    "managed_text": ("Full server management, text only", _BASIC | _MANAGEMENT),
 }
+MANAGED_PRESETS = frozenset({"managed", "managed_text", "administrator"})
 MATRIX = [
-    ("Chat, embeds, games and basic commands", "Basic and higher"),
-    ("Join voice, local DJ & music commands", "Voice, Managed, Administrator"),
-    ("Create channels / categories and rename server", "Managed, Administrator"),
-    ("Create / assign roles and moderate members", "Managed, Administrator"),
+    ("Chat, embeds, games and basic commands", "All presets, in allowed channels"),
+    ("Join voice, local DJ & music commands", "Voice, Managed, Administrator; FFmpeg + local audio"),
+    ("Create channels / categories and rename server", "Managed Text, Managed, Administrator"),
+    ("Create / assign roles and moderate members", "Managed Text, Managed, Administrator"),
+    ("Optional gated Newcomer onboarding and self-pick", "Managed Text, Managed, Administrator + Server Members Intent"),
+    ("30 zero-permission cosmetic roles", "Managed Text, Managed, Administrator; safe role hierarchy"),
+    ("Owner-confirmed message cleanup", "Managed Text, Managed, Administrator; separate exact preview"),
     ("Bypass channel permission overwrites", "Administrator only"),
 ]
+PRESET_NOTES = {
+    "basic": "No voice, automated role assignment, server layout management or cleanup.",
+    "voice": "Voice/DJ available with FFmpeg and local audio; no automated role assignment, server layout management or cleanup.",
+    "managed": "Role and layout management plus voice/DJ; only explicitly previewed setup or cleanup changes Discord.",
+    "administrator": "Unrestricted access bypasses channel overwrites. Not required for normal setup, onboarding or cleanup.",
+    "managed_text": "Role and layout management without voice/DJ permissions; appropriate for a text-only full squad.",
+}
 
 
 def invite_url(application_id, preset):

@@ -57,7 +57,7 @@ async def test_three_character_startup_and_join_icons(monkeypatch):
     channel = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
     playground = NS(send=AsyncMock(), permissions_for=lambda _: NS(send_messages=True))
     monkeypatch.setattr(welcome_cog, "configured_text_channel", lambda g, key, fallback: playground if key == "bot-playground" else channel)
-    monkeypatch.setattr(welcome_cog, "safe_fun_role", lambda *_: False)
+    monkeypatch.setattr(welcome_cog, "assign_newcomer", AsyncMock())
     member = NS(bot=False, display_name="Tester", guild=guild)
     expected = {
         "grimm": "<:grimm_sunglasses:123>", "bloom": "🌸", "curse": "<:curse_sushi:123>",
