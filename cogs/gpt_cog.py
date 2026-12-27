@@ -1,4 +1,5 @@
-from src.command_routing import public_chatter_allowed
+from src.command_routing import public_chatter_allowed, matches_channel
+from src import personality
 import os
 from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
@@ -34,6 +35,8 @@ class GPTCog(commands.Cog):
             self.key_cycle = None
 
     def _system_prompt(self) -> str:
+        if self.persona.lower() in personality.NAMES:
+            return personality.prompt(self.persona.lower())
         name = self.persona.title() if self.persona else (self.bot.user.name if self.bot.user else "Bot")
         return SYSTEM_MESSAGES.get(
             name, f"You are {name}, a helpful member of the Goon Squad."
@@ -45,11 +48,15 @@ class GPTCog(commands.Cog):
         except Exception:
             return "OpenAI API key not configured."
         try:
+            channel = getattr(context, "channel", None)
+            system_prompt = self._system_prompt()
+            if channel is not None and matches_channel(channel, "non-gooning", "non-gooning"):
+                system_prompt += " Keep this channel work-safe: no profanity, vulgarity, sexual content, graphic content or drug jokes."
             response = await chat_completion(
                 api_key, context=context, bot=self.bot,
-                model=os.getenv("AI_MODEL", "gpt-4o-mini"),
+                model=os.getenv(f"{self.persona}_OPENAI_MODEL", os.getenv("AI_MODEL", "gpt-4o-mini")),
                 messages=[
-                    {"role": "system", "content": self._system_prompt()},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
                 ],
                 max_tokens=150,

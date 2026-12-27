@@ -23,6 +23,7 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
+from src.command_help import send_catalog, send_all, publish_basic_catalog
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src import personality, squad_events
 import grimm_utils
@@ -177,23 +178,6 @@ grimm_responses = [
     "Bloom says smile more. I say stop talking.",
 ]
 
-# Short help message used by the help commands
-GRIMM_HELP = (
-    "**GrimmBot** - prefix `!`\n"
-    "Try `!protectbloom`, `!roast`, `!gloom`, `!bonk` and more.\n"
-    "Use `!helpall` to see help for every goon."
-)
-
-BLOOM_HELP = (
-    "**BloomBot** - prefix `*`\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
-)
-
-CURSE_HELP = (
-    "**CurseBot** - prefix `?`\n"
-    "Try `?insult`, `?scratch @user`, `?pounce` or `?curse_me`."
-)
-
 # Keywords that trigger short replies
 keywords = {
     "bloom": [
@@ -328,30 +312,27 @@ async def on_guild_remove(guild):
 
 @bot.command(name="help")
 async def help_command(ctx):
-    """Show GrimmBot help."""
-    await ctx.send(embed=embed_msg(GRIMM_HELP))
+    """Show every member command currently loaded."""
+    await send_catalog(ctx, "grimm")
+
+
+@bot.command(name="help-admin")
+@commands.has_guild_permissions(administrator=True)
+async def admin_help_command(ctx):
+    """Show the administrator-only command menu."""
+    await send_catalog(ctx, "grimm", admin=True)
 
 
 @bot.command(name="helpall")
 async def help_all(ctx):
-    """Show help for all bots."""
-    await ctx.send(embed=embed_msg(GRIMM_HELP))
-    await ctx.send(embed=embed_msg(BLOOM_HELP))
-    await ctx.send(embed=embed_msg(CURSE_HELP))
+    """Show the member commands for all three characters."""
+    await send_all(ctx)
 
 
 @bot.command(name="menu")
 async def menu(ctx):
-    """Interactive menu of common commands."""
-    commands_list = "\n".join(
-        [
-            "!help - show help",
-            "!health - bot status",
-            "!protectbloom - guard Bloom",
-            "!roast [user] - light roast",
-        ]
-    )
-    await ctx.send(embed=embed_msg(commands_list))
+    """Show the complete member command menu."""
+    await send_catalog(ctx, "grimm")
 
 
 @bot.command(name="ask")
@@ -382,10 +363,10 @@ async def health(ctx):
 
 @bot.command(name="status")
 async def status_command(ctx):
-    """Show health of all bots."""
+    """Show live connection status; Goon reports the full squad."""
     from src import health
 
-    await ctx.send(embed=embed_msg(health.get_menu()))
+    await ctx.send(embed=embed_msg(health.get_menu(bot, ctx.guild)))
 
 
 # === MODERATION: PROTECT BLOOM (JOKINGLY) ===
@@ -688,6 +669,7 @@ async def on_message(message):
 # === RUN THE BOT ===
 async def setup_hook():
     await load_persona_cogs(bot, "grimm")
+    publish_basic_catalog(bot, "grimm")
     personality.add_lines("grimm", grimm_responses, keywords)
     squad_events.start_listener(bot, "grimm")
 

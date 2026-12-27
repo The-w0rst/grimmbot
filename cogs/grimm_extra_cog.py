@@ -3,6 +3,8 @@ from discord.ext import commands
 
 
 import grimm_utils
+from src.permissions import apply_cooldown
+from src.persona_responses import ResponsePool
 
 COG_VERSION = "1.5"
 
@@ -12,8 +14,10 @@ class GrimmExtraCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.responses = ResponsePool()
 
     @commands.command()
+    @apply_cooldown("gloom")
     async def gloom(self, ctx):
         """Check Grimm's current gloom level."""
         level = grimm_utils.gloom_level()
@@ -28,7 +32,7 @@ class GrimmExtraCog(commands.Cog):
     @commands.command()
     async def lament(self, ctx):
         """Share one of Grimm's gloomy laments."""
-        await ctx.send(grimm_utils.random_lament())
+        await ctx.send(self.responses.choose("lament", grimm_utils.LAMENTS))
 
     @commands.command()
     async def bonk(self, ctx, member: discord.Member | None = None):
@@ -39,7 +43,7 @@ class GrimmExtraCog(commands.Cog):
     @commands.command(name="inventory")
     async def show_inventory(self, ctx):
         """Display a random item from Grimm's stash."""
-        item = grimm_utils.random_item()
+        item = self.responses.choose("inventory", grimm_utils.INVENTORY_ITEMS)
         await ctx.send(f"Grimm hands you {item}.")
 
 

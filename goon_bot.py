@@ -9,6 +9,7 @@ from config.settings import load_config
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
 from src.supervisor import Supervisor
+from src.command_help import send_catalog, send_all
 from src.command_routing import GOON_COGS, owner_for, admin_context, private_logs
 
 setup_logging("goon_bot.log")
@@ -44,6 +45,7 @@ intents.message_content = True
 intents.members = os.getenv("GOON_MEMBERS_INTENT", "false").lower() == "true"
 bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 bot.is_squad_supervisor = True
+bot.supervisor = supervisor
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
 boot_announced = set()
@@ -67,7 +69,7 @@ async def on_ready():
         if channel and guild.id not in boot_announced:
             boot_announced.add(guild.id)
             try:
-                await channel.send("Goon control hub online. Admin commands are isolated to this channel; use ~health.")
+                await channel.send("Goon control hub online. Admin commands are isolated to this channel; use ~help or ~help-admin.")
             except discord.HTTPException:
                 logger.warning("Could not post private startup status.")
 
@@ -83,6 +85,25 @@ async def on_command_error(ctx, error):
         return
     logger.exception("Command error: %s", error)
     await ctx.send("Command failed. Check logs.")
+
+
+@bot.command(name="help", aliases=["menu"])
+async def help_command(ctx):
+    """Show Goon's private status and diagnostic commands."""
+    await send_catalog(ctx, "goon")
+
+
+@bot.command(name="help-admin")
+@commands.has_guild_permissions(administrator=True)
+async def admin_help_command(ctx):
+    """Show Goon's private administrative controls."""
+    await send_catalog(ctx, "goon", admin=True)
+
+
+@bot.command(name="helpall")
+async def help_all(ctx):
+    """Show squad member commands and Goon's private diagnostics."""
+    await send_all(ctx)
 
 
 @bot.command(name="health")

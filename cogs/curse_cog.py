@@ -1,7 +1,9 @@
 from src.server_layout import public_announcement_channel
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
-from src.role_safety import safe_fun_role
+from src.role_safety import safe_fun_role, target_allowed
+from src.curse_effects import CurseLedger, CURSE_RESPONSES, CURSE_KEYWORDS
+from src.persona_responses import ResponsePool
 from src.custom_emoji import gift_emoji
 from discord.ext import commands, tasks
 import random
@@ -36,27 +38,11 @@ class CurseCog(commands.Cog):
         self.bot = bot
         self.cursed_user_id = None
         self.cursed_user_name = None
-        self.curse_responses = [
-            "You smell like expired sushi. 🤢",
-            "Did you really think that would work? Cursed move.",
-            "I’d help, but I’m morally opposed to effort.",
-            "You're cursed. Figure it out. 😽",
-            "Lick my paw and mind your business.",
-            "Hope you like hairballs in your shoes.",
-            "Your luck is as bad as your taste in cat food.",
-            "May your pillow forever smell of catnip.",
-        ]
-        self.curse_keywords = {
-            "grimm": ["Oh look, it’s the spooky skeleton again."],
-            "bloom": ["Too much glitter. Not enough chaos."],
-            "sushi": ["BACK OFF. It’s mine."],
-            "pet": ["Touch me and lose a finger."],
-            "curse": ["You rang? Someone's getting hexed."],
-            "meow": ["I'm not cute. I’m cursed. Get it right."],
-            "tuna": ["Step away from the tuna."],
-            "treat": ["No treats for you."],
-            "cursed": ["Curse intensifies."],
-        }
+        self.daily_curses = {}
+        self.curse_responses = list(CURSE_RESPONSES)
+        self.curse_keywords = {key: list(lines) for key, lines in CURSE_KEYWORDS.items()}
+        self.responses = ResponsePool()
+        self.curses = CurseLedger()
         self.gifts = [
             {"name": "a bucket of fent", "positive": False},
             {"name": "some fresh sushi", "positive": True},
@@ -288,11 +274,13 @@ class CurseCog(commands.Cog):
         chosen = random.choice(members)
         self.cursed_user_id = chosen.id
         self.cursed_user_name = chosen.display_name
+        daily_name = self.responses.choose(("daily-curse", guild.id), self.admin_curses)
+        self.daily_curses[guild.id] = (chosen.id, chosen.display_name, daily_name)
         channel = public_announcement_channel(guild)
         if channel is None:
             return
         await channel.send(
-            f"😼 A new curse has been cast... {self.cursed_user_name} is now cursed for 24 hours."
+            f"😼 A new curse has been cast... {self.cursed_user_name} is now cursed with **{daily_name}** for 24 hours."
         )
 
     # Hand out a gift at noon local time
@@ -384,17 +372,19 @@ class CurseCog(commands.Cog):
         if await handle_work_safe_chatter(message, "curse"):
             return
         lowered = message.content.lower()
-        if message.author.id == self.cursed_user_id and random.random() < 0.2:
+        daily = self.daily_curses.get(message.guild.id)
+        if ((daily and daily[0] == message.author.id) or self.curses.get(message.guild.id, message.author.id)) and random.random() < 0.2:
             await message.channel.send(
-                f"{message.author.display_name}, {random.choice(self.curse_responses)}"
+                f"{message.author.display_name}, {self.responses.choose('cursed-banter', self.curse_responses)}"
             )
             return
-        for trigger, responses in self.curse_keywords.items():
+        for trigger in sorted(self.curse_keywords, key=len, reverse=True):
+            responses = self.curse_keywords[trigger]
             if trigger in lowered:
-                await message.channel.send(random.choice(responses))
+                await message.channel.send(self.responses.choose(("keyword", trigger), responses))
                 return
         if random_chatter_owner(message.id) == "curse":
-            await message.channel.send(random.choice([
+            await message.channel.send(self.responses.choose("ambient", [
                 "The sushi tax is due.",
                 "I knocked something off the counter. You saw nothing.",
                 "I have reviewed the vibes. Unacceptable. Continue.",
@@ -402,51 +392,118 @@ class CurseCog(commands.Cog):
                 "Someone bring tuna. This is official cat business.",
             ]))
 
-    @commands.command()
-    @commands.has_permissions(administrator=True)
-    async def curse(self, ctx, member: discord.Member):
-        if is_protected(member):
+    async def _apply_curse(self, ctx, member):
+        """Use the original 50 curse names as actual cosmetic effects."""
+        if member.bot or is_protected(member):
             await ctx.send(f"{member.display_name} is protected from curses.")
             return
+        guild = ctx.guild
+        previous = self.curses.get(guild.id, member.id)
+        base = previous["original_nick"] if previous and member.nick == previous["applied_nick"] else member.nick
+        base_name = base or member.name
+        curse = self.responses.choose(("curse", guild.id, member.id), self.admin_curses)
+        # Keep room for the curse name, and never stack successive prefixes.
+        nickname = f"{curse} {base_name}"[:32]
+        changeable = (member.id != guild.owner_id
+                      and guild.me.guild_permissions.manage_nicknames
+                      and member.top_role < guild.me.top_role)
+        # Record the intended effect before editing so a restart cannot lose undo data.
+        self.curses.set(guild.id, member.id, {
+            "curse": curse, "original_nick": base,
+            "applied_nick": nickname if changeable else None,
+            "display_name": base_name,
+        })
+        if changeable:
+            try:
+                await member.edit(nick=nickname, reason="CurseBot playful curse")
+            except discord.HTTPException:
+                changeable = False
+        if not changeable:
+            record = self.curses.get(guild.id, member.id)
+            record["applied_nick"] = previous["applied_nick"] if previous and member.nick == previous["applied_nick"] else None
+            self.curses.set(guild.id, member.id, record)
         self.cursed_user_id = member.id
-        self.cursed_user_name = member.display_name
-        await ctx.send(
-            f"😾 Manual curse activated. {member.display_name} is now cursed."
-        )
+        self.cursed_user_name = base_name
+        suffix = (f" Your nickname is now **{nickname}**." if changeable else
+                  " Your nickname stays unchanged (Discord role hierarchy or permissions); Curse will still tease you.")
+        await ctx.send(f"Curse rolls **{curse}** for {base_name}!{suffix} Use `?uncurse_me` to remove it.")
+
+    async def _clear_curse(self, ctx, member):
+        guild = ctx.guild
+        record = self.curses.get(guild.id, member.id)
+        if record is None:
+            await ctx.send("No saved nickname curse to remove.")
+            return
+        # Don't overwrite a nickname the member or staff changed independently.
+        if record["applied_nick"] is not None and member.nick == record["applied_nick"]:
+            try:
+                await member.edit(nick=record["original_nick"], reason="Remove playful CurseBot curse")
+            except discord.HTTPException:
+                await ctx.send("Discord would not let me restore that nickname; the saved curse remains so you can retry.")
+                return
+        self.curses.remove(guild.id, member.id)
+        if self.cursed_user_id == member.id:
+            self.cursed_user_id = self.cursed_user_name = None
+        await ctx.send(f"{member.display_name}, your curse has been lifted.")
+
+    @commands.command(aliases=["admin_curse"])
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def curse(self, ctx, member: discord.Member):
+        """Admin: give a member a random harmless nickname curse."""
+        if member.id != ctx.author.id and not target_allowed(ctx.guild, ctx.author, member):
+            await ctx.send("That member is outside your moderation hierarchy.")
+            return
+        await self._apply_curse(ctx, member)
 
     @commands.command()
     async def whois_cursed(self, ctx):
-        if self.cursed_user_name:
-            await ctx.send(f"😼 {self.cursed_user_name} is still cursed... for now.")
-        else:
-            await ctx.send("No one's cursed. Weak.")
+        """List the active named curses in this server."""
+        records = self.curses.list(ctx.guild.id) if ctx.guild else []
+        lines = [f"{r['display_name']}: **{r['curse']}**" for r in records[:20]]
+        daily = self.daily_curses.get(ctx.guild.id) if ctx.guild else None
+        if daily:
+            lines.append(f"Daily curse: {daily[1]} — **{daily[2]}**")
+        await ctx.send("Active curses:\n" + "\n".join(lines) if lines else "No one's cursed. Weak.")
 
     @commands.command()
     async def sushi(self, ctx):
-        await ctx.send("🍣 You’re not worthy of the sacred tuna.")
+        """Demand sushi from the sacred tuna guardian."""
+        await ctx.send(self.responses.choose("sushi", self.curse_keywords.get("sushi", []) + ["You're not worthy of the sacred tuna."]))
 
     @commands.command()
     async def flick(self, ctx):
-        await ctx.send("*flicks tail in mild contempt*")
+        """Watch Curse flick his tail."""
+        await ctx.send(self.responses.choose("flick", [
+            "*flicks tail in mild contempt*", "*tail twitches with escalating judgment*",
+            "*swishes tail and knocks over your imaginary dignity*", "*one annoyed tail flick. That is your warning.*",
+        ]))
 
     @commands.command()
     async def insult(self, ctx):
-        burns = [
-            "You're the reason instructions exist.",
-            "If I had feelings, you'd hurt them.",
-            "You bring shame to sushi lovers everywhere.",
-            "Your aura is soggy cardboard.",
-        ]
-        await ctx.send(random.choice(burns))
+        """Receive a randomized insult, without consecutive repeats."""
+        await ctx.send(self.responses.choose("insult", self.curse_responses + [
+            "You're the reason instructions exist.", "If I had feelings, you'd hurt them.",
+            "You bring shame to sushi lovers everywhere.", "Your aura is soggy cardboard.",
+        ]))
 
     @commands.command()
     async def hiss(self, ctx):
-        await ctx.send("Hissss! Keep your distance.")
+        """Ask Curse to hiss."""
+        await ctx.send(self.responses.choose("hiss", [
+            "Hissss! Keep your distance.", "*hisses like a malfunctioning kettle*",
+            "HSSSS. The tuna is under my protection.", "*ears flatten* You have been warned.",
+        ]))
 
     @commands.command()
     async def scratch(self, ctx, member: discord.Member = None):
+        """Playfully scratch someone."""
         member = member or ctx.author
-        await ctx.send(f"*scratches {member.display_name} just because*")
+        line = self.responses.choose("scratch", [
+            "*scratches {name} just because*", "*leaves one tiny claw mark on {name}'s pride*",
+            "*dramatically swats {name}'s sleeve*", "*boops {name} with a suspiciously sharp paw*",
+        ])
+        await ctx.send(line.format(name=member.display_name))
 
     @commands.command()
     async def pet(self, ctx):
@@ -478,15 +535,7 @@ class CurseCog(commands.Cog):
             if is_protected(ctx.author):
                 await ctx.send(f"{ctx.author.display_name} is protected from curses.")
                 return
-            await ctx.send(
-                f"*scratches {ctx.author.display_name} and hisses.* You're cursed now!"
-            )
-            self.cursed_user_id = ctx.author.id
-            self.cursed_user_name = ctx.author.display_name
-            try:
-                await ctx.author.edit(nick=f"Cursed {ctx.author.display_name}")
-            except discord.Forbidden:
-                pass
+            await self._apply_curse(ctx, ctx.author)
             guild = ctx.guild
             role = discord.utils.get(guild.roles, name="Cursed")
             if role is None and guild.me.guild_permissions.manage_roles:
@@ -501,41 +550,46 @@ class CurseCog(commands.Cog):
                 pass
 
     @commands.command()
+    @commands.guild_only()
     async def curse_me(self, ctx):
-        if is_protected(ctx.author):
-            await ctx.send(f"{ctx.author.display_name} is protected from curses.")
+        """Opt in to a random cosmetic nickname curse."""
+        await self._apply_curse(ctx, ctx.author)
+
+    @commands.command()
+    @commands.guild_only()
+    async def uncurse_me(self, ctx):
+        """Remove your own nickname curse and restore your old nickname."""
+        await self._clear_curse(ctx, ctx.author)
+
+    @commands.command()
+    @commands.guild_only()
+    @commands.has_permissions(administrator=True)
+    async def uncurse(self, ctx, member: discord.Member):
+        """Admin: undo a member's nickname curse."""
+        if member.id != ctx.author.id and not target_allowed(ctx.guild, ctx.author, member):
+            await ctx.send("That member is outside your moderation hierarchy.")
             return
-        self.cursed_user_id = ctx.author.id
-        self.cursed_user_name = ctx.author.display_name
-        await ctx.send(f"😾 Fine. {ctx.author.display_name} is now cursed.")
+        await self._clear_curse(ctx, member)
 
     @commands.command()
     async def hairball(self, ctx):
         """Share a lovely hairball."""
-        await ctx.send("*coughs up a hairball on your shoes*")
+        await ctx.send(self.responses.choose("hairball", self.curse_keywords.get("hairball", []) + ["*coughs up a hairball on your shoes*"]))
 
     @commands.command()
-    async def pounce(self, ctx, member: discord.Member | None = None):
+    async def pounce(self, ctx, member: discord.Member = None):
         """Pounce on someone."""
         member = member or ctx.author
-        await ctx.send(f"*pounces on {member.display_name} unexpectedly*")
+        line = self.responses.choose("pounce", [
+            "*pounces on {name} unexpectedly*", "*launches from the shadows at {name}*",
+            "*ambushes {name}'s shoelaces*", "*lands beside {name}, pretending that was intentional*",
+        ])
+        await ctx.send(line.format(name=member.display_name))
 
     @commands.command()
     async def nap(self, ctx):
         """Announce that Curse is taking a nap."""
-        await ctx.send("😼 Curling up for a nap. Don't bother me.")
-
-    @commands.command(name="admin_curse")
-    @commands.has_permissions(administrator=True)
-    async def admin_curse(self, ctx, member: discord.Member):
-        """Apply a random harmless curse to a member."""
-        curse = random.choice(self.admin_curses)
-        new_nick = f"{curse} {member.display_name}"
-        try:
-            await member.edit(nick=new_nick[:32])
-        except discord.Forbidden:
-            pass
-        await ctx.send(f"🔮 {member.display_name} is now known as {new_nick}!")
+        await ctx.send(self.responses.choose("nap", self.curse_keywords.get("nap", []) + ["Curling up for a nap. Don't bother me."]))
 
     @commands.command(name="list_curses")
     async def list_curses(self, ctx):

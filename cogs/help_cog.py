@@ -1,22 +1,7 @@
 from discord.ext import commands
+from src.command_help import send_catalog, send_all
 
-COG_VERSION = "1.5"
-
-# Short help messages for each bot so they can be reused in other commands
-GRIMM_HELP = (
-    "**GrimmBot** (`!` prefix) - the cranky skeleton.\n"
-    "Try commands like `!protectbloom`, `!gloom`, `!roast` and `!bonk`."
-)
-
-BLOOM_HELP = (
-    "**BloomBot** (`*` prefix) - bubbly chaos.\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
-)
-
-CURSE_HELP = (
-    "**CurseBot** (`?` prefix) - the mischievous cat.\n"
-    "Try `?insult`, `?scratch @user`, `?pounce` or `?curse_me`."
-)
+COG_VERSION = "1.6"
 
 
 class HelpCog(commands.Cog):
@@ -28,23 +13,22 @@ class HelpCog(commands.Cog):
     @commands.command(name="grimmhelp")
     async def grimm_help(self, ctx: commands.Context):
         """Show help for GrimmBot."""
-        await ctx.send(GRIMM_HELP)
+        await send_catalog(ctx, "grimm")
 
     @commands.command(name="bloomhelp")
     async def bloom_help(self, ctx: commands.Context):
         """Show help for BloomBot."""
-        await ctx.send(BLOOM_HELP)
+        await send_catalog(ctx, "bloom")
 
     @commands.command(name="cursehelp")
     async def curse_help(self, ctx: commands.Context):
         """Show help for CurseBot."""
-        await ctx.send(CURSE_HELP)
+        await send_catalog(ctx, "curse")
 
     @commands.command(name="helpall")
     async def help_all(self, ctx: commands.Context):
         """Show help for all bots at once."""
-        for msg in (GRIMM_HELP, BLOOM_HELP, CURSE_HELP):
-            await ctx.send(msg)
+        await send_all(ctx)
 
 
 async def setup(bot: commands.Bot):

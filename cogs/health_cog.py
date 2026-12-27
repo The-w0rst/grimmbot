@@ -12,8 +12,8 @@ class HealthCog(commands.Cog):
 
     @commands.command(name="allhealth")
     async def health_cmd(self, ctx: commands.Context):
-        """Show current health for all bots."""
-        await ctx.send(health.get_menu())
+        """Show observed squad process status."""
+        await ctx.send(health.get_menu(self.bot, ctx.guild))
 
 
 async def setup(bot: commands.Bot):

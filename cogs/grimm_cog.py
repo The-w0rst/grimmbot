@@ -2,6 +2,8 @@ from src.server_layout import public_announcement_channel
 from src.command_routing import public_chatter_allowed
 import discord
 from src.role_safety import safe_fun_role
+from src.persona_responses import ResponsePool
+from src.permissions import apply_cooldown, permission_check
 from src.custom_emoji import gift_emoji
 from discord.ext import commands, tasks
 import random
@@ -46,6 +48,7 @@ class GrimmCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.responses = ResponsePool()
         self.user_interactions = {}
         self.gifts = [
             {"name": "a polished bone charm", "positive": True},
@@ -117,6 +120,7 @@ class GrimmCog(commands.Cog):
     @tasks.loop(hours=24)
     async def daily_gift(self):
         """Give a random user a Grimm-style gift."""
+        await self.bot.wait_until_ready()
         guild = discord.utils.get(self.bot.guilds)
         if not guild:
             return
@@ -172,76 +176,123 @@ class GrimmCog(commands.Cog):
     async def protectbloom(self, ctx):
         """Grimm stands guard for Bloom."""
         responses = [
-            "Back off. The flower stays safe with me. 🪦🛡️",
-            "I’m watching you. Touch Bloom and you deal with me.",
-            "Step away from the cutesy one, or meet your fate.",
+            'Back off. The flower stays safe with me. 🪦🛡️',
+            'I’m watching you. Touch Bloom and you deal with me.',
+            'Step away from the cutesy one, or meet your fate.',
+            "Bloom's under my wing. Move along.",
+            "Try anything and you'll face my scythe.",
+            "Bloom's singing may be loud, but my threats are louder.",
+            'Mess with Bloom and you mess with all of us.',
+            "She's annoying, but she's ours. Hands off.",
         ]
-        await ctx.send(random.choice(responses))
+        await ctx.send(self.responses.choose('protectbloom', responses))
         send_status("active", "Protected Bloom.")
 
     @commands.command()
+    @permission_check("roast")
+    @apply_cooldown("roast")
     async def roast(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         burns = [
             f"{member.mention}, you're not even worth the trouble.",
-            f"{member.mention}, if I had a nickel for every brain cell you lost, I’d be immortal.",
-            f"{member.mention}, some people were born to goon. You were born to be gooned on.",
+            f'{member.mention}, if I had a nickel for every brain cell you lost, I’d be immortal.',
+            f'{member.mention}, some people were born to goon. You were born to be gooned on.',
+            f'{member.mention}, I’ve seen skeletons with more backbone than you.',
+            f'{member.mention}, you make Curse look polite.',
+            f"{member.mention}, keep talking and I'll fall asleep—again.",
+            f"{member.mention}, even Bloom can't cheer you up.",
+            f"{member.mention}, I'd roast you harder, but I'm lazy.",
         ]
-        await ctx.send(random.choice(burns))
+        await ctx.send(self.responses.choose(("roast", member.id), burns))
         send_status("active", f"Roasted {member.display_name}")
 
     @commands.command()
     async def goon(self, ctx):
         responses = [
-            "Who called the goon squad? Oh, it was just you.",
-            "Goons assemble. And by goons, I mean the rest of you.",
-            "This is my squad, you’re just visiting.",
+            'Who called the goon squad? Oh, it was just you.',
+            'Goons assemble. And by goons, I mean the rest of you.',
+            'This is my squad, you’re just visiting.',
+            "Gooning isn't a hobby, it's a lifestyle.",
+            'Another meeting of the goon squad? Fine.',
+            "You're honorary goons for the next five minutes.",
+            'Goon mode activated. Try to keep up.',
+            'I lead, you follow. Classic goon dynamics.',
         ]
-        await ctx.send(random.choice(responses))
+        await ctx.send(self.responses.choose('goon', responses))
         send_status("active", "Issued goon decree.")
 
     @commands.command()
     async def ominous(self, ctx):
         responses = [
             "I hear footsteps... they're yours.",
-            "Sometimes I let people think they’re safe.",
-            "Death is just a punchline you don’t want to hear.",
+            'Sometimes I let people think they’re safe.',
+            'Death is just a punchline you don’t want to hear.',
+            'The shadows whisper your name.',
+            'I collect souls like others collect stamps.',
+            "Knock knock. It's doom.",
+            'Your fate just took a darker turn.',
+            'Ever danced with the reaper in the pale moonlight?',
         ]
-        await ctx.send(random.choice(responses))
+        await ctx.send(self.responses.choose('ominous', responses))
         send_status("active", "Dropped an ominous hint.")
 
-    @commands.command(name="grimm_bloom")
+    @commands.command(name="grimm_bloom", aliases=["bloom"])
     async def bloom(self, ctx):
         responses = [
-            "If you see Bloom, tell her I’m not worried about her. At all. Not even a little. 🖤",
+            'If you see Bloom, tell her I’m not worried about her. At all. Not even a little. 🖤',
             "She's a handful, but she’s my handful.",
-            "Don’t let the cutesy act fool you. She’s the real trouble.",
+            'Don’t let the cutesy act fool you. She’s the real trouble.',
+            "Bloom thinks glitter solves everything. She's wrong.",
+            "If Bloom starts a song, I'm leaving the room.",
+            "She's the heart of this crew, whether I admit it or not.",
+            "Tell Bloom I said hi, but don't make it weird.",
+            'Bloom once tried to give me a makeover. Never again.',
         ]
-        await ctx.send(random.choice(responses))
+        await ctx.send(self.responses.choose('bloom', responses))
         send_status("active", "Talked about Bloom.")
 
-    @commands.command(name="grimm_curse")
+    @commands.command(name="grimm_curse", aliases=["curse"])
     async def curse(self, ctx):
         responses = [
-            "That cat is trouble on four paws.",
-            "If you see Curse, hide the sushi and your pride.",
+            'That damn cat is up to something again.',
+            'If you see Curse, hide the sushi and your pride.',
             "I let Curse think he's in charge sometimes. It keeps the peace.",
+            "Curse swiped my tibia yesterday. I'm still mad.",
+            'If Curse hisses, just run.',
+            'One day Curse will learn manners, but not today.',
+            'Bloom spoils that cat. I just tolerate him.',
+            "I've seen friendlier ghouls than Curse.",
         ]
-        await ctx.send(random.choice(responses))
+        await ctx.send(self.responses.choose('curse', responses))
         send_status("active", "Mocked Curse.")
 
     @commands.command()
     async def scythe(self, ctx):
-        await ctx.send("⚰️ *Swings the scythe dramatically, but misses on purpose.*")
+        lines = [
+            '⚰️ *Swings the scythe dramatically, but misses on purpose.*',
+            '*Polishes the scythe with an ominous sigh.*',
+            '*Raises his scythe, then remembers this is a chat room.*',
+        ]
+        await ctx.send(self.responses.choose('scythe', lines))
 
     @commands.command()
     async def shadow(self, ctx):
-        await ctx.send("*You feel a cold chill. Grimm winks.*")
+        lines = [
+            '*You feel a cold chill. Grimm winks.*',
+            '*The shadows gather briefly around your feet.*',
+            '*Grimm emerges from the dark and nods.*',
+        ]
+        await ctx.send(self.responses.choose('shadow', lines))
 
     @commands.command()
     async def flip(self, ctx, member: discord.Member = None):
         member = member or ctx.author
-        await ctx.send(f"{member.mention}, you just got goon-flipped. 😈")
+        lines = [
+            "{name}, you just got goon-flipped. 😈",
+            "Grimm flips a coin for {name}. Somehow it's always bad luck.",
+            "{name}, the reaper has officially turned your luck upside down.",
+        ]
+        await ctx.send(self.responses.choose("flip", lines).format(name=member.mention))
         send_status("active", f"Flipped off {member.display_name}")
 
     @commands.command()
@@ -249,27 +300,42 @@ class GrimmCog(commands.Cog):
         """Playfully call someone a grumpy nickname."""
         member = member or ctx.author
         names = [
-            "Bone-for-brains",
-            "Lopsided bonehead",
-            "Spineless clank",
-            "Gloomy goon",
-            "Dusty dingbat",
-            "Clattering fool",
-            "Creaky numbskull",
-            "Rattle-boned scatterbrain",
-            "Moldy misfit",
-            "Walking pile of leftovers",
+            'Bone-for-brains',
+            'Lopsided bonehead',
+            'Spineless clank',
+            'Gloomy goon',
+            'Dusty dingbat',
+            'Clattering fool',
+            'Creaky numbskull',
+            'Rattle-boned scatterbrain',
+            'Moldy misfit',
+            'Walking pile of leftovers',
+            'Half-baked horror',
+            'Crooked cranium',
+            'Shaky shinbone',
+            'Dust-covered dunce',
+            'Wobbly wishbone',
         ]
-        await ctx.send(f"{member.mention}, you're a {random.choice(names)}.")
+        await ctx.send(f"{member.mention}, you're a {self.responses.choose('nickname', names)}.")
         send_status("active", f"Called {member.display_name} a nickname")
 
     @commands.command()
     async def brood(self, ctx):
-        await ctx.send("*broods quietly in a dark corner*")
+        lines = [
+            '*broods quietly in a dark corner*',
+            '*stares into the void, unimpressed*',
+            '*folds his arms and refuses to elaborate*',
+        ]
+        await ctx.send(self.responses.choose('brood', lines))
 
     @commands.command()
     async def bone(self, ctx):
-        await ctx.send("You want a bone? I'm using all of mine.")
+        lines = [
+            "You want a bone? I'm using all of mine.",
+            'Ask the cat. He keeps stealing them.',
+            "These bones are vintage. Look, don't touch.",
+        ]
+        await ctx.send(self.responses.choose('bone', lines))
 
     @commands.command()
     async def doom(self, ctx):
@@ -281,25 +347,38 @@ class GrimmCog(commands.Cog):
     async def guard(self, ctx, member: discord.Member | None = None):
         """Grimm stands guard for the specified member."""
         member = member or ctx.author
-        await ctx.send(
-            f"Standing guard for {member.display_name}. Nothing gets past me."
-        )
+        lines = [
+            "Standing guard for {name}. Nothing gets past me.",
+            "The shadows are watching over {name}. You're welcome.",
+            "Grimm stands beside {name}, scythe at the ready.",
+        ]
+        await ctx.send(self.responses.choose("guard", lines).format(name=member.display_name))
 
     @commands.command()
     async def haunt(self, ctx, member: discord.Member | None = None):
         """Playfully haunt a user."""
         member = member or ctx.author
-        await ctx.send(f"*haunts {member.display_name} for fun*")
+        lines = [
+            "*haunts {name} for fun*",
+            "*a spooky skeleton appears behind {name}, then vanishes*",
+            "*Grimm rattles a few bones to give {name} a scare*",
+        ]
+        await ctx.send(self.responses.choose("haunt", lines).format(name=member.display_name))
 
     @commands.command()
     async def shield(self, ctx, member: discord.Member = None):
         member = member or ctx.author
         shields = [
-            f"{member.mention}, no harm comes to you on my watch. (Except embarrassment.)",
-            f"Stand behind me, {member.mention}. The goon squad’s got you.",
-            f"{member.mention}, if anyone messes with you, send them to me.",
+            f'{member.mention}, no harm comes to you on my watch. (Except embarrassment.)',
+            f'Stand behind me, {member.mention}. The goon squad’s got you.',
+            f'{member.mention}, if anyone messes with you, send them to me.',
+            f"I've got your back, {member.mention}. Don't make me regret it.",
+            f'Stay close, {member.mention}. I tolerate you.',
+            f"{member.mention}, I'm your shield...begrudgingly.",
+            f'Anyone crosses you, {member.mention}, they answer to my scythe.',
+            f'Consider yourself guarded, {member.mention}. For now.',
         ]
-        await ctx.send(random.choice(shields))
+        await ctx.send(self.responses.choose(("shield", member.id), shields))
         send_status("active", f"Shielded {member.display_name}")
 
     @commands.Cog.listener()
@@ -332,7 +411,7 @@ class GrimmCog(commands.Cog):
         }
         for trigger, responses in keywords.items():
             if trigger in lowered:
-                await message.channel.send(random.choice(responses))
+                await message.channel.send(self.responses.choose(("keyword", trigger), responses))
                 send_status("active", f"Reacted to {trigger} mention.")
                 return
 
@@ -354,7 +433,7 @@ class GrimmCog(commands.Cog):
                 "Curse, stop clawing the furniture.",
                 "Sigh. Another day, another bit of chaos.",
             ]
-            await message.channel.send(random.choice(grimm_responses))
+            await message.channel.send(self.responses.choose("ambient", grimm_responses))
 
 
 async def setup(bot: commands.Bot):

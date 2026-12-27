@@ -23,6 +23,7 @@ from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
+from src.command_help import send_catalog, send_all, publish_basic_catalog
 from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 from src.server_layout import public_announcement_channel
 from src import personality, squad_events
@@ -225,23 +226,6 @@ curse_responses = [
     "Try me again and I'll curse your coffee.",
     "I run this squad, the others just pretend.",
 ]
-
-# Short help message used by the help commands
-CURSE_HELP = (
-    "**CurseBot** - prefix `?`\n"
-    "Try `?insult`, `?scratch @user`, `?pounce` or `?curse_me`.\n"
-    "Use `?helpall` to see help for every goon."
-)
-
-GRIMM_HELP = (
-    "**GrimmBot** - prefix `!`\n"
-    "Try `!protectbloom`, `!roast`, `!gloom`, `!bonk` and more."
-)
-
-BLOOM_HELP = (
-    "**BloomBot** - prefix `*`\n"
-    "Try `*hug`, `*sing`, `*sparkle`, `*play <track title>` and more."
-)
 
 # === Keywords ===
 curse_keywords = {
@@ -525,30 +509,27 @@ async def on_command_error(ctx, error):
 
 @bot.command(name="help")
 async def help_command(ctx):
-    """Show CurseBot help."""
-    await ctx.send(embed=embed_msg(CURSE_HELP))
+    """Show every member command currently loaded."""
+    await send_catalog(ctx, "curse")
+
+
+@bot.command(name="help-admin")
+@commands.has_guild_permissions(administrator=True)
+async def admin_help_command(ctx):
+    """Show the administrator-only command menu."""
+    await send_catalog(ctx, "curse", admin=True)
 
 
 @bot.command(name="helpall")
 async def help_all(ctx):
-    """Show help for all bots."""
-    await ctx.send(embed=embed_msg(GRIMM_HELP))
-    await ctx.send(embed=embed_msg(BLOOM_HELP))
-    await ctx.send(embed=embed_msg(CURSE_HELP))
+    """Show the member commands for all three characters."""
+    await send_all(ctx)
 
 
 @bot.command(name="menu")
 async def menu(ctx):
-    """Interactive menu of Curse commands."""
-    commands_list = "\n".join(
-        [
-            "?help - show help",
-            "?insult - random insult",
-            "?scratch [user] - scratch someone",
-            "?curse_me - embrace the curse",
-        ]
-    )
-    await ctx.send(embed=embed_msg(commands_list))
+    """Show the complete member command menu."""
+    await send_catalog(ctx, "curse")
 
 
 @bot.command(name="ask")
@@ -579,10 +560,10 @@ async def health(ctx):
 
 @bot.command(name="status")
 async def status_command(ctx):
-    """Show health of all bots."""
+    """Show live connection status; Goon reports the full squad."""
     from src import health
 
-    await ctx.send(embed=embed_msg(health.get_menu()))
+    await ctx.send(embed=embed_msg(health.get_menu(bot, ctx.guild)))
 
 
 # === Passive Comments to Cursed User ===
@@ -882,6 +863,7 @@ async def nap(ctx):
 
 async def setup_hook():
     await load_persona_cogs(bot, "curse")
+    publish_basic_catalog(bot, "curse")
     cog = bot.get_cog("CurseCog")
     if cog is not None:
         personality.add_lines("curse", cog.curse_responses, cog.curse_keywords)

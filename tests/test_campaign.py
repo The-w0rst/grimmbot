@@ -95,6 +95,7 @@ def test_isolation_and_rejoin(tmp_path):
 
 def test_simultaneous_join_does_not_drop_players(tmp_path):
     db = _store(tmp_path)
+
     def join(user):
         return db.apply(1, 10, user, "create", "medic", "")
     with ThreadPoolExecutor(max_workers=6) as pool:

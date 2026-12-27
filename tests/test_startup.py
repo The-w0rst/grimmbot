@@ -17,7 +17,8 @@ import socketio
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, MagicMock, patch
 from discord.ext import commands
 import yt_dlp
 import lavalink
@@ -51,17 +52,63 @@ def fake_run(self, *args, **kwargs):
                 persona = sys.argv[1].split("_")[0]
                 assert set(self.extensions) == {f"cogs.{name}" for name in PERSONA_COGS[persona]}, sorted(self.extensions)
                 assert self.get_cog("WelcomeCog") is not None
+            from src.command_help import catalog, PREFIXES
+            persona = sys.argv[1].split("_")[0]
+            prefix = PREFIXES[persona]
+            assert self.get_command("help") is not None
+            assert self.get_command("help-admin") is not None
+            assert self.get_command("menu") is not None
+            basic = catalog(self, persona)
+            admin = catalog(self, persona, True)
+            assert basic and admin
+            assert not {item["usage"] for item in basic} & {item["usage"] for item in admin}
+            assert any(item["usage"].startswith(prefix + "help-admin") for item in admin)
+            if persona == "curse":
+                assert any("admin_curse <member>" in alias for item in admin for alias in [item["usage"], *item["aliases"]])
+                assert any(item["usage"] == "?curse_me" for item in basic)
+                assert any(item["usage"].startswith("?cybercreate") for item in basic)
+                assert not any(item["usage"].startswith("?admin_curse") for item in basic)
+            if persona == "bloom":
+                assert any(item["usage"].startswith("*dj start") for item in admin)
+                assert any(item["usage"].startswith("*dj like") for item in basic)
+            if persona == "goon":
+                assert any(item["usage"].startswith("~setupserver preview") for item in admin)
+                assert any(item["usage"].startswith("~permissions") for item in basic)
+            member = NS(bot=False, guild_permissions=NS(administrator=False))
+            context = NS(bot=self, author=member, guild=NS(), channel=NS(id=1), send=AsyncMock())
+            # Test the registered, user-facing handlers instead of just the formatter.
+            with patch("src.command_help.admin_context", return_value=(persona == "goon")):
+                await self.get_command("help").callback(context)
+                delivered = [call.args[0] for call in context.send.await_args_list]
+                assert delivered and all(len(page) < 2000 for page in delivered)
+                assert all(item["usage"] in chr(10).join(delivered) for item in basic), delivered
+                context.send.reset_mock()
+                await self.get_command("help-admin").callback(context)
+                context.send.assert_not_awaited()
+                member.guild_permissions.administrator = True
+                await self.get_command("help-admin").callback(context)
+                delivered = [call.args[0] for call in context.send.await_args_list]
+                assert delivered and all(len(page) < 2000 for page in delivered)
+                assert all(item["usage"] in chr(10).join(delivered) for item in admin), delivered
+            if persona == "goon":
+                context.send.reset_mock()
+                with patch("src.command_help.admin_context", return_value=False):
+                    await self.get_command("help").callback(context)
+                    await self.get_command("help-admin").callback(context)
+                context.send.assert_not_awaited()
             if sys.argv[1] == "bloom_bot.py":
                 assert self.get_cog("BloomCog") is not None
                 assert self.get_command("play") is not None
                 assert self.get_command("curse") is not None
                 assert self.get_command("hug") is not None
-    asyncio.run(exercise())
+    runner.run(exercise())
 
 def blocked(*args, **kwargs):
     raise RuntimeError("network disabled in startup test")
 
-with patch.object(commands.Bot, "run", fake_run), patch.object(
+# Windows asyncio creates a private local wakeup socket when its loop is built.
+# Construct the loop before blocking all subsequent network connections.
+with asyncio.Runner() as runner, patch.object(commands.Bot, "run", fake_run), patch.object(
     socketio.Client, "connect", blocked
 ), patch.object(subprocess, "Popen", safe_popen), patch.object(
     socket.socket, "connect", blocked
@@ -77,7 +124,8 @@ def isolated_repo(tmp_path_factory):
         shutil.copytree(
             ROOT / dirname, checkout / dirname,
             ignore=shutil.ignore_patterns("__pycache__", "setup.env", "*.sqlite3*", "*local.json",
-                                          "guild_layouts.json*", "dj_preferences.json", "account_monitor_state.json"),
+                                          "guild_layouts.json*", "dj_preferences.json", "account_monitor_state.json",
+                                          "curse_effects.json", "curse_effects.tmp"),
         )
     for path in ROOT.glob("*.py"):
         shutil.copy2(path, checkout / path.name)

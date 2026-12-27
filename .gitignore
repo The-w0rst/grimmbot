@@ -70,3 +70,11 @@ config/custom_commands.json
 
 # Private campaign save database (including SQLite sidecars)
 config/campaigns.sqlite3*
+
+# Local undo records for cosmetic curses
+config/curse_effects.json
+config/curse_effects.tmp
+
+# Runtime member-command catalogs shared locally by the bots
+config/command-help-*.local.json
+config/command-help-*.local.tmp

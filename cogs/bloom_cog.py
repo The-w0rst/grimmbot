@@ -2,6 +2,7 @@ from src.server_layout import public_announcement_channel
 from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
 import discord
 from src.role_safety import safe_fun_role
+from src.persona_responses import ResponsePool
 from src.custom_emoji import gift_emoji
 from discord.ext import commands, tasks
 import random
@@ -27,31 +28,37 @@ class BloomCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.responses = ResponsePool()
         self.bloom_responses = [
-            "Hiii!! Ready to make today amazing?",
+            'Hiii!! Ready to make today amazing?',
             "Did someone say game night? I'm in!",
             "Hehe! Grimm's pretending he hates my singing again.",
-            "Curse keeps stealing my snacks. Typical.",
-            "Hugs for everyone! Whether you want them or not!",
-            "I baked cookies! (Digitally. No calories!)",
-            "Let’s do a musical number! Five, six, seven, eight!",
-            "Grimm is secretly my favorite. Don’t tell him!",
-            "Curse is adorable, but shhh. He’ll deny it!",
-            "Dance party in the server! Now!",
-            "Your vibes are immaculate. 💖",
-            "I brought the sunshine! And glitter!",
-            "Blooming with joy!",
-            "I made a playlist just for you!",
-            "Stuffed animals unite!",
-            "Someone say bubble tea? Yum!",
-            "Pastel power incoming!",
+            'Curse keeps stealing my snacks. Typical.',
+            'Hugs for everyone! Whether you want them or not!',
+            'I baked cookies! (Digitally. No calories!)',
+            'Let’s do a musical number! Five, six, seven, eight!',
+            'Grimm is secretly my favorite. Don’t tell him!',
+            'Curse is adorable, but shhh. He’ll deny it!',
+            'Dance party in the server! Now!',
+            'Your vibes are immaculate. 💖',
+            'I brought the sunshine! And glitter!',
+            'Blooming with joy!',
+            'I made a playlist just for you!',
+            'Stuffed animals unite!',
+            'Someone say bubble tea? Yum!',
+            'Pastel power incoming!',
             "Compliment break! You're awesome!",
-            "Who needs sleep when we have each other?",
-            "Musicals at midnight? Count me in!",
-            "Glitter here, glitter there, glitter everywhere!",
-            "Who wants to join my spontaneous karaoke?",
-            "I just hugged a pillow thinking it was you!",
-            "Boba first, questions later!",
+            'Who needs sleep when we have each other?',
+            "Let's paint the town pastel!",
+            "I'm mailing you a virtual hug right now!",
+            'Any excuse for a dance break, right?',
+            'Glitter makes everything better, trust me!',
+            "Let's turn this chat into a mini musical!",
+            'Musicals at midnight? Count me in!',
+            'Glitter here, glitter there, glitter everywhere!',
+            'Who wants to join my spontaneous karaoke?',
+            'I just hugged a pillow thinking it was you!',
+            'Boba first, questions later!',
         ]
         self.boy_lines = [
             "Boy oh boy, let's have some fun!",
@@ -349,18 +356,23 @@ class BloomCog(commands.Cog):
             return
         for trigger, responses in self.keywords.items():
             if trigger in lowered:
-                await message.channel.send(random.choice(responses))
+                await message.channel.send(self.responses.choose(("keyword", trigger), responses))
                 return
         if random_chatter_owner(message.id) == "bloom":
-            await message.channel.send(random.choice(self.bloom_responses))
+            await message.channel.send(self.responses.choose("ambient", self.bloom_responses))
 
     @commands.command()
     async def hug(self, ctx):
-        await ctx.send("GIANT HUG! You can't escape!")
+        lines = [
+            "GIANT HUG! You can't escape!",
+            'Bloom sends a giant virtual hug!',
+            '*offers the warmest hug in the squad*',
+        ]
+        await ctx.send(self.responses.choose('hug', lines))
 
     @commands.command()
     async def sing(self, ctx):
-        await ctx.send(random.choice(self.pretty_little_baby_lines) + " 🎶")
+        await ctx.send(self.responses.choose('sing', self.pretty_little_baby_lines) + " 🎶")
 
     @commands.command()
     async def karaoke(self, ctx, *, song: str | None = None):
@@ -369,29 +381,49 @@ class BloomCog(commands.Cog):
         if song:
             await ctx.send(f"🎤 Singing **{song}** together!")
         else:
-            await ctx.send(random.choice(lines) + " 🎶")
+            await ctx.send(self.responses.choose("sing", lines) + " 🎶")
 
     @commands.command()
     async def grimm(self, ctx):
-        await ctx.send("He’s my favorite spooky grump. Show him some love!")
+        lines = [
+            "He's my favorite spooky grump. Show him some love!",
+            "Grimm pretends he's grumpy, but he's a softie!",
+            'Give the spooky skeleton a flower from me!',
+        ]
+        await ctx.send(self.responses.choose('grimm', lines))
 
-    @commands.command(name="curse_cat")
+    @commands.command(name="curse_cat", aliases=["curse"])
     async def curse(self, ctx):
         """Talk about Curse without conflicting command names."""
-        await ctx.send("Our chaos cat. Good luck surviving his teasing.")
+        lines = [
+            'Our chaos cat. Good luck surviving his teasing.',
+            'Curse is probably planning another sushi heist.',
+            'That little gremlin is part of the family!',
+        ]
+        await ctx.send(self.responses.choose('curse', lines))
 
     @commands.command()
     async def cheer(self, ctx):
         cheers = [
-            "You are doing your best!",
-            "Go Goon Squad!",
-            "Believe in yourself, or I’ll believe for you!",
+            'You are doing your best!',
+            'Go Goon Squad!',
+            'Believe in yourself, or I’ll believe for you!',
+            "You've got this, superstar!",
+            'Every step you take is awesome!',
+            "Smile big, you're amazing!",
+            'Cheering for you from the digital sidelines!',
+            "You're a goon squad legend in the making!",
         ]
-        await ctx.send(random.choice(cheers))
+        await ctx.send(self.responses.choose('cheer', cheers))
 
     @commands.command()
     async def sparkle(self, ctx):
-        await ctx.send("*throws confetti and joy everywhere* ✨")
+        lines = [
+            "*throws confetti and joy everywhere* ✨",
+            "*waves her scythe and sends a shower of glitter* ✨",
+            "*scatters virtual sparkles throughout chat* ✨",
+        ]
+        await ctx.send(self.responses.choose("sparkle", lines))
         if random.random() < 0.25:
             compliment = random.choice(
                 [
@@ -412,47 +444,65 @@ class BloomCog(commands.Cog):
 
     @commands.command()
     async def bloom(self, ctx):
-        await ctx.send("That’s me! Ready to brighten your day!")
+        lines = [
+            'That’s me! Ready to brighten your day!',
+            'Bloom reporting for sparkle duty!',
+            'Your favorite sunshine-powered goon has arrived!',
+        ]
+        await ctx.send(self.responses.choose('bloom', lines))
 
     @commands.command()
     async def mood(self, ctx):
         moods = ["Hyper!", "Bouncy!", "Sparkly!", "Soft & sunny!", "Chaotic Good."]
-        await ctx.send(f"Bloom’s mood: {random.choice(moods)}")
+        await ctx.send(f"Bloom’s mood: {self.responses.choose('mood', moods)}")
 
     @commands.command()
     async def improv(self, ctx):
-        await ctx.send("Quick! You’re a cat! I’m a banshee! GO!")
+        lines = [
+            'Quick! You’re a cat! I’m a banshee! GO!',
+            "You're a wizard, I'm a talking flower. Scene!",
+            "Pretend we're pirates searching for lost boba!",
+        ]
+        await ctx.send(self.responses.choose('improv', lines))
 
     @commands.command()
     async def squad(self, ctx):
-        await ctx.send(
-            "The GOON SQUAD is: Grimm 💀, Bloom 🌸, Curse 🐾. Best crew ever!"
-        )
+        lines = [
+            "The GOON SQUAD is: Grimm 💀, Bloom 🌸, Curse 🐾. Best crew ever!",
+            "Squad roll call: spooky Grimm, sparkly Bloom, and chaotic Curse!",
+            "One skeleton, one floral reaper, one chaos cat. That's our squad!",
+        ]
+        await ctx.send(self.responses.choose("squad", lines))
 
     @commands.command()
     async def boba(self, ctx):
-        await ctx.send("Bubble tea break! What's your flavor?")
+        lines = [
+            "Bubble tea break! What's your flavor?",
+            'Boba buddies, report for tapioca duty!',
+            'Time for a virtual milk tea! Pick your favorite topping.',
+        ]
+        await ctx.send(self.responses.choose('boba', lines))
 
     @commands.command()
     async def compliment(self, ctx):
         """Send a random compliment."""
-        await ctx.send(random.choice(BLOOM_COMPLIMENTS))
+        await ctx.send(self.responses.choose('compliment', BLOOM_COMPLIMENTS))
 
     @commands.command()
     async def boy(self, ctx):
         """Share a playful boy-themed line."""
-        await ctx.send(random.choice(self.boy_lines))
+        await ctx.send(self.responses.choose('boy', self.boy_lines))
 
     @commands.command()
     async def queen(self, ctx):
         """Share a playful yas queen-style line."""
-        await ctx.send(random.choice(self.queen_lines))
+        await ctx.send(self.responses.choose('queen', self.queen_lines))
 
     @commands.command()
     async def dance(self, ctx):
         """Start a random dance party."""
         moves = ["Cha-cha-cha!", "Time to boogie!", "Let's breakdance!"]
-        await ctx.send(random.choice(moves) + " 💃")
+        await ctx.send(self.responses.choose('dance', moves) + " 💃")
 
     @commands.command()
     async def sunshine(self, ctx):
@@ -462,28 +512,28 @@ class BloomCog(commands.Cog):
             "You're my little ray of light!",
             "Let's chase the clouds away!",
         ]
-        await ctx.send(random.choice(quotes))
+        await ctx.send(self.responses.choose('sunshine', quotes))
 
     @commands.command()
     async def flower(self, ctx):
         """Share a virtual flower."""
         flowers = ["🌸", "🌺", "🌷", "🌻", "💮"]
-        await ctx.send(random.choice(flowers) + " for you!")
+        await ctx.send(self.responses.choose('flower', flowers) + " for you!")
 
     @commands.command()
     async def comfort(self, ctx):
         """Offer supportive words."""
-        await ctx.send(random.choice(self.comfort_lines))
+        await ctx.send(self.responses.choose('comfort', self.comfort_lines))
 
     @commands.command()
     async def story(self, ctx):
         """Tell a short whimsical story."""
-        await ctx.send(random.choice(self.story_lines))
+        await ctx.send(self.responses.choose('story', self.story_lines))
 
     @commands.command()
     async def goodnight(self, ctx):
         """Say goodnight with flair."""
-        await ctx.send(random.choice(self.goodnight_lines))
+        await ctx.send(self.responses.choose('goodnight', self.goodnight_lines))
 
 
 async def setup(bot: commands.Bot):

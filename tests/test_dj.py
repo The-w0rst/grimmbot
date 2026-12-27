@@ -25,10 +25,23 @@ def test_local_library_excludes_links_and_unknown_extensions(library, tmp_path):
     (library / "link.txt").write_text("https://example.com/audio")
     outside = tmp_path / "outside.wav"
     outside.touch()
-    (library / "outside.wav").symlink_to(outside)
     assert [p.name for p in dj.tracks()] == ["Alpha.wav", "Beta.wav", "Gamma.wav"]
     with pytest.raises(ValueError):
         dj.track_key(outside)
+
+
+def test_local_library_excludes_real_symlinks(library, tmp_path):
+    outside = tmp_path / "outside.wav"
+    outside.touch()
+    try:
+        (library / "outside.wav").symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows account lacks the symlink creation privilege")
+        raise
+    assert [p.name for p in dj.tracks()] == ["Alpha.wav", "Beta.wav", "Gamma.wav"]
+    with pytest.raises(ValueError):
+        dj.track_key(library / "outside.wav")
 
 
 def test_preferences_persist_per_guild_and_recent_tracks_rotate(library):
