@@ -275,3 +275,31 @@ def test_challenges_are_original_bounded_three_character_events():
         assert all(1 <= points <= 3 for points in challenge.points)
         assert "@" not in challenge.prompt
         assert len(ec.event_text(NS(emojis=[]), challenge)) < 2000
+
+
+def test_expanded_catalog_keeps_legacy_live_challenge_and_rotates_without_repeats(tmp_path):
+    import sqlite3
+    from src.local_events import LEGACY_CHALLENGE_COUNT, challenge_index
+
+    path = tmp_path / "legacy.sqlite3"
+    store = LocalEventStore(path)
+    store.enable(1, 1000)
+    # Simulate an active event from the old six-challenge release.
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE local_event_current")
+        db.execute("CREATE TABLE local_event_current (guild_id INTEGER PRIMARY KEY, number INTEGER, "
+                   "channel_id INTEGER, opens_at REAL, closes_at REAL)")
+        db.execute("INSERT INTO local_event_current VALUES (1, 13, 501, 1000, 2000)")
+        db.execute("UPDATE local_event_settings SET number=13, next_due=2000 WHERE guild_id=1")
+    restored = LocalEventStore(path)
+    event = restored.current(1, 501, 1001)
+    assert event.challenge == CHALLENGES[(13 - 1) % LEGACY_CHALLENGE_COUNT]
+    assert restored.participate(1, 501, 13, 21, 0, 1001).outcome == event.challenge.outcomes[0]
+    next_event = restored.claim(1, 501, 2000)
+    assert next_event.challenge_id == challenge_index(1, 14)
+    assert LocalEventStore(path).current(1, 501, 2001) == next_event
+    for offset, persona in enumerate(("grimm", "bloom", "curse")):
+        count = sum(item.persona == persona for item in CHALLENGES)
+        indices = [challenge_index(1, 7 + offset + n * 3) for n in range(count)]
+        assert len(set(indices)) == count
+        assert all(CHALLENGES[index].persona == persona for index in indices)

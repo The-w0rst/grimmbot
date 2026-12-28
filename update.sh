@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pull the latest Grimmbot code and rerun the installer
+# Use the same safe updater as the interactive installer.
 set -e
 
 if [ ! -f install.py ]; then
@@ -7,17 +7,18 @@ if [ ! -f install.py ]; then
     exit 1
 fi
 
-git pull
-
-if command -v python3 >/dev/null 2>&1; then
-    PY=python3
+if [ -x .venv/bin/python ]; then
+    PY=(.venv/bin/python)
+elif [ -x .venv/Scripts/python.exe ]; then
+    PY=(.venv/Scripts/python.exe)
+elif command -v python3 >/dev/null 2>&1; then
+    PY=(python3)
 elif command -v py >/dev/null 2>&1; then
-    PY="py -3"
+    PY=(py -3)
 else
-    PY=python
+    PY=(python)
 fi
 
-$PY install.py
-
-echo "Update complete."
-
+# install.py refuses dirty checkouts, fast-forwards only and repairs dependencies.
+# It does not reconfigure bot tokens, alter Discord or restart processes.
+exec "${PY[@]}" install.py --update "$@"

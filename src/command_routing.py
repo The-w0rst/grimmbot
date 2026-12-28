@@ -1,10 +1,15 @@
 """Explicit ownership of public persona commands and private supervisor controls."""
 from pathlib import Path
+import asyncio
+import sqlite3
 import ast
 import hashlib
 from functools import lru_cache
 import logging
+import os
 import random
+
+import discord
 
 from src.custom_emoji import character_line
 from src.custom_trigger import custom_trigger_exists, trigger_name
@@ -92,11 +97,67 @@ async def load_persona_cogs(bot, persona):
 
 
 def private_logs(guild):
+    """Require a verified staff/squad-only text channel, not just @everyone deny.
+
+    Discord combines role grants, so a private-looking channel can still be
+    visible to ordinary members or a directly granted member. Administrators
+    and the owner bypass channel restrictions by design. Unresolvable explicit
+    grants fail closed rather than trusting incomplete member caches.
+    """
     from src.server_layout import configured_text_channel
-    channel = configured_text_channel(guild, 'bot-logs', 'bot-logs')
-    if channel is not None and not channel.permissions_for(guild.default_role).view_channel:
+    try:
+        channel = configured_text_channel(guild, 'bot-logs', 'bot-logs')
+        if (channel is None or channel.type != discord.ChannelType.text
+                or channel.guild.id != guild.id or channel.permissions_for(guild.default_role).view_channel):
+            return None
+        if guild.me is None:
+            return None
+        roles = {role.id: role for role in guild.roles}
+        staff = [role.id for role in guild.roles if role.name.casefold() == 'staff']
+        staff_id = staff[0] if len(staff) == 1 else None
+        bot_ids = {guild.me.id}
+        # These IDs are local installer-verified Discord applications. Permit
+        # their explicit grants even if a bot member is not currently cached.
+        for persona in ('GRIMM', 'BLOOM', 'CURSE', 'GOON'):
+            value = os.getenv(f'{persona}_APPLICATION_ID', '')
+            if value.isdigit():
+                bot_ids.add(int(value))
+
+        def trusted_role(role):
+            managed_bot = (getattr(role, 'managed', False)
+                           and getattr(getattr(role, 'tags', None), 'bot_id', None) in bot_ids)
+            return role.id == staff_id or role.permissions.administrator or managed_bot
+
+        # Inspect all actual roles, not only template names. Fixes leaks via
+        # Goons/Member/cosmetic roles or a previously private custom role.
+        for role in roles.values():
+            if not trusted_role(role) and channel.permissions_for(role).view_channel:
+                return None
+
+        for target, overwrite in channel.overwrites.items():
+            if overwrite.view_channel is not True:
+                continue
+            if target.id in roles:
+                if not trusted_role(roles[target.id]):
+                    return None
+                continue
+            member = guild.get_member(target.id)
+            if member is None and isinstance(target, discord.Member):
+                member = target
+            if target.id == guild.owner_id:
+                continue
+            if target.id in bot_ids and (member is None or member.bot):
+                continue
+            if member is not None and not member.bot and (
+                    member.guild_permissions.administrator
+                    or staff_id in {role.id for role in member.roles}):
+                continue
+            return None
         return channel
-    return None
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        # Broken mappings or unavailable permission data never authorize
+        # management commands; only setup can repair a missing safe channel.
+        return None
 
 
 def admin_context(ctx):
@@ -125,10 +186,8 @@ def public_chatter_allowed(message, *, allow_custom=False):
     if getattr(channel, 'name', '').casefold() in {'bot-logs', 'neon-goon-city', 'neon-hall-of-heroes'}:
         return False
     if any(matches_channel(channel, key, name) for key, name in (
-            ("campaign", "neon-goon-city"), ("campaign-log", "neon-hall-of-heroes"), ("welcome", "new-here"), ("starboard", "starboard"))):
-        return False
-    logs = private_logs(guild)
-    if logs is not None and channel.id == logs.id:
+            ("campaign", "neon-goon-city"), ("campaign-log", "neon-hall-of-heroes"),
+            ("welcome", "new-here"), ("starboard", "starboard"), ("bot-logs", "bot-logs"))):
         return False
     text = message.content.strip()
     if text.startswith(COMMAND_PREFIXES):
@@ -164,6 +223,19 @@ def matches_channel(channel, key, name):
     return target is not None and target.id == channel.id
 
 
+async def claim_passive(message):
+    """Durably reserve one unsolicited reply across the squad, never a command."""
+    from src.squad_events import claim_ambient
+    guild_id = getattr(getattr(message, "guild", None), "id", None)
+    if guild_id is None:
+        return False
+    try:
+        return await asyncio.to_thread(claim_ambient, guild_id)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).warning("Passive chatter pacing unavailable; suppressing automatic reply.")
+        return False
+
+
 async def handle_work_safe_chatter(message, persona):
     """Keep member chat clean; reserve welcome and life-updates for their purpose."""
     channel = message.channel
@@ -172,7 +244,7 @@ async def handle_work_safe_chatter(message, persona):
         return True
     if not matches_channel(channel, "non-gooning", "non-gooning"):
         return False
-    if random_chatter_owner(message.id) == persona:
+    if random_chatter_owner(message.id) == persona and await claim_passive(message):
         line = random.choice(WORK_SAFE_LINES[persona])
         await message.channel.send(character_line(getattr(message, "guild", None), persona, line))
     return True

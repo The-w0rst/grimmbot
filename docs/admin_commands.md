@@ -4,6 +4,19 @@ Run Goon's commands from the private Bot Logs channel as a server administrator.
 Use `~help` for status/diagnostics and `~help-admin` for the live administrative
 command list. Discord's own role hierarchy and bot permissions also apply.
 
+## Squad runtime health
+
+Use `~health` or `~allhealth` in private Bot Logs. The supervisor reports
+whether each persona's process is running, reconnecting, waiting for a
+bounded restart, or stopped. Fresh local observations include Discord
+readiness, latency, loaded cog count, aggregate error count, resident
+memory where available, CPU time and uptime. Missing or stale observations
+are explicitly marked unavailable, not healthy. The report is read-only;
+it does not reveal tokens, raw log records, member IDs or message text.
+An OS-backed lock prevents duplicate launches of the same persona from
+one installation, and the supervisor does not restart an already-running
+independent process. Stop the visible supervisor before updating.
+
 ## Moderation records
 
 - `~warn @member <reason>` records a warning, including moderator, UTC time

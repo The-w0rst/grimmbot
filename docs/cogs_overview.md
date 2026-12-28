@@ -1,7 +1,7 @@
 # Cogs Overview
 
 Curse here again. Here's a quick summary of each cog bundled with Grimmbot and
-what mischief they add. Modules are versioned individually; the profiles in `src/command_routing.py` determine what is actually loaded. The [command reference](../command.txt) and in-game help reflect current registrations.
+what mischief they add. Modules are versioned individually; the profiles in `src/command_routing.py` determine what is actually loaded. The [command reference](../command.txt) and in-game help reflect current registrations. Developers can regenerate it offline with `python tools/generate_command_reference.py`; CI checks it for drift.
 
 | Cog | Purpose |
 | --- | ------- |
@@ -16,9 +16,11 @@ what mischief they add. Modules are versioned individually; the profiles in `src
 | `music_cog.py` | Queue authorized local audio tracks, with optional Spotify catalog links. |
 | `moderation_cog.py` | Basic moderation commands (`kick`, `ban`, `clear`). |
 | `gpt_cog.py` | Optional AI chat and mention replies; requires configured API credentials. Core command features remain API-free. |
-| `cyberpunk_campaign_cog.py` | Persistent offline-first Neon Goon City campaign with optional AI narration, equipment, boss progression, trades, and owner-only test controls. See [gameplay-README.md](gameplay-README.md). |
+| `character_bond_cog.py` | Optional API-free relationship trees, activities, keepsakes and badges for the three personalities. |
+| `local_events_cog.py` | Opt-in daily social challenges in Bot Playground, with durable per-server pacing. |
+| `cyberpunk_campaign_cog.py` | Persistent offline-first Neon Goon City campaign with optional AI narration, equipment, boss progression, trades, bonded favors, side encounters, and private owner-only cheat controls. See [gameplay-README.md](gameplay-README.md). |
 | `help_cog.py` | Provides `help` commands for each bot and a `helpall` summary. |
-| `health_cog.py` | Shows a unified health menu for the squad. |
+| `health_cog.py` | Shows the squad’s unified health menu; Goon’s detailed runtime status stays in Bot Logs. |
 | `goon_cog.py` | The whole squad chiming in together. |
 | `judge_cog.py` | Persistent private judgement cases, requiring both parties’ replies without a public timeout. |
 | `custom_commands_cog.py` | Admin-defined text responses triggered by keywords. |

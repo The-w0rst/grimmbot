@@ -192,6 +192,74 @@ does not complete an objective, earn XP, advance turns, or award collectible
 souvenirs. The mechanic changes saved state only when a player explicitly
 requests the favor; ordinary character dialogue never applies it.
 
+### Character bonds and optional companion perks (API-free)
+
+The existing social affinity progression is separate from the campaign. At
+35 or more affinity with a companion in **this server**, a player may request
+one enhanced favor outside combat, explicitly:
+
+- `?cyberfavor grimm bonded` — the next reducible incoming hit is softened
+  by up to **3** (instead of 2) damage, with a tactical reminder.
+- `?cyberfavor bloom bonded` — heals up to **5** (instead of 4) HP at no charge.
+- `?cyberfavor curse bonded` — heals up to 6 HP for **4** (instead of 5)
+  credits.
+- `?cyberbuy repair_patch bonded` (also medkit or trauma_kit) — saves one
+  credit on one ordinary healing consumable **instead of** Bloom's healing.
+  No discount on gear, sabotage, or novelty items.
+
+These use exactly the same companion/party/chapter favor limit as ordinary
+favors. There are no extra charges, no stacking, no friendship requirement
+for ordinary campaign progress, and no automatic reading of social bond
+scores during regular play. Leaving a bond prevents future unclaimed
+enhanced favors but never takes away an already-earned item or effect.
+The campaign does not expose raw bond scores.
+
+### Optional offline side encounters
+
+`?cyberevent catalog` lists 15 curated events: Grimm's Reaper's Trial,
+Last Stand training drill, Graveyard Gambler (free fictional dice challenge,
+no wager), and Ominous Omen; Bloom's Midnight Bazaar, Emergency Picnic,
+Karaoke Ambush, and Lost Companion; Curse's Sushi Tax, Cat Burglar, Glitch
+Portal, and Suspicious Deal; and the trio's Family Feud, Midnight Heist,
+and rare Wandering World Boss (a simulated training encounter).
+
+Use `?cyberevent start random` (or grimm, bloom, curse, squad) to open one
+offer per party per chapter outside combat. The selected event is saved
+before the menu appears; the same offer survives restart. Copy the
+displayed `?cyberevent choose <code> A` (or B/C) or
+`?cyberevent decline <code>` command. A successful class/skill and lightly
+scaled difficulty check yields a **small** amount of fictional credits,
+healing or an ordinary inventory item, never extra campaign victory,
+route progress or experience. Failure costs nothing. No AI key is needed.
+
+Grimm/Bloom/Curse scenes are personal to the member opening the offer.
+Trio scenes allow each conscious, active member present at opening to
+accept/decline their own contribution, with each participating member's
+own check and reward. Family Feud tallies the votes when the available
+responses are complete. No one is automatically enrolled and no party
+member waits for a response: ordinary campaign play continues, unresolved
+offers expire when the chapter changes, and the scene cannot be rerolled
+or redeemed twice. Neither private DMs nor non-consensual effects are
+used in these events. Existing `?cyberwhispers` remains the opt-in private
+story hint channel.
+
+Lost Companion, Glitch Portal, Midnight Heist, and Wandering World Boss
+queue named cosmetic souvenirs on a successful check via the existing
+durable reward outbox. These are optional side-event rewards, separate
+from the original thirty chapter-collection milestones below. All
+other rewards are ordinary campaign inventory and coins.
+
+### Local pre-transition backups
+
+Every committed chapter advance (including the final chapter and owner
+boss-finish path) saves the previous state privately in a bounded table
+inside the existing campaign database, in the same transaction as the
+new save. Failed writes roll back both. At most five previous-state
+snapshots per live campaign are retained. Explicit rollover or reset
+continues to preserve the authoritative full campaign archive and removes
+the now-redundant checkpoints for that scope. No automatic restoration or
+public backup-content command is provided.
+
 ### 30 campaign-only collectibles
 
 The shared member collectible inventory contains 30 distinct Neon Goon City

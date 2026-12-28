@@ -28,9 +28,13 @@ from src.command_help import send_catalog, send_all, publish_basic_catalog
 from src.custom_emoji import character_line, send_character
 from src.nickname_effects import NicknameEffects, BLOOM_NICKNAMES
 from src.persona_responses import ResponsePool
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.command_routing import (
+    COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed,
+    random_chatter_owner, handle_work_safe_chatter, claim_passive,
+)
 from src.server_layout import public_announcement_channel
-from src import personality, squad_events
+from src import personality, squad_events, health as runtime_health
+from src.runtime_lock import RuntimeLock
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
@@ -764,9 +768,11 @@ async def on_message(message):
     lowered = message.content.lower()
     for trigger, responses in keywords.items():
         if trigger in lowered:
+            if not await claim_passive(message):
+                return
             await message.channel.send(character_line(message.guild, "bloom", random.choice(responses)))
             return
-    if random_chatter_owner(message.id) == "bloom":
+    if random_chatter_owner(message.id) == "bloom" and await claim_passive(message):
         await message.channel.send(character_line(message.guild, "bloom", random.choice(bloom_responses)))
     await bot.process_commands(message)
 
@@ -991,6 +997,7 @@ async def goodnight(ctx):
 
 
 async def setup_hook():
+    runtime_health.start_monitor(bot, "bloom")
     await load_persona_cogs(bot, "bloom")
     publish_basic_catalog(bot, "bloom")
     cog = bot.get_cog("BloomCog")
@@ -1002,7 +1009,8 @@ async def setup_hook():
 if __name__ == "__main__":
     check_required()
     bot.setup_hook = setup_hook
-    try:
-        bot.run(DISCORD_TOKEN)
-    finally:
-        log_message("Bloom shutting down")
+    with RuntimeLock("bloom"):
+        try:
+            bot.run(DISCORD_TOKEN)
+        finally:
+            log_message("Bloom shutting down")

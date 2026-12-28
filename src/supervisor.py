@@ -7,6 +7,10 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
+
+from src import health
+from src.runtime_lock import ALREADY_RUNNING
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +23,9 @@ class Child:
     started: float = 0
     retry_at: float | None = None
     stopped: bool = False
+    reason: str = ""
+    launch_id: str = ""
+    last_exit: int | None = None
 
 
 class Supervisor:
@@ -28,16 +35,23 @@ class Supervisor:
         self.children = {name: Child(name) for name in ("grimm", "bloom", "curse")}
         self.max_restarts = max_restarts
         self.cooldown = cooldown
+        self._started = False
+        self._closed = False
 
     def spawn(self, child, now):
+        if self._closed or child.stopped or child.process is not None:
+            return
         env = {k: v for k, v in os.environ.items() if k not in {
             "OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN",
         }}
         script = self.root / f"{child.persona}_bot.py"
+        child.launch_id = uuid.uuid4().hex
+        env["GRIMMBOT_LAUNCH_ID"] = child.launch_id
         try:
             child.process = subprocess.Popen([self.executable, str(script)], cwd=self.root, env=env)
             child.started = now
             child.retry_at = None
+            child.reason = ""
             logger.info("Launched %s (PID %s)", child.persona, child.process.pid)
         except OSError as exc:
             logger.warning("Could not start %s: %s", child.persona, type(exc).__name__)
@@ -48,17 +62,23 @@ class Supervisor:
         if child.attempts >= self.max_restarts:
             child.stopped = True
             child.retry_at = None
+            child.reason = "crash-retry cap reached"
             logger.error("%s reached its crash-retry cap. Check its log before restarting.", child.persona)
             return
         child.retry_at = now + self.cooldown * (2 ** child.attempts)
         child.attempts += 1
 
     def start(self, now=None):
+        if self._started or self._closed:
+            return
+        self._started = True
         now = time.monotonic() if now is None else now
         for child in self.children.values():
             self.spawn(child, now)
 
     def tick(self, now=None):
+        if self._closed:
+            return
         now = time.monotonic() if now is None else now
         for child in self.children.values():
             if child.stopped:
@@ -70,8 +90,11 @@ class Supervisor:
                         child.attempts = 0
                     continue
                 child.process = None
-                if code == 0:
+                child.last_exit = code
+                if code in (0, ALREADY_RUNNING):
                     child.stopped = True
+                    child.reason = ("already running outside this supervisor" if code == ALREADY_RUNNING
+                                    else "exited normally")
                     continue
                 logger.warning("%s exited unexpectedly (%s)", child.persona, code)
                 self.schedule(child, now)
@@ -79,7 +102,7 @@ class Supervisor:
                 self.spawn(child, now)
 
     async def watch(self):
-        while True:
+        while not self._closed:
             await asyncio.sleep(5)
             self.tick()
 
@@ -91,18 +114,28 @@ class Supervisor:
         lines = []
         for persona, child in self.children.items():
             if self.alive(persona):
-                state = "running"
+                sample = health.read_snapshot(persona, child.process.pid, launch_id=child.launch_id,
+                                              directory=self.root / "config")
+                details = sample.description if sample is not None else "gateway/resource sample missing or stale"
+                state = f"running | {details} | Restarts: {child.attempts}/{self.max_restarts}"
             elif child.stopped:
-                state = "stopped — check logs"
-            else:
+                state = f"stopped — {child.reason or 'check logs'}"
+            elif child.retry_at is not None:
                 state = f"waiting to restart ({child.attempts}/{self.max_restarts})"
+            else:
+                state = "not started"
+            if child.last_exit is not None:
+                state += f" | Last exit: {child.last_exit}"
             lines.append(f"{persona.title()}: {state}")
         return "\n".join(lines)
 
     def stop(self):
+        self._closed = True
         for child in self.children.values():
             process = child.process
             child.stopped = True
+            child.reason = "supervisor stopped"
+            child.retry_at = None
             if process is None:
                 continue
             try:
@@ -110,7 +143,10 @@ class Supervisor:
                     process.terminate()
                     process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+                try:
+                    process.kill()
+                    process.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    logger.warning("Failed to stop %s cleanly", child.persona)
             except OSError:
                 logger.warning("Failed to stop %s cleanly", child.persona)

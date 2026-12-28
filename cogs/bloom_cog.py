@@ -1,5 +1,5 @@
 from src.gift_schedule import eligible_role_effect_members, gift_badge, gift_preview, run_gifts
-from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter, claim_passive
 import discord
 from src.role_safety import safe_fun_role
 from src.persona_responses import ResponsePool
@@ -359,14 +359,17 @@ class BloomCog(commands.Cog):
             return
         lowered = message.content.lower()
         if "epic" in lowered:
-            await self.handle_epic(message)
+            if await claim_passive(message):
+                await self.handle_epic(message)
             return
         for trigger, responses in self.keywords.items():
             if trigger in lowered:
+                if not await claim_passive(message):
+                    return
                 line = self.responses.choose(("keyword", trigger), responses)
                 await message.channel.send(character_line(message.guild, "bloom", line))
                 return
-        if random_chatter_owner(message.id) == "bloom":
+        if random_chatter_owner(message.id) == "bloom" and await claim_passive(message):
             line = self.responses.choose("ambient", self.bloom_responses)
             await message.channel.send(character_line(message.guild, "bloom", line))
 

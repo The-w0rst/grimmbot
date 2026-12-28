@@ -181,8 +181,12 @@ async def test_native_start_help_status_quest_and_dialogue_expose_saved_goal(tmp
     for callback in (cog.cyber_status, cog.cyber_quest, cog.cyber_tactics):
         await callback.callback(cog, ctx)
         assert "/4" in ctx.send.call_args.args[0]
+    ctx.send.reset_mock()
     await cog.cyber_help.callback(cog, ctx)
-    assert "[short|medium|long]" in ctx.send.call_args.args[0] and "Hard adds one" in ctx.send.call_args.args[0]
+    pages = [call.args[0] for call in ctx.send.await_args_list]
+    guide = "\n".join(pages)
+    assert all(len(page) <= 1900 for page in pages)
+    assert "[short|medium|long]" in guide and "Hard adds one" in guide
     before = db.load(1, 10)
     await cog.cyber_start.callback(cog, ctx, "hard", length="long extra")
     assert "Choose ?cyberstart" in ctx.send.call_args.args[0]

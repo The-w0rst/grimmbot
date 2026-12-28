@@ -19,9 +19,13 @@ at https://github.com/The-w0rst/grimmbot
    cp config/env_template.env config/setup.env
    ```
 
-   Open `config/setup.env` and fill in all the tokens and keys. Sections are grouped by bot
-(Grimm, Bloom, Curse) and shared settings. Add `OPENAI_API_KEY` for ChatGPT
-features or `SOCKET_SERVER_URL` if you want status reporting.
+   Open `config/setup.env` and fill in only the Discord tokens for the selected
+   bots. Protect the file from other users (owner-only permissions where
+   supported). Local play needs no AI key: the example uses `AI_KEY_MODE=off`
+   and disabled persona GPT switches. For optional AI, set `AI_KEY_MODE=shared`,
+   enter one restricted `OPENAI_API_KEY`, and enable only the desired
+   `*_GPT_ENABLED` switches. `legacy` supports separate keys. A Socket.IO
+   endpoint and Spotify metadata lookup are optional.
 
 3. For automated environments you can generate the file from existing shell
    variables:
@@ -30,7 +34,12 @@ features or `SOCKET_SERVER_URL` if you want status reporting.
    python generate_env.py
    ```
 
-   Each entry in the template is filled with the matching environment variable.
+   Explicitly provided template variables override existing values. If a
+   variable is absent, the existing value or fresh template default is retained;
+   unknown existing settings are also preserved. The helper writes atomically,
+   masks credentials by never displaying them, and uses owner-only POSIX file
+   permissions. It never launches bots or changes Discord. For a new generated
+   setup, explicitly supply `AI_KEY_MODE` and persona GPT flags if enabling AI.
 
 ### Environment variables
 
@@ -47,7 +56,8 @@ features or `SOCKET_SERVER_URL` if you want status reporting.
 | `CURSE_API_KEY_1`-`CURSE_API_KEY_3` | OpenAI keys used by Curse |
 | `CURSE_GPT_ENABLED` | Toggle Curse's ChatGPT commands |
 | `DISCORD_TOKEN` | Token for the unified GoonBot |
-| `OPENAI_API_KEY` | Enables GPT-based commands |
+| `AI_KEY_MODE` | `off` (new-install default), `shared` (one OpenAI key), or `legacy` (separate credentials) |
+| `OPENAI_API_KEY` | Shared OpenAI key, only used in an enabled key mode |
 | `SPOTIFY_CLIENT_ID` | Client ID for Spotify API searches |
 | `SPOTIFY_CLIENT_SECRET` | Client secret for Spotify API searches |
 | `ADMIN_USER_ID` | Discord user ID to DM on critical errors |
@@ -74,6 +84,9 @@ These files are created locally and must never be committed or shared publicly:
 - `durable_events.sqlite3` – scheduled reminders and Starboard repost state.
 - `moderation_warnings.sqlite3` – server-specific moderation warning history.
 - `gift_schedule.sqlite3` – restart-safe gift and daily curse schedules.
+- `character_bonds.sqlite3` – explicitly opted-in local relationship progression, branch IDs and scene completion flags.
+- `runtime-*.lock`, `runtime-*.local.json` and temporary snapshot files – local process locks and aggregate, recent health samples; no user content or credentials.
+- `local_events.sqlite3` – optional API-free event schedule and scores.
 
 SQLite write-ahead logs, shared-memory files, and journals are private too.
 Never commit or upload them. Keep the original ignored `curse_effects.json`

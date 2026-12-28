@@ -37,6 +37,7 @@ async def test_safe_chatter_is_single_owner_and_never_falls_into_unfiltered_repl
     chan = NS(name="non-gooning", send=AsyncMock())
     msg = NS(channel=chan, id=1)
     monkeypatch.setattr(cr, "random_chatter_owner", lambda _: "curse")
+    monkeypatch.setattr(cr, "claim_passive", AsyncMock(return_value=True))
     assert await cr.handle_work_safe_chatter(msg, "grimm")
     assert await cr.handle_work_safe_chatter(msg, "bloom")
     assert await cr.handle_work_safe_chatter(msg, "curse")
@@ -49,6 +50,7 @@ async def test_safe_chatter_is_single_owner_and_never_falls_into_unfiltered_repl
 @pytest.mark.asyncio
 async def test_welcome_and_starboard_have_no_random_chatter(monkeypatch):
     monkeypatch.setattr(cr, "random_chatter_owner", lambda _: "curse")
+    monkeypatch.setattr(cr, "claim_passive", AsyncMock(return_value=True))
     for name in ("new-here", "starboard"):
         chan = NS(name=name, send=AsyncMock())
         assert await cr.handle_work_safe_chatter(NS(channel=chan, id=1), "curse")

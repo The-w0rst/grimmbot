@@ -12,6 +12,8 @@ from src.campaign_loot import award_chapter_gear
 from src.campaign_boss_finish import boss_defeat
 from src.campaign_trade import offer_equipment_trade, resolve_equipment_trade
 from src.campaign_consumables import CONSUMABLES, SABOTAGE_ITEMS, sabotage_state
+from src.campaign_side_events import EVENTS, HOSTS, current_event, offer_text
+from src.character_bonds import CharacterBonds
 
 from src.campaign_progression import (
     GEAR, SLOTS, DEFAULT_LOOT, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
@@ -82,6 +84,7 @@ def _start_settings(state, args):
 
 LEGACY_TEST_MARK = "TEST MODE — cheat-assisted campaign."
 TEST_MARK = "CHEAT MODE — cheat-assisted campaign."
+BOND_FAVOR_THRESHOLD = 35
 TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp", "finish"}
 _ANY_CAMPAIGN = object()
 _PRIVATE_TEST_JOURNAL_ENTRY = "The owner made a private test-mode adjustment."
@@ -192,7 +195,7 @@ def _new():
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
             "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {},
-            "champion_role_id": None, "champion_awards": {}, "cheat_assisted": False}
+            "champion_role_id": None, "champion_awards": {}, "cheat_assisted": False, "side_events": {}}
 
 
 def _upgrade(state):
@@ -213,6 +216,7 @@ def _upgrade(state):
     state.setdefault("reward_outbox", [])
     state.setdefault("chapter_contributors", {})
     state.setdefault("companion_favors", {})
+    state.setdefault("side_events", {})
     state.setdefault("champion_role_id", None)
     state.setdefault("champion_awards", {})
     state.setdefault("cheat_assisted", False)
@@ -234,6 +238,7 @@ def _upgrade(state):
         player["equipment"].setdefault("cyberware", None)
         player.setdefault("charges", {})
         player.setdefault("grimm_guard_chapter", None)
+        player.setdefault("grimm_guard_bonus", 2)
     return state
 
 
@@ -488,10 +493,11 @@ def context_summary(state):
 
 
 class CampaignStore:
-    def __init__(self, path=None, rng=None, loot_rng=None):
+    def __init__(self, path=None, rng=None, loot_rng=None, bond_store=None):
         self.path = Path(path or DB_PATH)
         self.rng = rng or random.SystemRandom()
         self.loot_rng = loot_rng or random.SystemRandom()
+        self.bond_store = bond_store
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -511,6 +517,21 @@ class CampaignStore:
                      "ON CONFLICT(guild,channel) DO UPDATE SET data=excluded.data",
                      (str(guild), str(channel), json.dumps(state, ensure_ascii=False)))
 
+    @staticmethod
+    def _checkpoint(conn, guild, channel, campaign_id, revision, chapter, data):
+        """Write a private bounded previous-state snapshot in the turn transaction."""
+        conn.execute("""CREATE TABLE IF NOT EXISTS campaign_checkpoints (
+            guild TEXT NOT NULL, channel TEXT NOT NULL, campaign_id TEXT NOT NULL,
+            revision INTEGER NOT NULL, chapter INTEGER NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY(guild,channel,campaign_id,revision))""")
+        key = (str(guild), str(channel), campaign_id)
+        conn.execute("INSERT OR IGNORE INTO campaign_checkpoints VALUES(?,?,?,?,?,?)",
+                     (*key, revision, chapter, data))
+        # Keep only five snapshots per live campaign, without retaining a second archive after rollover.
+        conn.execute("DELETE FROM campaign_checkpoints WHERE guild=? AND channel=? AND campaign_id=? "
+                     "AND revision NOT IN (SELECT revision FROM campaign_checkpoints "
+                     "WHERE guild=? AND channel=? AND campaign_id=? ORDER BY revision DESC LIMIT 5)", (*key, *key))
+
     def apply(self, guild, channel, user, action, *args, expected_campaign_id=_ANY_CAMPAIGN, expected_revision=None):
         """Read, validate and save the whole turn atomically under a write lock."""
         with closing(self._connect()) as conn, conn:
@@ -529,11 +550,35 @@ class CampaignStore:
                 state = _new()
             if state["campaign_id"] is None:
                 state["campaign_id"] = uuid.uuid4().hex
-            result = self._action(state, str(user), action, *args)
+            # Only an explicit request uses relationship data. Ordinary play never reads it.
+            bonded = action in {"favor", "buy"} and len(args) == 2 and args[1] == "bonded"
+            if bonded:
+                persona = str(args[0]).casefold() if action == "favor" else "bloom"
+                if persona not in {"grimm", "bloom", "curse"}:
+                    raise CampaignError("Choose Grimm, Bloom or Curse.")
+                bonds = self.bond_store
+                if bonds is None:
+                    path = self.path.with_name("character_bonds.sqlite3")
+                    if not path.exists():
+                        raise CampaignError("This optional favor needs a trusted character bond (35 affinity).")
+                    bonds = CharacterBonds(path)
+                profile = bonds.get(guild, user, persona)
+                if not profile or profile.affinity < BOND_FAVOR_THRESHOLD:
+                    raise CampaignError("This optional favor needs a trusted character bond (35 affinity).")
+            previous_chapter, previous_revision = state["chapter"], state["revision"]
+            # Serialize only turns capable of advancing a chapter (including the private boss finish).
+            backup = (json.dumps(state, ensure_ascii=False)
+                      if row is not None and (action in {"fight", "act"} or action == "test" and args[0] == "finish")
+                      else None)
+            result = (self._action(state, str(user), action, *args, bonded=True) if bonded
+                      else self._action(state, str(user), action, *args))
+            if backup is not None and state["chapter"] != previous_chapter:
+                self._checkpoint(conn, guild, channel, state["campaign_id"], previous_revision, previous_chapter, backup)
             state["revision"] += 1
             # No public breadcrumb for owner-only adjustments. The audit below
             # still records the exact validated action atomically with the save.
-            if action not in {"test", "secretbuy", "secretpvp", "secretsabotage"} or (action == "test" and args[0] == "finish"):
+            if (action not in {"test", "secretbuy", "secretpvp", "secretsabotage", "sideeventoffer", "sideeventdecline"}
+                    or (action == "test" and args[0] == "finish")):
                 _log(state, result)
             self._save(conn, guild, channel, state)
             if action == "test":
@@ -786,9 +831,100 @@ class CampaignStore:
         collection += _queue_boss_rewards(state, foe, user)
         return "Victory! +10 XP and +5 credits each. " + _progress(state, self.loot_rng) + collection
 
-    def _action(self, state, user, action, *args):
+    def _side_event(self, state, user, action, *args):
+        """One durable, token-bound optional offer/choice per party and chapter."""
+        _require_quest(state)
+        player = _player(state, user)
+        if state["encounter"]:
+            raise CampaignError("Finish combat before starting or resolving an optional side encounter.")
+        if player["hp"] <= 0:
+            raise CampaignError("Recover HP before joining an optional side encounter.")
+        row = current_event(state)
+        if action == "sideeventoffer":
+            host = str(args[0] if args else "random").casefold()
+            if host not in HOSTS:
+                raise CampaignError("Choose grimm, bloom, curse, squad or random.")
+            if row is not None:
+                raise CampaignError("The party already used this chapter's offer. Check ?cyberevent.")
+            choices = [key for key, event in EVENTS.items() if host == "random" or event.host == host]
+            history = {event["event"] for event in state["side_events"].values()}
+            candidates = [key for key in choices if key not in history] or choices
+            # Wandering World Boss is rare compared to ordinary side scenes.
+            if len(candidates) > 1:
+                candidates = [key for key in candidates for _ in range(1 if key == "wandering_world_boss" else 3)]
+            key = candidates[self.rng.randint(0, len(candidates) - 1)]
+            participants = ready(state) if EVENTS[key].host == "squad" else [user]
+            row = {"event": key, "actor": user, "code": uuid.uuid4().hex[:10], "result": "pending",
+                   "participants": participants, "responses": {}}
+            state["side_events"][str(state["chapter"])] = row
+            return offer_text(row)
+        if (not row or row["result"] != "pending" or user not in row["participants"]
+                or user in row["responses"] or str(args[0]).casefold() != row["code"]):
+            raise CampaignError("No matching side encounter offer for you. Check ?cyberevent.")
+        if action == "sideeventdecline":
+            summary = self._close_event(state, row, user, {"answer": "declined", "success": False})
+            return "Side encounter declined. Nothing spent." + summary
+        answer = str(args[1]).upper()
+        event = EVENTS[row["event"]]
+        letters = "ABC"[:len(event.choices)]
+        if answer not in letters:
+            raise CampaignError("Choose " + ", ".join(letters) + " from the current offer.")
+        option = event.choices[letters.index(answer)]
+        # Party-size/difficulty scaling is gentle; the optional encounter does not advance combat or route.
+        dc = max(7, min(18, 10 + state["chapter"] + (len(ready(state)) - 1) // 2 + difficulty_modifiers(state)[0]))
+        bonus = min(8, CLASSES[player["class"].casefold()][option.skill] + player["level"] - 1
+                    + gear_effects(player, option.skill)[0])
+        roll = self.rng.randint(1, 20)
+        success = roll == 20 or (roll != 1 and roll + bonus >= dc)
+        summary = self._close_event(state, row, user, {"answer": answer, "success": success})
+        result = f"{event.title}: {option.label}. {option.skill} d20 {roll}+{bonus} vs DC {dc}. "
+        if not success:
+            return result + "The trio laughs off the setback. No resources, route or quest progress lost." + summary
+        result += option.success + " "
+        reward = option.reward
+        if reward == "credits":
+            player["credits"] += 3
+            result += "+3 campaign credits."
+        elif reward == "heal":
+            restored = min(3, player["max_hp"] - player["hp"])
+            player["hp"] += restored
+            result += f"Restored {restored} HP."
+        else:
+            item = {"patch": "repair_patch", "duck": "rubber_duck", "confetti": "neon_confetti"}[reward]
+            if player["inventory"].get(item, 0) < CONSUMABLES[item].cap:
+                player["inventory"][item] = player["inventory"].get(item, 0) + 1
+                result += f"Received one {CONSUMABLES[item].label}."
+            else:
+                result += f"{CONSUMABLES[item].label.title()} inventory already at cap."
+        if event.souvenir:
+            event_id = f"campaign:{state['campaign_id']}:side:{state['chapter'] + 1}:{row['event']}"
+            if _queue_reward(state, user, event_id, event.souvenir, "rare"):
+                result += f" Collection souvenir queued: {event.souvenir}."
+        return result + summary
+
+    @staticmethod
+    def _close_event(state, row, user, response):
+        """Every group choice is explicit; normal play never waits for a response."""
+        row["responses"][user] = response
+        remaining = [member for member in row["participants"]
+                     if member in ready(state) and member not in row["responses"]]
+        if remaining:
+            return f" {len(remaining)} available party member(s) may still choose or decline."
+        row["result"] = "closed"
+        if row["event"] == "family_feud":
+            votes = {letter: sum(value["answer"] == letter for value in row["responses"].values())
+                     for letter in "ABC"}
+            winning = [key for key, value in votes.items() if value and value == max(votes.values())]
+            if len(winning) == 1:
+                return " Vote settled: " + ("Bloom’s flowers", "Grimm’s lights", "Curse’s sushi fountain")["ABC".index(winning[0])] + "!"
+            return " The trio accepts the tie or abstention and agrees to a mixed display."
+        return " This chapter’s side encounter is closed."
+
+    def _action(self, state, user, action, *args, bonded=False):
         if action == "test":
             return self._test(state, user, *args)
+        if action in {"sideeventoffer", "sideeventresolve", "sideeventdecline"}:
+            return self._side_event(state, user, action, *args)
         if action in {"secretbuy", "secretpvp", "secretsabotage"}:
             return self._secret(state, user, action, *args)
         if action == "championconfig":
@@ -833,7 +969,7 @@ class CampaignStore:
                 "class": kind.title(), "background": _clean(args[1] if len(args) > 1 else "", 100),
                 "hp": hp, "max_hp": hp, "level": 1, "xp": 0, "credits": 10,
                 "inventory": {"medkit": 2}, "equipment": new_equipment(), "active": True, "paused": False,
-                "grimm_guard_chapter": None, "charges": {},
+                "grimm_guard_chapter": None, "grimm_guard_bonus": 2, "charges": {},
             }
             if state["turn"] is None:
                 state["turn"] = user
@@ -901,11 +1037,21 @@ class CampaignStore:
                     price = gear.price
                 else:
                     raise CampaignError("Unknown item. Use ?cybershop for available gear.")
+                if bonded:
+                    _require_quest(state)
+                    if not consumable or consumable.category != "health":
+                        raise CampaignError("Bloom's bonded discount applies only to ordinary healing consumables.")
+                    used = state["companion_favors"].setdefault(str(state["chapter"]), {})
+                    if "bloom" in used:
+                        raise CampaignError("Bloom's favor has already been used by the party this chapter.")
+                    price = max(1, price - 1)
+                    used["bloom"] = user
                 if player["credits"] < price:
                     raise CampaignError("Not enough credits.")
                 player["credits"] -= price
                 player["inventory"][item] = player["inventory"].get(item, 0) + 1
-                return f"Purchased {gear.label if gear else consumable.label} for {price} credits. Balance: {player['credits']}."
+                return (f"Purchased {gear.label if gear else consumable.label} for {price} credits. Balance: {player['credits']}."
+                        + (" Bloom's one-credit favor discount used this chapter." if bonded else ""))
             if action == "equip":
                 gear = GEAR.get(item)
                 if gear is None or not player["inventory"].get(item):
@@ -934,20 +1080,26 @@ class CampaignStore:
                 if player["hp"] <= 0:
                     raise CampaignError("Regain HP before asking Grimm to guard you.")
                 player["grimm_guard_chapter"] = state["chapter"]
-                result = "Grimm grumbles, then raises a ward. Your next incoming hit that can be reduced is softened by up to 2 damage."
+                player["grimm_guard_bonus"] = 3 if bonded else 2
+                result = ("Grimm grumbles, then raises a ward. Your next incoming hit that can be reduced "
+                          f"is softened by up to {player['grimm_guard_bonus']} damage.")
+                if bonded:
+                    result += " Grimm: 'Watch the enemy telegraph. Even a good ward is no excuse for recklessness.'"
             else:
                 if player["hp"] >= player["max_hp"]:
                     raise CampaignError("You're already at full HP. No favor spent.")
-                if companion == "curse" and player["credits"] < 5:
-                    raise CampaignError("Curse demands 5 campaign credits for his emergency sushi. No favor spent.")
+                curse_price = 4 if bonded else 5
+                if companion == "curse" and player["credits"] < curse_price:
+                    raise CampaignError(f"Curse demands {curse_price} campaign credits for his emergency sushi. No favor spent.")
                 old_hp = player["hp"]
                 if companion == "curse":
-                    player["credits"] -= 5
+                    player["credits"] -= curse_price
                     player["hp"] = min(player["max_hp"], old_hp + 6)
-                    result = (f"Curse: 'Five credits, nonnegotiable.' His emergency sushi restored {player['hp'] - old_hp} HP. "
+                    price_line = "Four credits, for an accomplice." if bonded else "Five credits, nonnegotiable."
+                    result = (f"Curse: '{price_line}' His emergency sushi restored {player['hp'] - old_hp} HP. "
                               f"Balance: {player['credits']}.")
                 else:
-                    player["hp"] = min(player["max_hp"], old_hp + 4)
+                    player["hp"] = min(player["max_hp"], old_hp + (5 if bonded else 4))
                     result = f"Bloom: 'I've got you!' She restored {player['hp'] - old_hp} HP, no charge."
                 if state["turn"] not in ready(state):
                     state["turn"] = next(iter(ready(state)), None)
@@ -1139,10 +1291,11 @@ class CampaignStore:
                         ward_line = f" {shield_gear.label} absorbed {absorbed}; charge {remaining}/{shield_gear.capacity}."
 
                 if player.get("grimm_guard_chapter") == state["chapter"] and damage > 1:
-                    reduced = max(1, damage - 2)
+                    reduced = max(1, damage - min(3, player.get("grimm_guard_bonus", 2)))
                     ward_line += f" Grimm's ward absorbs {damage - reduced} damage and fades."
                     damage = reduced
                     player["grimm_guard_chapter"] = None
+                    player["grimm_guard_bonus"] = 2
                 player["hp"] = max(0, player["hp"] - damage)
                 result += (f"Foe HP {foe['hp']}/{foe['max_hp']}; it strikes back for {damage}. "
                            f"Your HP {player['hp']}/{player['max_hp']}." + ward_line)

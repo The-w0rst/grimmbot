@@ -1,5 +1,5 @@
 from src.gift_schedule import GiftSchedule, gift_badge, gift_preview, run_daily_curses, run_gifts
-from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.command_routing import public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter, claim_passive
 import discord
 from src.curse_effects import CURSE_RESPONSES, CURSE_KEYWORDS
 from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
@@ -314,16 +314,20 @@ class CurseCog(commands.Cog):
         daily = self.daily_curses.get(message.guild.id)
         manual = self.nicknames.ledger.get(message.guild.id, message.author.id, persona="curse")
         if ((daily and daily[0] == message.author.id) or manual) and not is_protected(message.author) and random.random() < 0.2:
+            if not await claim_passive(message):
+                return
             line = f"{message.author.display_name}, {self.responses.choose('cursed-banter', self.curse_responses)}"
             await message.channel.send(character_line(message.guild, "curse", line))
             return
         for trigger in sorted(self.curse_keywords, key=len, reverse=True):
             responses = self.curse_keywords[trigger]
             if trigger in lowered:
+                if not await claim_passive(message):
+                    return
                 line = self.responses.choose(("keyword", trigger), responses)
                 await message.channel.send(character_line(message.guild, "curse", line))
                 return
-        if random_chatter_owner(message.id) == "curse":
+        if random_chatter_owner(message.id) == "curse" and await claim_passive(message):
             line = self.responses.choose("ambient", [
                 "The sushi tax is due.",
                 "I knocked something off the counter. You saw nothing.",

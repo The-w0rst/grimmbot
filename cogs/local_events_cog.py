@@ -8,7 +8,7 @@ import discord
 from discord.ext import commands, tasks
 
 from src.custom_emoji import character_line
-from src.local_events import CHALLENGES, LocalEventStore
+from src.local_events import CHALLENGES, LocalEventStore, challenge_index
 from src.member_channels import ordinary_roles
 from src.role_safety import privileged
 from src.server_layout import configured_text_channel
@@ -193,7 +193,7 @@ class LocalEventsCog(commands.Cog):
         if not self._admin(ctx) or await self._playground(ctx) is None:
             return
         settings = await asyncio.to_thread(self.store.settings, ctx.guild.id)
-        challenge = CHALLENGES[settings.number % len(CHALLENGES)]
+        challenge = CHALLENGES[challenge_index(ctx.guild.id, settings.number + 1)]
         await self._send(ctx, event_text(ctx.guild, challenge, preview=True))
 
     async def deliver_due(self):

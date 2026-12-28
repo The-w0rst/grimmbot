@@ -5,28 +5,50 @@
 
 Hello, puny mortals. **Curse** speaking here. This repository holds me and my fellow goons in all our chaotic glory. Clone it from [GitHub](https://github.com/The-w0rst/grimmbot) if you dare and run whichever of us you want. I'm lightweight and unpredictable, just like the others.
 
-**Current build: v2.0.3** – official release
+**Installer v2.2 | Local-first play** — AI is optional, not a requirement.
 
 ## Quickstart
-1. Run the bootstrap script:
-   ```bash
-   bash <(curl -L https://raw.githubusercontent.com/The-w0rst/grimmbot/main/bootstrap.sh)
-   ```
-   This checks prerequisites, grabs the repo, installs dependencies and launches the installer.
-2. Provide your Discord tokens and API keys when asked. They will be saved to `config/setup.env`.
-   You can optionally set `ADMIN_USER_ID` in that file to receive DM alerts on
-   critical errors.
-3. The wizard checks dependencies and shows a masked setup summary before saving.
-4. Choose the full squad, an individual bot, or exit without launching. Use Ctrl+C to stop the bots.
 
-### API Key Notice
-Provide Discord tokens for the bots you plan to run. OpenAI, Spotify, and dashboard credentials are optional.
-- **Keep your keys secret.** Never commit them to public repositories.
-- All API usage is governed by each provider's terms of service.
-- Each bot can be given up to three `*_API_KEY_#` values and a `*_GPT_ENABLED`
-  flag in `config/setup.env`. The keys are rotated automatically to avoid
-  hitting rate limits.
-- The author is not responsible for any API misuse, key theft, account bans, or charges incurred.
+Install Git and Python 3.10+, then use the same setup wizard on Windows,
+Linux or macOS:
+
+```bash
+git clone https://github.com/The-w0rst/grimmbot.git
+cd grimmbot
+python install.py --preview
+python install.py
+```
+
+Use `py -3` on Windows if needed or `python3` on Linux/macOS. The preview
+changes nothing. The wizard creates a local virtual environment when required,
+checks dependencies, guides you through Discord applications and permission
+presets, masks credentials, and waits for review before saving. Choose a
+single persona or full squad; launch explicitly or exit. Use Ctrl+C to stop.
+For a complete walkthrough, see [INSTALL.md](INSTALL.md).
+
+### Local-first experiences
+
+Discord credentials and connectivity are required, but **No AI** is the default
+for new installs. OpenAI and Spotify keys are optional.
+
+- Three independent scripted personalities: Grimm (`!`), Bloom (`*`), Curse (`?`).
+- Opt-in, persistent [character bonds](docs/character_bonds.md), nine relationship branches and 27 scripted social scenes, [collectible gifts and trades](docs/scheduled-gifts.md), and
+  [local server events](docs/local-server-events.md) in Discord.
+- [Neon Goon City campaign](docs/gameplay-README.md): scripted narration,
+  gear, companion favors and trusted-bond bonuses, 15 optional side encounters, loot, private
+  story clues and campaign Hall of Heroes. Use `?cyberhelp` to view commands.
+- Goon (`~`) supervises the full squad and provides private administration;
+  safe layout preview, optional role onboarding, health checks and cleanup.
+
+### API key notice
+
+- Enter Discord tokens only into the matching hidden installer prompts. Never
+  share or commit credentials; rotate any exposed token or key.
+- If enabling AI, one restricted OpenAI project key is recommended. Separate
+  persona keys are supported for existing/advanced configurations; the shared
+  installation-wide limiter still applies. Keys do not bypass rate limits.
+- OpenAI, Spotify and external dashboard integrations are optional; no local
+  feature requires their credentials. See the AI cost and safety section below.
 
 ## What lurks inside
 
@@ -34,15 +56,15 @@ Provide Discord tokens for the bots you plan to run. OpenAI, Spotify, and dashbo
 grimm_bot.py – Grimm the cranky skeleton (! prefix)
 bloom_bot.py – Bloom the bubbly chaos (* prefix)
 curse_bot.py – yours truly (? prefix)
-goon_bot.py – load every cog at once
+goon_bot.py – private administrative hub and personality supervisor (~ prefix)
 cogs/ – trivia, moderation, music and more
-install.py – interactive installer with my charming narration and colorful prompts (via Colorama)
+install.py – interactive setup, read-only preview, repair, doctor and safe update
 ```
 
 The installer installs the `colorama` package automatically so the prompts and
 log output show up in vivid hues on any platform.
 
-Each cog has a `COG_VERSION` for tracking updates. Check the [`docs`](docs) folder for deeper secrets.
+Check the [`docs`](docs) folder for deeper secrets.
 
 #### To Clarify the Cogs Section
 
@@ -88,51 +110,30 @@ python generate_env.py
 ```
 
 ### Dependencies
-All required Python packages live in:
 
-```
-requirements/base.txt
-```
-
-This file is installed when you run:
-
-```
-install.py
-```
-
-If you use the helper:
-
-```
-setup.sh
-```
-
-script instead, it installs:
-
-```
-requirements.txt
-```
-
-which includes the base list plus the packages:
-
-```
-requests
-beautifulsoup4
-```
-
-for the music cog. Install FFmpeg separately if you want to play music—see
-[`docs/music_setup.md`](docs/music_setup.md) for instructions. Developers can
-pull in optional linting and test tools with:
-
-```
-requirements/extra-dev.txt
-```
+Runtime dependencies are listed in `requirements/base.txt` (including the
+Discord voice extra). `install.py` checks and installs them in the local
+virtual environment when required. `setup.sh` and `configure.py` use the same
+masked setup wizard; `configure.py` saves without launching. FFmpeg/FFprobe
+are optional for authorized local audio playback; see
+[voice setup](docs/music_setup.md). Developers can install the test/lint
+extras from `requirements/extra-dev.txt`.
 
 ## Updating
-Pull the latest changes and reinstall dependencies at any time:
+
+Stop the bots first and privately back up local state. Run from the clean Git
+checkout with the same virtual environment Python used for installation:
 
 ```bash
-./update.sh
+python install.py --update
 ```
+
+On Windows use `.venv\Scripts\python.exe install.py --update` if needed; on
+Linux/macOS use `.venv/bin/python install.py --update` or `bash update.sh`.
+The updater only fast-forwards a clean checkout and repairs dependencies. A
+dirty or divergent checkout is refused. It never reconfigures credentials,
+changes Discord permissions, runs cleanup, resets progress or restarts the
+bots. Start them explicitly and review an optional setup preview after updating.
 
 ## Running the bots
 Once configured, pick a personality:
@@ -158,12 +159,13 @@ Use each bot's prefix followed by `help` for a quick rundown:
 ?help      # Curse
 !helpall   # or *helpall or ?helpall to hear from everyone at once
 !health    # or *health or ?health to view bot health
-!status    # check health of all bots
+!status    # check Grimm's own connection status
+~health    # squad health; private Bot Logs
 ```
 
-The [current command reference](command.txt) is generated from all four offline startup catalogs. In Discord, `!help-admin`, `*help-admin`, `?help-admin` and `~help-admin` list restricted commands with their required access; Goon uses private Bot Logs, including `~help` and `~permissions`.
+The [current command reference](command.txt) is generated from all four offline startup catalogs using `python tools/generate_command_reference.py`; CI verifies it against the actual registrations. In Discord, `!help-admin`, `*help-admin`, `?help-admin` and `~help-admin` list restricted commands with their required access; Goon uses private Bot Logs, including `~help` and `~permissions`.
 
-The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybercheat` for a no-ID owner-only testing menu (the legacy ID-targeted `?cybertest` remains available), then explicitly enable one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign, or [finish a boss](docs/campaign_boss_finish.md) with twenty randomized comedic defeats and normal victory rewards. Public invocations do not execute; the cheat marker and audit remain private. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls. The [pinned welcome](docs/campaign-welcome.md) and [Neon Hall of Heroes](docs/campaign_hall.md) keep play easy to start and preserve the public chronicle and finale rankings.
+The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybercheat` for a no-ID owner-only testing menu (the legacy ID-targeted `?cybertest` remains available), then explicitly enable private CHEAT MODE and one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign, or [finish a boss](docs/campaign_boss_finish.md) with twenty randomized comedic defeats and normal victory rewards. Public invocations do not execute; the cheat marker and audit remain private. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls. The [pinned welcome](docs/campaign-welcome.md) and [Neon Hall of Heroes](docs/campaign_hall.md) keep play easy to start and preserve the public chronicle and finale rankings.
 
 For details on the modules, see [`docs/cogs_overview.md`](docs/cogs_overview.md).
 
@@ -241,6 +243,10 @@ in private Bot Logs (or bootstrap setup when it does not yet exist).
   proposed only when complete roster verification proves no existing readable
   human loses view. Unsafe changes are blocked; private Staff/Royalty access
   is never widened by the gate. Existing mode does not rename the server.
+  The preview also shows default topics on newly created or existing blank text
+  channels and any needed Gooning age restriction (18+); existing customized
+  topics are preserved. Voice-channel purposes appear in related text topics;
+  Bot Logs has no default topic.
   The preview includes safe, manageable Goons/Goonets position corrections and
   supported @everyone baseline normalization if needed; no unreviewed changes.
 - `~setupserver preview managed Goon Squad` previews the full managed layout,
@@ -353,19 +359,18 @@ cannot carry privileged permissions.
 
 ### First-run reliability and personality maintenance
 
-The recommended install mode uses one shared OpenAI project key (or no AI at
-all) under the shared limiter. GPT-4o mini is the default chat model; configure
+New installs default to No AI. When enabling AI, the recommended credential
+mode uses one shared OpenAI project key under the shared limiter. GPT-4o mini is the default chat model; configure
 AI_MODEL and optional persona model overrides only if your project has access.
 A read-only token and intent check is optional
 before launch; `python install.py --doctor --online` repeats it later.
 Use `--repair` to repair dependencies or `--update` for a safe fast-forward
 update of a clean checkout. The Goon supervisor bounds recovery attempts after
-unexpected child crashes.
+unexpected child crashes. OS-backed per-persona installation locks prevent duplicate launches.
 
 Commands use their persona prefix when the corresponding child is running;
-use `~` to address Goon directly. `~health` shows the supervisor's child status.
-`!squadchat` creates a short, explicit scripted scene shared between the three
-bots, with an expiry and per-server cooldown, not autonomous AI chatter.
+use `~` to address Goon directly. `~health` and `~allhealth` in private Bot Logs show the supervisor's child status, connection readiness, latency, loaded cogs, aggregate errors and resource observations. Missing observations are unavailable, not healthy.
+`!squadchat` in Bot Playground requests one of six curated three-persona scenes, with a 30-second expiry, one-minute server cooldown and ordered delivery after each prior message succeeds. No autonomous AI chatter.
 Edit the text personalities locally with `python personality_editor.py bloom`
 (or grimm/curse). No Discord user can edit those files through chat.
 Voice interactions are deferred; voice playback is only for authorized local media.
@@ -411,9 +416,12 @@ for deletion; `~cleanupserver preview campaign` also previews an archived
 campaign-save reset. `~cleanupserver preview campaign-only` limits cleanup and save reset to the completed campaign channel. Only the server owner may apply the exact five-minute
 token using `~cleanupserver apply <code>`. Chat deletions are permanent;
 campaign saves selected for reset are archived privately. Active onboarding
-and reaction-role signup posts, Bot Logs, Neon Hall of Heroes and other protected messages are
-excluded; roles, members, channels and shared collectibles remain. This is
-never automatic. See [cleanup safeguards](docs/admin_commands.md).
+and reaction-role signup posts, pinned posts, Bot Logs, Neon Hall of Heroes
+and other protected messages are excluded; roles, members, channels and shared
+collectibles remain. Fresh history pages recheck the approved IDs, and a single
+live progress message shows counts before a separate final report. Failed,
+incomplete or stale cleanup cannot reset campaign saves. This is never
+automatic. See [cleanup safeguards](docs/admin_commands.md).
 
 ### Optional sticker, emoji and visual branding setup
 
@@ -465,8 +473,7 @@ when it does not send messages there; Discord administrators bypass channel
 overrides.
 
 The public personas share a deterministic 15% random-chatter roll per eligible
-human message; at most one persona wins that spontaneous-reply roll. Keyword
-responses and welcome messages are separate. Goon never participates.
+human message; at most one persona wins that roll. Passive keyword/cursed and random chatter share a durable two-minute per-server cooldown across the three personas. Explicit commands and welcome messages are separate. Goon never participates.
 
 Server setup also creates a non-mentionable gold **Neon Champion** role with
 zero permissions. Actual final-boss contributors can earn it in the offline

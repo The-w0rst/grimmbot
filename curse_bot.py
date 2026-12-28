@@ -25,9 +25,13 @@ from src.command_help import send_catalog, send_all, publish_basic_catalog
 from src.custom_emoji import character_line, send_character
 from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
 from src.persona_responses import ResponsePool
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
+from src.command_routing import (
+    COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed,
+    random_chatter_owner, handle_work_safe_chatter, claim_passive,
+)
 from src.gift_schedule import GiftSchedule, gift_badge, gift_preview, run_daily_curses, run_gifts
-from src import personality, squad_events
+from src import personality, squad_events, health as runtime_health
+from src.runtime_lock import RuntimeLock
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
@@ -580,7 +584,7 @@ async def on_message(message):
     daily = daily_curse_schedule.get(message.guild.id)
     manual = nickname_effects.ledger.get(message.guild.id, message.author.id, persona="curse")
     if ((daily and daily[0] == message.author.id) or manual) and not curse_protected(message.author):
-        if random.random() < 0.2:
+        if random.random() < 0.2 and await claim_passive(message):
             await message.channel.send(
                 embed=embed_msg(
                     character_line(message.guild, "curse", f"{message.author.display_name}, {random.choice(curse_responses)}")
@@ -590,9 +594,11 @@ async def on_message(message):
 
     for trigger, responses in curse_keywords.items():
         if trigger in lowered:
+            if not await claim_passive(message):
+                return
             await message.channel.send(embed=embed_msg(character_line(message.guild, "curse", random.choice(responses))))
             return
-    if random_chatter_owner(message.id) == "curse":
+    if random_chatter_owner(message.id) == "curse" and await claim_passive(message):
         await message.channel.send(character_line(message.guild, "curse", "The sushi tax is due."))
 
     await bot.process_commands(message)
@@ -842,6 +848,7 @@ async def nap(ctx):
 
 
 async def setup_hook():
+    runtime_health.start_monitor(bot, "curse")
     await load_persona_cogs(bot, "curse")
     publish_basic_catalog(bot, "curse")
     cog = bot.get_cog("CurseCog")
@@ -854,7 +861,8 @@ async def setup_hook():
 
 check_required()
 bot.setup_hook = setup_hook
-try:
-    bot.run(DISCORD_TOKEN)
-finally:
-    log_message("Curse shutting down")
+with RuntimeLock("curse"):
+    try:
+        bot.run(DISCORD_TOKEN)
+    finally:
+        log_message("Curse shutting down")

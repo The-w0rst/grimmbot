@@ -52,3 +52,16 @@ restart or uncertain delivery cannot create repeated announcements. If an
 announcement fails, there is no retry spam; the event is still visible through
 `!event` in the safe playground, if the channel remains eligible. A long
 outage produces one fresh eligible event, never a backlog of missed posts.
+
+## Expanded challenge rotation
+
+The event library now includes 21 original work-safe scenes with a rotating
+Grimm, Bloom and Curse theme: crypt trials, omens and patrols; Bloom's bazaar,
+picnic, karaoke, lost companion and festival; Curse's cat-burglar mystery,
+sushi tribute, glitch portal and fictional world boss; and squad feuds and
+heists. They remain optional standalone activities in Bot Playground, separate
+from Neon Goon City combat, credits and inventory. After the first six events,
+the selection is shuffled within each persona's pool without repetition within
+a cycle. The live challenge identity is saved so upgrades or restarts do not
+change a posted challenge or its answers. The preview and next actual event
+use the same selection.

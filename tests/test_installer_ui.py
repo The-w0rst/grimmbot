@@ -55,3 +55,86 @@ def test_launch_only_shows_configured_personas(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt: "1")
     install.choose_bot({"GRIMM_DISCORD_TOKEN": "fake"})
     assert call.call_args.args[0][-1] == "grimm_bot.py"
+
+
+def test_new_install_defaults_to_no_ai_without_requesting_an_api_key(monkeypatch, tmp_path, capsys):
+    config = tmp_path / "setup.env"
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    defaults = []
+
+    def choose(prompt, choices, default):
+        defaults.append((prompt, default))
+        return default
+
+    monkeypatch.setattr(install, "prompt_choice", choose)
+    monkeypatch.setattr(install, "ask_yes", lambda prompt, default=True: prompt == "Save this configuration?")
+    requested = []
+
+    def value(label, default="", required=False, secret=False, numeric=False):
+        requested.append(label)
+        return "test-discord-only-token" if required and secret else default
+
+    monkeypatch.setattr(install, "ask_value", value)
+    monkeypatch.setattr(install, "run_discord_checks", MagicMock(side_effect=AssertionError("no online checks")))
+    data = install.configure_env({"CURSE_DISCORD_TOKEN"}, "Curse only", "basic")
+    assert ("AI key mode", "0") in defaults
+    assert data["AI_KEY_MODE"] == "off"
+    for persona in ("GRIMM", "BLOOM", "CURSE"):
+        assert data[f"{persona}_GPT_ENABLED"] == "false"
+    assert all("OpenAI" not in label for label in requested)
+    assert "test-discord-only-token" not in capsys.readouterr().out
+
+
+def test_reconfiguration_keeps_existing_shared_key_and_disabled_switch(monkeypatch, tmp_path, capsys):
+    config = tmp_path / "setup.env"
+    config.write_text("AI_KEY_MODE=shared\nOPENAI_API_KEY=private-test-key\n"
+                      "BLOOM_GPT_ENABLED=false\nBLOOM_DISCORD_TOKEN=private-discord-token\n")
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    defaults = []
+
+    def choose(prompt, choices, default):
+        defaults.append((prompt, default))
+        return default
+
+    monkeypatch.setattr(install, "prompt_choice", choose)
+    monkeypatch.setattr(install, "ask_yes", lambda prompt, default=True: (
+        default if prompt.startswith("Enable AI replies") else prompt == "Save this configuration?"
+    ))
+    monkeypatch.setattr(install, "ask_value", lambda label, default="", **kwargs: default)
+    data = install.configure_env({"BLOOM_DISCORD_TOKEN"}, "Bloom only", "basic")
+    assert ("AI key mode", "1") in defaults
+    assert data["AI_KEY_MODE"] == "shared" and data["OPENAI_API_KEY"] == "private-test-key"
+    assert data["BLOOM_GPT_ENABLED"] == "false"
+    text = capsys.readouterr().out
+    assert "private-test-key" not in text and "private-discord-token" not in text
+
+
+def test_legacy_shared_config_defaults_to_legacy_without_erasing_keys(monkeypatch, tmp_path):
+    config = tmp_path / "setup.env"
+    config.write_text("OPENAI_API_KEY=legacy-test-key\nGRIMM_DISCORD_TOKEN=legacy-discord-token\n")
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    choices = []
+
+    def choose(prompt, options, default):
+        choices.append(default)
+        return default
+
+    monkeypatch.setattr(install, "prompt_choice", choose)
+    monkeypatch.setattr(install, "ask_yes", lambda prompt, default=True: (
+        default if prompt.startswith("Enable AI replies") else prompt == "Save this configuration?"
+    ))
+    monkeypatch.setattr(install, "ask_value", lambda label, default="", **kwargs: default)
+    data = install.configure_env({"GRIMM_DISCORD_TOKEN"}, "Grimm only", "basic")
+    assert choices == ["2"]
+    assert data["AI_KEY_MODE"] == "legacy" and data["OPENAI_API_KEY"] == "legacy-test-key"
+    assert data["GRIMM_GPT_ENABLED"] == "true"
+
+
+def test_local_feature_panel_respects_profile(capsys):
+    install.local_features_guidance({"GRIMM_DISCORD_TOKEN"})
+    text = capsys.readouterr().out
+    assert "PLAY WITHOUT AN AI KEY" in text and "!bond" in text
+    assert "?cybercheat" not in text and "~health" not in text
+    install.local_features_guidance({"CURSE_DISCORD_TOKEN"})
+    text = capsys.readouterr().out
+    assert "?cybercheat" in text and "~health" not in text

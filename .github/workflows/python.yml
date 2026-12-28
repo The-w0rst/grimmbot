@@ -15,5 +15,7 @@ jobs:
           python -m pip install -r requirements/base.txt -r requirements/extra-dev.txt
       - name: Lint
         run: flake8
+      - name: Verify offline command reference
+        run: python tools/generate_command_reference.py --check
       - name: Test
         run: pytest

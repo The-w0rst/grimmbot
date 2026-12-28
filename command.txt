@@ -1,10 +1,16 @@
 # GrimmBot command reference
 
-Generated from the actual four offline bot startup command catalogs. The live bot help menus are authoritative when installed cogs or configuration differ.
+Generated from the actual four offline bot startup command catalogs. The live bot help menus are
+authoritative when installed cogs or configuration differ.
 
-Prefixes: Grimm `!`, Bloom `*`, Curse `?`, Goon `~`. Goon commands belong in private Bot Logs; gameplay commands belong in #neon-goon-city except explicitly DM-only owner controls. Angle brackets mark required arguments and square brackets optional arguments. Help lists restrictions; Discord hierarchy, channel access, bot permissions and applicable integrations still apply.
+Prefixes: Grimm `!`, Bloom `*`, Curse `?`, Goon `~`. Goon commands belong in private Bot Logs; gameplay
+commands belong in #neon-goon-city except explicitly DM-only controls. Angle brackets mark required
+arguments and square brackets optional arguments. Help lists restrictions; Discord hierarchy, channel
+access, bot permissions and applicable integrations still apply.
 
-Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including owner test-control syntax: docs/gameplay-README.md and docs/cyberpunk_adventure.md. Moderation and destructive cleanup: docs/admin_commands.md.
+Detailed setup: INSTALL.md and docs/onboarding_picker.md. Social relationships: docs/character_bonds.md.
+Gameplay: docs/gameplay-README.md and docs/cyberpunk_adventure.md. Moderation and irreversible cleanup:
+docs/admin_commands.md.
 
 ## Grimm
 
@@ -22,11 +28,16 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 - `!bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
 - `!bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `!bond badges`
+- `!bond branch [path]` - Choose a preferred story branch at 15 affinity, or use clear to unset it. Cooldown: 1 use per 3s.
 - `!bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `!bond keepsakes` - List the caller's unique cosmetic scene trophies and branch achievements. Cooldown: 1 use per 3s.
 - `!bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
 - `!bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `!bond scene [scene_id] [choice]` - Browse short offline social scenes or choose A/B; no campaign or real-world effect. Cooldown: 1 use per 3s.; aliases: `!bond activity [scene_id] [choice]`
+- `!bond squad` - Show the caller's three character affinities and optional Squad Family badge. Cooldown: 1 use per 3s.
 - `!bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
 - `!bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `!bond tree` - View three relationship paths, earned branch badges and scene unlocks. Cooldown: 1 use per 3s.
 
 #### Collection
 
@@ -102,7 +113,7 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 #### Squad Scene
 
-- `!squadchat` - Queue one safe, scripted three-persona conversation, then stop. Cooldown: 1 use per 60s.
+- `!squadchat` - Queue one safe, scripted three-persona conversation in Bot Playground. Cooldown: 1 use per 60s.
 
 #### Trivia
 
@@ -187,11 +198,16 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 - `*bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
 - `*bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `*bond badges`
+- `*bond branch [path]` - Choose a preferred story branch at 15 affinity, or use clear to unset it. Cooldown: 1 use per 3s.
 - `*bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `*bond keepsakes` - List the caller's unique cosmetic scene trophies and branch achievements. Cooldown: 1 use per 3s.
 - `*bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
 - `*bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `*bond scene [scene_id] [choice]` - Browse short offline social scenes or choose A/B; no campaign or real-world effect. Cooldown: 1 use per 3s.; aliases: `*bond activity [scene_id] [choice]`
+- `*bond squad` - Show the caller's three character affinities and optional Squad Family badge. Cooldown: 1 use per 3s.
 - `*bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
 - `*bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `*bond tree` - View three relationship paths, earned branch badges and scene unlocks. Cooldown: 1 use per 3s.
 
 #### Collection
 
@@ -280,11 +296,16 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 - `?bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
 - `?bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `?bond badges`
+- `?bond branch [path]` - Choose a preferred story branch at 15 affinity, or use clear to unset it. Cooldown: 1 use per 3s.
 - `?bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `?bond keepsakes` - List the caller's unique cosmetic scene trophies and branch achievements. Cooldown: 1 use per 3s.
 - `?bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
 - `?bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `?bond scene [scene_id] [choice]` - Browse short offline social scenes or choose A/B; no campaign or real-world effect. Cooldown: 1 use per 3s.; aliases: `?bond activity [scene_id] [choice]`
+- `?bond squad` - Show the caller's three character affinities and optional Squad Family badge. Cooldown: 1 use per 3s.
 - `?bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
 - `?bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `?bond tree` - View three relationship paths, earned branch badges and scene unlocks. Cooldown: 1 use per 3s.
 
 #### Collection
 
@@ -318,9 +339,9 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 - `?cyberaccept <token>` - Run cyberaccept. In #neon-goon-city.
 - `?cyberact <skill> <action>` - Take a campaign action. In #neon-goon-city.
-- `?cyberbuy <item>` - Spend credits on gear or a medkit outside combat. In #neon-goon-city.
+- `?cyberbuy <item> [mode]` - Spend credits outside combat; optional bonded healing-item discount uses Bloom's party favor. In #neon-goon-city.
 - `?cybercancel <token>` - Run cybercancel. In #neon-goon-city.
-- `?cybercatalog [chapter]` - Browse the 30 campaign-only member collectibles and their real unlock conditions. In #neon-goon-city.
+- `?cybercatalog [chapter]` - Browse 30 main-chapter collectibles and four optional side-event souvenirs. In #neon-goon-city.
 - `?cyberchampion [mode=status]` - Check the cosmetic title or configure it as server owner. In #neon-goon-city.
 - `?cybercharge [item=pulse_shield]` - Recharge owned powered armor outside combat. In #neon-goon-city.
 - `?cyberchat <prompt>` - Talk to the dungeon master. In #neon-goon-city.
@@ -328,8 +349,9 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 - `?cybercreate <char_class> [background]` - Create and join with a character. In #neon-goon-city.; aliases: `?cyberjoin <char_class> [background]`
 - `?cyberdecline <token>` - Run cyberdecline. In #neon-goon-city.
 - `?cyberequip <item>` - Equip an owned item outside combat. In #neon-goon-city.
+- `?cyberevent [operation=status] [value]` - Optional offline side encounters: catalog, start random/grimm/bloom/curse/squad, choose or decline. Cooldown: 1 use per 3s. In #neon-goon-city.
 - `?cyberexplore` - Explore an encounter. In #neon-goon-city.
-- `?cyberfavor [companion]` - Request or inspect a once-per-party, per-chapter companion favor. In #neon-goon-city.
+- `?cyberfavor [companion] [mode]` - Request or inspect a once-per-party, per-chapter companion favor. In #neon-goon-city.
 - `?cyberfight [mode=standard]` - Take one turn using a fictional attack style; standard retains the original rules. In #neon-goon-city.
 - `?cybergear <role> [page=1]` - View class gear and legendary implant catalog. In #neon-goon-city.
 - `?cyberheal [item=medkit]` - Use a purchased repair patch, medkit or trauma kit. In #neon-goon-city.
@@ -490,14 +512,23 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 - `~setupserver grimmstaff [action=preview] [token]` - Owner-only explicit opt-in; normal setup never grants Staff.; requires: administrator, server administrator
 - `~setupserver preview [mode=existing] [name]` - Preview server changes.; requires: administrator, server administrator
 
-## Owner campaign test commands
+## Owner campaign cheat commands
 
-DM Curse `?cybercheat` for private owner-only help. Select a campaign from the numbered list if more than one is active. Use `?cybercheat enable CONFIRM`, `?cybercheat restore`, `?cybercheat next <easy|medium|hard|normal>`, `?cybercheat gear <item_key>`, `?cybercheat credits <1–1000>`, or `?cybercheat xp <1–300>`. The legacy ID-targeted `?cybertest` remains supported. Public invocations do not execute or announce anything. The test marker and audit are private; actual gameplay stats and rewards remain visible.
+DM Curse `?cybercheat` for private owner-only help. Select a campaign from the numbered list if more than
+one is active. Use `?cybercheat enable CONFIRM`, `?cybercheat restore`, `?cybercheat next
+<easy|medium|hard|normal>`, `?cybercheat gear <item_key>`, `?cybercheat credits <1–1000>`, `?cybercheat
+xp <1–300>`, or the menu's boss-finish option. The legacy ID-targeted `?cybertest` remains supported.
+Public invocations do not execute or announce anything. The cheat marker and audit are private; actual
+gameplay stats and rewards remain visible.
 
 ## Private story whispers
 
-`?cyberwhispers on`, `off`, `status` or `request` in the campaign channel. Only opted-in active players may receive one private clue attempt per chapter; closed DMs never expose a clue publicly. See docs/campaign_whispers.md.
+`?cyberwhispers on`, `off`, `status` or `request` in the campaign channel. Only opted-in active players
+may receive one private clue attempt per chapter; closed DMs never expose a clue publicly. See
+docs/campaign_whispers.md.
 
 ## Completed campaigns and private interactions
 
-Use `?cybernew medium medium CONFIRM` after completion (server manager), or owner-only `~cleanupserver preview campaign-only` in Bot Logs for a reviewed clean slate. Neon Hall of Heroes preserves records. DM Curse `?cybersecret` for optional private gameplay interactions; opt-in and item limits apply.
+Use `?cybernew medium medium CONFIRM` after completion (server manager), or owner-only `~cleanupserver
+preview campaign-only` in Bot Logs for a reviewed clean slate. Neon Hall of Heroes preserves records. DM
+Curse `?cybersecret` for optional private gameplay interactions; opt-in and item limits apply.

@@ -102,10 +102,14 @@ def test_squad_scene_is_bounded_and_once_per_guild(tmp_path, monkeypatch):
     monkeypatch.setattr(squad_events, "DB_PATH", tmp_path / "scene.sqlite3")
     assert squad_events.publish(111, 222, now=1000)
     assert not squad_events.publish(111, 222, now=1010)
-    assert squad_events.claim("grimm", now=1000)[:2] == (111, 222)
+    first = squad_events.claim("grimm", now=1000)
+    assert first[:2] == (111, 222)
     assert squad_events.claim("grimm", now=1001) is None
     assert squad_events.claim("bloom", now=1001) is None
-    assert squad_events.claim("bloom", now=1002)[:2] == (111, 222)
+    assert squad_events.claim("bloom", now=1002) is None
+    assert squad_events.finish(first[3], first[0], first[4], True, now=1002)
+    assert squad_events.claim("bloom", now=1003) is None
+    assert squad_events.claim("bloom", now=1004)[:2] == (111, 222)
     assert squad_events.claim("curse", now=1040) is None
     assert squad_events.publish(111, 222, now=1061)
 

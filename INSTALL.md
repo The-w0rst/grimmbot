@@ -31,15 +31,46 @@ does not include Python's venv module, install that module first.
    bot applications at [Discord Developer Portal](https://discord.com/developers/applications).
    Enable Message Content Intent. If your bot uses member events, enable
    Server Members Intent as well. Enter only the Discord tokens required
-   for the selected profile. Turn on optional OpenAI features and Spotify
-   catalog lookup only if you need them.
+   for the selected profile. **No AI** is the default for a new installation:
+   local interactions and campaign play do not require an OpenAI or Spotify key.
+   Existing credential modes are retained as the default on reconfiguration;
+   enable OpenAI or Spotify catalog lookup only if you want those features.
 4. **Review:** Verify the masked configuration and confirm before saving.
    Keys are never printed, and existing settings are retained until save.
 5. **Launch:** Choose Grimm, Bloom, Curse, or the full squad. GoonBot launches
    the three personality processes automatically. Exit to start later.
 
 Use `--configure-only` to save and exit without launching. Use `--no-color`
-for plain terminal output.
+for plain terminal output. The legacy `configure.py` helper now delegates to
+this same masked configuration-only wizard; `setup.sh` opens the same wizard.
+Neither helper bypasses review or automatically launches a bot.
+
+## Local-first play (no paid AI key)
+
+Discord bot tokens, an internet connection to Discord, and appropriate channel
+permissions are still required. Neither OpenAI nor Spotify credentials are
+needed for the following local systems:
+
+- Grimm, Bloom and Curse have scripted personalities, mini-games, collectible
+  gifts/trades and optional character bonds (nine branches, 27 scripted scenes). Each bond is opt-in and scoped to
+  that member, server and character; progress is persistent. Use `!bond`,
+  `*bond` or `?bond` on the corresponding running persona. See
+  [character bonds](docs/character_bonds.md) for relationship options and privacy.
+- Opt-in local server events and explicit `!squadchat` scenes are scripted and
+  rate-limited. See [local server events](docs/local-server-events.md) and
+  [scheduled gifts and collectibles](docs/scheduled-gifts.md).
+- Curse's Neon Goon City campaign runs on local rules and scripted narration,
+  including companion interactions, trusted-bond favors, shop/trading, 15 optional side encounters and combat; `?cyberhelp`
+  lists its commands. Private clues require opt-in. Read the
+  [player handbook](docs/gameplay-README.md) before starting a campaign.
+- `?cybercheat` is a private Curse DM menu for the actual server owner. It is
+  separate from ordinary player commands; private CHEAT MODE markers and audit
+  details are not printed to public channels or Hall of Heroes.
+
+Single-persona installations expose only the chosen bot's commands. Full-squad
+setup additionally supplies shared management in Goon; a basic invite does not
+request channel/role management or voice. No AI key is needed by Goon's local
+health, permission, layout or cleanup controls.
 
 ## Optional server layout and newcomer onboarding
 
@@ -104,6 +135,12 @@ assuming that it is active.
   explicitly opt in to Grimm Staff with `~setupserver grimmstaff preview` and
   its separate confirmed token. Role colors use safe palette defaults while
   preserving already customized colors.
+- The preview lists default text topics and the age-restricted (18+) Gooning
+  channel flag if needed. New text channels receive their topics; blanks on
+  existing channels are filled only after confirmation and fresh verification.
+  Nonblank custom topics are never overwritten. Bot Logs intentionally has no
+  default topic. Discord voice channels do not have permanent topics; their
+  purposes are explained in related text-channel topics.
 - Setup creates the read-only Neon Hall of Heroes directly above Neon Goon City
   with the same approved player readers. Curse restores a pinned campaign
   welcome after setup, a finale, or a confirmed reset. Pinning requires the
@@ -128,7 +165,11 @@ cleanup command. Ordinary setup and upgrades never run it.
 - Only if intended, issue the exact `~cleanupserver apply <code>` within five
   minutes. Message deletion is permanent. Bot Logs, Neon Hall of Heroes, active chooser/signups
   and other protected posts are excluded. Roles, members, channels and shared
-  collectibles are not reset. See [admin commands](docs/admin_commands.md)
+  collectibles are not reset. One updated progress message in Bot Logs shows
+  deleted, skipped, failed and remaining counts, followed by the separate final
+  report. Recent approved messages are checked in fresh history pages of up to
+  100; older messages are individually checked. An incomplete, failed or stale
+  pass never resets campaign saves. See [admin commands](docs/admin_commands.md)
   for exact bounds, protections and archive behavior.
 
 ## Voice and resident DJ
@@ -221,10 +262,12 @@ No voice recordings or transcripts are made.
 
 ### One OpenAI key and preflight checks
 
-Choose **one shared OpenAI project key** in the installer (recommended). It
-can serve Grimm, Bloom, Curse and Goon; the shared budget still applies to all
-requests. Choose separate keys only for a deliberate advanced setup, or turn
-AI off entirely. Discord tokens remain separate for each Discord application.
+Choose **No AI** for local-first play (new-install default). If you want AI,
+choose **one shared OpenAI project key** (recommended for enabled AI). It can
+serve Grimm, Bloom, Curse and Goon; the shared budget still applies to all
+requests. Choose separate keys only for a deliberate advanced setup. Existing
+explicit and legacy credential modes are preserved as the reconfiguration
+default; you may turn AI off without removing previously saved credentials. Discord tokens remain separate for each Discord application.
 The installer can perform an optional read-only verification with Discord
 before saving and launching: it checks that each credential is a bot token,
 matches the supplied public application ID, and that the requested privileged
@@ -236,7 +279,10 @@ Use these maintenance commands from the checkout:
 - `python install.py --doctor --online`: optionally verify tokens and Discord intents.
 - `python install.py --repair`: install/repair dependency versions without launching.
 - `python install.py --update`: fast-forward a clean Git checkout and repair dependencies.
-  This refuses dirty checkouts instead of overwriting changes. Stop the bots
+  `bash update.sh` invokes this same safe updater, preferring the existing `.venv`.
+  This refuses dirty or divergent checkouts instead of overwriting changes.
+  Back up local configuration and databases privately while bots are stopped;
+  these files must never be committed. Stop the bots
   before updating and explicitly restart them afterward. The updater does not
   run Discord setup, change permissions, mass-assign roles, delete messages,
   or reset saves. To opt in to newer layout/access features, use a fresh
@@ -245,14 +291,12 @@ Use these maintenance commands from the checkout:
 A single supervisor manages Grimm, Bloom and Curse, attempts up to three bounded
 backoff restarts when a child exits unexpectedly, and stops retrying if repeated
 failures continue. It never restarts a child that exits successfully.
-Use `~health` for supervisor status.
+OS-backed per-persona locks prevent duplicate launches in the same installation. Use `~health` or `~allhealth` in private Bot Logs for process status, readiness, recent latency, aggregate errors and resource use.
 
 The standalone bots own their own familiar commands (`!`, `*`, and `?`).
 Shared commands such as `!permissions` or `!setupserver` go to Goon.
 Use the `~` prefix to address Goon directly if a command also exists on a persona.
-`!squadchat` requests one short, scripted three-persona scene at most once per
-minute in the same server. No AI calls, user dialogue retention, or autonomous
-bot-to-bot conversation are needed.
+`!squadchat` in Bot Playground requests one of six short, scripted three-persona scenes at most once per minute in the same server. Each turn waits for successful delivery of the previous turn; the scene expires after 30 seconds. Automatic ambient chatter shares a durable two-minute cooldown across the three bots; explicit commands remain responsive. No AI calls, user dialogue retention, or autonomous bot-to-bot conversation are needed.
 
 To edit the personalities without changing code, use
 `python personality_editor.py bloom --show`, or run the editor without

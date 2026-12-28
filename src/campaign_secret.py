@@ -96,7 +96,8 @@ class SecretMenu:
             "?cybersecret sabotage glitch_chip <number|npc> — one -2 accuracy effect.",
             "?cybersecret sabotage flame_patch <number|npc> — one nonlethal 2 HP effect.",
             "?cybersecret sabotage glitch_brick party — one harmless delayed group exchange/detour; unanimous consent in groups.",
-            "NPC actions outside combat use a stealth check on your turn; success weakens the next fictional foe.",
+            "NPC actions use your turn and lock in the current chapter route. "
+            "Use ?cyberchoose <route> first if you want a different route. Success weakens the next fictional foe.",
             *consumable_price_lines("sabotage"),
             "Your private items: " + items_owned,
             "Opted-in eligible party targets:",

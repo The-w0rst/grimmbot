@@ -117,3 +117,8 @@ config/campaign_welcome.sqlite3*
 
 # Private pending public campaign chronicle and finale delivery state.
 config/campaign_hall.sqlite3*
+
+# Private process-instance locks and local aggregate health snapshots
+config/runtime-*.lock
+config/runtime-health-*.local.json
+config/runtime-health-*.local.tmp

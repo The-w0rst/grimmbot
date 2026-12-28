@@ -26,8 +26,12 @@ from src.command_help import send_catalog, send_all, publish_basic_catalog
 from src.custom_emoji import character_line, send_character
 from src.nickname_effects import NicknameEffects, GRIMM_NICKNAMES
 from src.persona_responses import ResponsePool
-from src.command_routing import COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed, random_chatter_owner, handle_work_safe_chatter
-from src import personality, squad_events
+from src.command_routing import (
+    COMMAND_PREFIXES, owner_for, load_persona_cogs, public_chatter_allowed,
+    random_chatter_owner, handle_work_safe_chatter, claim_passive,
+)
+from src import personality, squad_events, health as runtime_health
+from src.runtime_lock import RuntimeLock
 import grimm_utils
 import random
 import socketio
@@ -607,24 +611,28 @@ async def on_message(message):
     # Quick replies based on keyword dictionary
     for trigger, responses in keywords.items():
         if trigger in lowered:
+            if not await claim_passive(message):
+                return
             await message.channel.send(embed=embed_msg(character_line(message.guild, "grimm", random.choice(responses))))
             send_status("active", f"Reacted to {trigger} mention.")
             return
 
     # Additional fun responses about Bloom and Curse
-    if "bloom" in lowered and random.random() < 0.18:
+    if "bloom" in lowered and random.random() < 0.18 and await claim_passive(message):
         await message.channel.send(
             embed=embed_msg(character_line(message.guild, "grimm", "Someone said Bloom? She’s probably off singing again..."))
         )
         send_status("active", "Reacted to Bloom mention.")
-    elif "curse" in lowered and random.random() < 0.18:
+        return
+    elif "curse" in lowered and random.random() < 0.18 and await claim_passive(message):
         await message.channel.send(
             embed=embed_msg(character_line(message.guild, "grimm", "I told you, don’t trust the cat. Ever."))
         )
         send_status("active", "Reacted to Curse mention.")
+        return
 
     # Occasionally chime in with a random quip
-    if random_chatter_owner(message.id) == "grimm":
+    if random_chatter_owner(message.id) == "grimm" and await claim_passive(message):
         await message.channel.send(embed=embed_msg(character_line(message.guild, "grimm", random.choice(grimm_responses))))
 
     await bot.process_commands(message)
@@ -632,6 +640,7 @@ async def on_message(message):
 
 # === RUN THE BOT ===
 async def setup_hook():
+    runtime_health.start_monitor(bot, "grimm")
     await load_persona_cogs(bot, "grimm")
     publish_basic_catalog(bot, "grimm")
     personality.add_lines("grimm", grimm_responses, keywords)
@@ -640,7 +649,8 @@ async def setup_hook():
 
 check_required()
 bot.setup_hook = setup_hook
-try:
-    bot.run(DISCORD_TOKEN)
-finally:
-    log_message("Grimm shutting down")
+with RuntimeLock("grimm"):
+    try:
+        bot.run(DISCORD_TOKEN)
+    finally:
+        log_message("Grimm shutting down")

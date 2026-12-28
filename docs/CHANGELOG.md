@@ -1,6 +1,14 @@
 # Changelog
 
 ## Current development release
+- Expanded the optional no-AI character relationship system into three selectable trees per bot, with scripted social scenes, keepsakes and earned branch titles. Existing affinity and badge milestones remain intact.
+- Added optional Neon Goon City side encounters and explicit relationship-linked upgrades to existing companion favors and ordinary health-item trading; normal campaign access and rewards do not depend on social affinity.
+- Rotating daily Bot Playground events now use an expanded API-free catalog and persist the actual event identity across updates.
+- Initial setup provisions channel topics, preserves existing custom descriptions, restores the Hall and pinned welcome, and previews age-restricted Gooning. Voice room descriptions appear in related text topics.
+- Owner-confirmed cleanup verifies exact approved IDs with batched history reads and an edited progress display, preserving protected records and current saves unless a separately confirmed reset succeeds.
+- Private owner campaign controls use CHEAT MODE wording. Public gameplay and Hall records omit the label.
+- Added a per-persona runtime lock, private aggregate squad health observations, bounded crash recovery, and coordinated ambient pacing.
+- Added an offline command-reference generator and CI drift check to keep help, command registrations, and repository literature aligned.
 - Added persistent campaign and collectible inventories, class gear, tactical initiative, trading, difficulty/length choices, bonded legendary items and Neon Champion.
 - Added owner-only campaign test controls via private Curse DM with explicit target and activation, one-encounter difficulty, gear, HP/shield, XP and credits. Ordinary awards remain functional.
 - Setup provisions 30 temporary character cosmetic roles, Newcomer onboarding and a persistent self-pick menu; Goons/Goonets directly grant ordinary access, with legacy Member retained until a confirmed replacement. Safe previews preserve existing access and automatically apply approved baseline-permission and access-role ordering corrections.

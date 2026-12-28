@@ -19,6 +19,8 @@ def test_private_database_and_audio_paths_are_ignored():
     paths = [f"config/{name}.sqlite3{suffix}" for name in names
              for suffix in ("", "-wal", "-shm", "-journal")]
     paths.extend(["config/setup.env", "config/curse_effects.json",
+                  "config/runtime-goon.lock", "config/runtime-health-goon.local.json",
+                  "config/runtime-health-bloom-123.local.tmp",
                   "localtracks/epic_lyrics/private-qa-example.txt",
                   "localtracks/dj/private-qa-example.wav"])
     result = subprocess.run(["git", "check-ignore", "--no-index", *paths],

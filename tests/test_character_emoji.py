@@ -128,6 +128,7 @@ async def test_work_safe_chatter_keeps_single_reply_and_uses_emoji(monkeypatch):
     chan = NS(name="non-gooning", send=AsyncMock())
     msg = NS(channel=chan, id=1, guild=NS(emojis=[Emoji("curse_sushi")]))
     monkeypatch.setattr(routing, "random_chatter_owner", lambda _: "curse")
+    monkeypatch.setattr(routing, "claim_passive", AsyncMock(return_value=True))
     assert await handle_work_safe_chatter(msg, "bloom")
     assert await handle_work_safe_chatter(msg, "grimm")
     assert await handle_work_safe_chatter(msg, "curse")

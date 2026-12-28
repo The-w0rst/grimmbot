@@ -23,7 +23,7 @@ The example uses a Netrunner's strongest skill, Tech, and the broker route's +2 
 
 After actions, Curse shows a short list of relevant, copyable next commands. In combat, the footer lists attack styles, tactics, and healing only when applicable; out of combat it offers route, exploration, skill, and inventory actions. The actual rules still validate every turn.
 
-Bloom runs the campaign's Neon Bazaar; visit with `?cybershop` and purchase with `?cyberbuy <item>`. Curse still processes transactions rules-authoritatively; Bloom never changes prices or rewards through dialogue.
+Bloom runs the campaign's Neon Bazaar; visit with `?cybershop` and purchase with `?cyberbuy <item>`. Curse still processes transactions rules-authoritatively; Bloom never changes prices or rewards through dialogue. An explicit trusted relationship favor can offer a small, limited discount; see below.
 
 The read-only **Neon Hall of Heroes** channel archives public game milestones and the final ranking by actual player XP, chapter contributions, level, and credits. The owner can preview a campaign-only clean slate in private Bot Logs after completion; the Hall is preserved. See [Hall of Heroes](campaign_hall.md) and [campaign welcome](campaign-welcome.md).
 
@@ -47,11 +47,12 @@ Square brackets mean optional; angle brackets mean required. Do not type the bra
 | `?cyberheal [item]` | Use a medkit (default), repair patch or trauma kit. Uses turn in combat. | `?cyberheal trauma_kit` |
 | `?cyberuse <item>` | Use a harmless novelty item outside combat. | `?cyberuse rubber_duck` |
 | `?cyberrest` | Party safehouse recovery once per chapter, outside combat. | `?cyberrest` |
-| `?cyberfavor [companion]` | Show availability or request limited self-only aid from Curse, Bloom or Grimm. | `?cyberfavor bloom` |
+| `?cyberfavor [companion] [bonded]` | Show availability or request limited self-only aid; bonded is optional at 35 affinity. | `?cyberfavor bloom bonded` |
+| `?cyberevent [operation] [value]` | Optional API-free side encounter: catalog, start, choose or decline. | `?cyberevent start random` |
 | `?cybervillains` | Lists recurring rivals and battle history. | `?cybervillains` |
 | `?cyberinventory` | Your usable item keys, medkits, credits, equipped slots, charges. | `?cyberinventory` |
 | `?cybershop` | Visit Bloom's Neon Bazaar: universal equipment, health and novelty supplies. | `?cybershop` |
-| `?cyberbuy <item>` | Spend earned campaign credits on universal gear or medkit, outside combat. | `?cyberbuy medkit` |
+| `?cyberbuy <item> [bonded]` | Buy ordinary stock outside combat; eligible bonded health discount consumes Bloom’s chapter favor. | `?cyberbuy medkit` |
 | `?cybergear <class> [page]` | Catalog of earned class-specific gear; page 1 or 2. | `?cybergear solo 2` |
 | `?cyberequip <item>` | Equip an owned eligible item outside combat. | `?cyberequip pulse_shield` |
 | `?cyberunequip <slot>` | Remove weapon, armor, tool or cyberware; keep ownership. | `?cyberunequip armor` |
@@ -183,7 +184,7 @@ Use **?cyberbuy medkit** or **?cyberbuy <item>** to spend saved credits,
 lists the exact item keys and currently equipped gear. Weapons improve
 damage/accuracy, armor reduces incoming damage (minimum 1), and tools
 improve skill checks. Gear is unique and does not stack; medkits cap at five.
-All gear, credits, choices, rival history and campaign state survive restarts.
+All gear, credits, choices, rival history and campaign state survive restarts. Before each chapter transition, the store atomically saves a private bounded previous-state checkpoint (up to five per live campaign). The confirmed reset/rollover preserves the full archive; no automatic restore or public backup-content command is provided.
 
 ### Optional companion favors
 
@@ -206,15 +207,57 @@ does not complete an objective, earn XP, advance turns, or award collectible
 souvenirs. The mechanic changes saved state only when a player explicitly
 requests the favor; ordinary character dialogue never applies it.
 
+### Discord relationships and trusted campaign favors
+
+Outside the campaign, the three characters have API-free relationship
+trees and optional local social scenes. In Bot Playground use
+`!bond` (Grimm), `*bond` (Bloom), or `?bond` (Curse) to see the live menus.
+Opt in separately with the corresponding `bond join`. These relationships
+are server-specific and separate from campaign XP. See [character bonds](character_bonds.md).
+
+At 35 or more affinity with the relevant character, request an explicit
+bonded favor instead of the ordinary version:
+
+- `?cyberfavor grimm bonded` raises the next reducible ward from 2 to 3.
+- `?cyberfavor bloom bonded` heals up to 5 HP rather than 4, still free.
+- `?cyberfavor curse bonded` costs 4 rather than 5 campaign credits; the
+  normal healing limits still apply.
+- `?cyberbuy repair_patch bonded` uses Bloom's same party favor to save
+  one credit on an eligible ordinary healing supply.
+
+These share the same once-per-companion, per-party, per-chapter limits;
+the discount and Bloom healing are alternatives, not additional charges.
+Normal prices and favors remain available without any Discord bond.
+Opt-in/opt-out never deletes already-earned campaign equipment or progress.
+
+### Optional side encounters
+
+`?cyberevent catalog` lists all 15 scripted encounters and hosts. While
+outside combat, try `?cyberevent start random` or choose `grimm`, `bloom`,
+`curse` or `squad`. Curse prints the current offer's choices and token;
+use exactly the displayed `?cyberevent choose <code> A/B/C` or
+`?cyberevent decline <code>`. There is one offer per party per chapter.
+The squad-hosted scenes allow each eligible party character a personal
+choice, and never force anyone to participate. The local skill check may
+reward a small number of credits, a consumable, healing or a cosmetic
+souvenir. Failure costs no rewards or supplies. No route selection,
+main-quest progress or active combat turn is consumed.
+
+The 15 encounters vary by personality: Grimm's trials, omens and survival
+drills; Bloom's bazaar, picnic, karaoke and rescue; Curse's sushi challenge,
+cat burglar, glitch portal and suspicious deal; plus squad feuds, heists
+and a training world boss. The 30 main chapter collectible catalog is
+unchanged; four additional successful side-encounter souvenirs are cosmetic: Cyber-Moth Rescue Charm, Glitched Portal Token, Midnight Practice Relic and Wandering Hologram Trophy.
+
 ### 30 campaign-only collectibles
 
-The shared member collectible inventory contains 30 distinct Neon Goon City
+The shared member collectible inventory contains 30 distinct main-chapter Neon Goon City
 items (source `cyber`): four chapter souvenirs plus two boss trophies in
 each of the five chapters. They are fictional keepsakes, not usable gear,
 and do not change character stats or credits. The seventeen shop equipment items
 remain separate in **?cyberinventory**.
 
-**?cybercatalog [chapter number]** lists names, rarities and unlocks. Each
+**?cybercatalog [chapter number]** lists names, rarities and unlocks; without a chapter it includes the four optional side-encounter souvenirs.  Each
 reward is awarded at most once per eligible member in a saved campaign:
 
 - **Scout (common):** personally use `?cyberexplore` while conscious and outside

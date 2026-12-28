@@ -135,3 +135,43 @@ async def test_minimal_permissions_report_fits_discord_messages():
     assert all(len(page) <= 1900 for page in pages)
     assert "Spotify links work without keys" in "\n".join(pages)
     assert "Cleanup is never automatic" in "\n".join(pages)
+
+
+def test_update_refuses_dirty_checkout_and_nonfastforward(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["install.py", "--update", "--no-color"])
+    monkeypatch.setattr(install.os, "chdir", Mock())
+    status = Mock(return_value=" M README.md\n")
+    pull = Mock(side_effect=subprocess.CalledProcessError(1, ["git", "pull", "--ff-only"]))
+    repair = Mock(side_effect=AssertionError("failed update must not repair"))
+    monkeypatch.setattr(install.subprocess, "check_output", status)
+    monkeypatch.setattr(install.subprocess, "check_call", pull)
+    monkeypatch.setattr(install, "install_requirements", repair)
+    assert install.main() == 1
+    pull.assert_not_called()
+    assert "Update refused: uncommitted files exist" in capsys.readouterr().out
+
+    status.return_value = ""
+    assert install.main() == 1
+    pull.assert_called_once_with(["git", "pull", "--ff-only"])
+    repair.assert_not_called()
+    assert "Git could not fast-forward" in capsys.readouterr().out
+
+
+def test_local_first_preview_matches_latest_setup_and_cleanup(tmp_path):
+    result = subprocess.run(
+        [sys.executable, "-S", str(Path(install.__file__).resolve()), "--preview", "--no-color"],
+        cwd=tmp_path, text=True, capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    for expected in (
+        "No AI is the fresh-install default", "AI key mode: off", "PLAY WITHOUT AN AI KEY",
+        "!bond for Grimm", "*bond for Bloom", "?bond for Curse", "?cyberhelp", "?cybercheat",
+        "CHEAT MODE remains private", "opt-in", "Neon Hall of Heroes above the campaign",
+        "preserve existing custom colors", "~setupserver grimmstaff preview", "text channel topics",
+        "existing custom topics are preserved", "Discord has no permanent voice topics",
+        "age-restricted (18+)", "Bot Logs receives no default topic", "One live progress message",
+        "deleted, skipped, failed and remaining counts", "fresh pages of up to 100",
+        "Incomplete or stale cleanup leaves campaign saves unchanged",
+    ):
+        assert expected in result.stdout, expected
+    assert not list(tmp_path.iterdir())

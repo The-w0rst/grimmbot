@@ -1,6 +1,7 @@
 """Compact, copyable optional actions from the committed campaign state."""
 from src.campaign import CLASSES, MAX_PARTY, active, ready, quest
 from src.campaign_consumables import available_healing
+from src.campaign_side_events import current_event
 from src.campaign_progression import GEAR, ROUTES, charge_remaining, gear_allowed, selected_route
 
 
@@ -40,6 +41,10 @@ def next_actions(state, viewer_id):
         if state["chapter"] not in state.get("route_locks", []) and not selected_route(state):
             commands.extend(f"`?cyberchoose {key}`" for key in ROUTES[state["chapter"]])
         commands.append("`?cyberexplore`")
+        row = current_event(state)
+        if row is None or (row["result"] == "pending" and viewer in row.get("participants", [row["actor"]])
+                           and viewer not in row.get("responses", {})):
+            commands.append("`?cyberevent`")
         # One example using the class's strongest base skill; other skills stay available.
         skill = max(CLASSES[player["class"].casefold()], key=CLASSES[player["class"].casefold()].get)
         commands.extend((f"`?cyberact {skill} {chapter[2].rstrip('.')}`", "`?cyberfight`"))

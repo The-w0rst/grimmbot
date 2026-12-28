@@ -8,6 +8,8 @@ from pathlib import Path
 import sqlite3
 import time
 
+from src.character_social import SCENES, branch_progress, get_branch, get_scene, persona_title
+
 STATE_PATH = Path(__file__).resolve().parents[1] / "config" / "character_bonds.sqlite3"
 PERSONAS = ("grimm", "bloom", "curse")
 CATEGORIES = ("banter", "care", "play", "conversation")
@@ -15,6 +17,8 @@ MAX_AFFINITY = 100
 DAILY_LIMIT = 6
 CREDIT_COOLDOWN = 5 * 60
 TALK_COOLDOWN = 60
+BRANCH_UNLOCK = 15
+SQUAD_FAMILY_AFFINITY = 70
 
 # Only these direct, harmless personality commands earn credit. No messages,
 # moderation, custom triggers, gifts, nicknames, campaign, or AI commands.
@@ -61,6 +65,21 @@ class BondProfile:
     day_count: int
     last_credit: float | None
     last_talk: float | None
+    persona: str = ""
+    branch: str | None = None
+    completed_scenes: tuple[str, ...] = ()
+
+    @property
+    def character_title(self):
+        return persona_title(self.persona, self.affinity) if self.persona else self.tier
+
+    @property
+    def branch_badges(self):
+        return branch_progress(self.persona, self.affinity, self.completed_scenes) if self.persona else {}
+
+    @property
+    def keepsakes(self):
+        return tuple(scene.keepsake for scene in SCENES.get(self.persona, ()) if scene.slug in self.completed_scenes)
 
     @property
     def tier(self):
@@ -78,6 +97,9 @@ class BondProfile:
             badges.append("Well-rounded")
         if self.counters["conversation"] >= 5:
             badges.append("Conversation regular")
+        badges.extend(badge for names in self.branch_badges.values() for badge in names)
+        if self.affinity == MAX_AFFINITY and self.persona:
+            badges.append(self.character_title)
         return tuple(badges)
 
 
@@ -89,12 +111,24 @@ class TalkResult:
     wait_seconds: int = 0
 
 
+@dataclass(frozen=True)
+class SceneResult:
+    status: str
+    profile: BondProfile | None
+    credited: bool = False
+    new_keepsake: bool = False
+    wait_seconds: int = 0
+
+
 class CharacterBonds:
     """A row exists only after a member explicitly joins this guild/persona."""
 
     def __init__(self, path=None):
         self.path = Path(path) if path is not None else STATE_PATH
         with self._db() as db:
+            # Concurrent persona processes may initialize the same legacy store.
+            # Serialize schema inspection and the additive migration.
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS character_bonds (
                     guild_id TEXT NOT NULL,
@@ -109,9 +143,16 @@ class CharacterBonds:
                     day_count INTEGER NOT NULL DEFAULT 0,
                     last_credit REAL,
                     last_talk REAL,
+                    active_branch TEXT,
+                    scene_mask INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(guild_id, member_id, persona)
                 )
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(character_bonds)")}
+            if "active_branch" not in columns:
+                db.execute("ALTER TABLE character_bonds ADD COLUMN active_branch TEXT")
+            if "scene_mask" not in columns:
+                db.execute("ALTER TABLE character_bonds ADD COLUMN scene_mask INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def _db(self):
@@ -132,7 +173,8 @@ class CharacterBonds:
     @staticmethod
     def _row(db, key):
         return db.execute("""
-            SELECT affinity, banter, care, play, conversation, day, day_count, last_credit, last_talk
+            SELECT persona, affinity, banter, care, play, conversation, day, day_count, last_credit, last_talk,
+                   active_branch, scene_mask
             FROM character_bonds WHERE guild_id=? AND member_id=? AND persona=?
         """, key).fetchone()
 
@@ -140,8 +182,12 @@ class CharacterBonds:
     def _profile(row):
         if row is None:
             return None
+        persona = row["persona"]
+        completed = tuple(scene.slug for index, scene in enumerate(SCENES[persona])
+                          if row["scene_mask"] & (1 << index))
         return BondProfile(row["affinity"], {name: row[name] for name in CATEGORIES},
-                           row["day"], row["day_count"], row["last_credit"], row["last_talk"])
+                           row["day"], row["day_count"], row["last_credit"], row["last_talk"],
+                           persona, row["active_branch"], completed)
 
     def join(self, guild, member, persona):
         """Return true only for a new opt-in. Rejoining never resets existing progress."""
@@ -216,3 +262,54 @@ class CharacterBonds:
                        (now, *key))
             credited = self._credit(db, key, row, "conversation", now)
             return TalkResult("ok", self._profile(self._row(db, key)), credited=credited)
+
+    def choose_branch(self, guild, member, persona, branch):
+        """Change a voluntary branch preference without granting or losing progress."""
+        key = self._key(guild, member, persona)
+        if branch is not None and get_branch(persona, branch) is None:
+            return "invalid"
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._row(db, key)
+            if row is None:
+                return "not_joined"
+            if branch is not None and row["affinity"] < BRANCH_UNLOCK:
+                return "locked"
+            if row["active_branch"] == branch:
+                return "unchanged"
+            db.execute("UPDATE character_bonds SET active_branch=? WHERE guild_id=? AND member_id=? AND persona=?",
+                       (branch, *key))
+            return "ok"
+
+    def scene(self, guild, member, persona, slug, choice, *, now=None):
+        """Play a fixed scene with one recorded keepsake; share talk/affinity limits."""
+        now = time.time() if now is None else now
+        key = self._key(guild, member, persona)
+        scene = get_scene(persona, slug)
+        if scene is None or choice not in ("a", "b"):
+            return SceneResult("invalid", None)
+        mask = 1 << SCENES[persona].index(scene)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._row(db, key)
+            if row is None:
+                return SceneResult("not_joined", None)
+            if row["affinity"] < scene.minimum:
+                return SceneResult("locked", self._profile(row))
+            if row["last_talk"] is not None:
+                remaining = TALK_COOLDOWN - (now - row["last_talk"])
+                if remaining > 0:
+                    return SceneResult("cooldown", self._profile(row),
+                                       wait_seconds=min(TALK_COOLDOWN, math.ceil(remaining)))
+            first = not bool(row["scene_mask"] & mask)
+            db.execute("""UPDATE character_bonds SET last_talk=?, scene_mask=scene_mask | ?
+                          WHERE guild_id=? AND member_id=? AND persona=?""", (now, mask, *key))
+            credited = self._credit(db, key, row, scene.categories[0 if choice == "a" else 1], now)
+            return SceneResult("ok", self._profile(self._row(db, key)), credited, first)
+
+    def squad_scores(self, guild, member):
+        """Read only this member's opted-in characters in this guild."""
+        with self._db() as db:
+            rows = db.execute("SELECT persona, affinity FROM character_bonds WHERE guild_id=? AND member_id=?",
+                              (str(guild), str(member)))
+            return {row["persona"]: row["affinity"] for row in rows}

@@ -4,11 +4,12 @@ import logging
 import discord
 from discord.ext import commands
 from pathlib import Path
-import datetime
 from config.settings import load_config
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
 from src.supervisor import Supervisor
+from src import health as runtime_health
+from src.runtime_lock import RuntimeLock
 from src.command_help import send_catalog, send_all
 from src.command_routing import GOON_COGS, owner_for, admin_context, private_logs
 
@@ -47,7 +48,6 @@ bot = commands.Bot(command_prefix=get_prefix, intents=intents, help_command=None
 bot.is_squad_supervisor = True
 bot.supervisor = supervisor
 setup_error_handlers(bot, ADMIN_USER_ID)
-START_TIME = datetime.datetime.utcnow()
 boot_announced = set()
 
 
@@ -109,18 +109,9 @@ async def help_all(ctx):
 @bot.command(name="health")
 async def health(ctx):
     """Report bot health statistics."""
-    try:
-        uptime = datetime.datetime.utcnow() - START_TIME
-        latency = round(bot.latency * 1000)
-        msg = (
-            f"Uptime: {uptime}\n"
-            f"Ping: {latency} ms\n"
-            f"Cogs: {len(bot.cogs)} loaded\n"
-            f"{supervisor.report()}"
-        )
-        await ctx.send(msg)
-    except Exception as exc:
-        logger.exception("health command failed: %s", exc)
+    if not admin_context(ctx):
+        return
+    await ctx.send(runtime_health.get_menu(bot, ctx.guild))
 
 
 @bot.event
@@ -133,6 +124,7 @@ async def on_message(message):
 
 
 async def load_startup_cogs():
+    runtime_health.start_monitor(bot, "goon")
     for name in GOON_COGS:
         ext = f"cogs.{name}"
         try:
@@ -146,9 +138,10 @@ async def load_startup_cogs():
 if __name__ == "__main__":
     check_required()
     bot.setup_hook = load_startup_cogs
-    supervisor.start()
-    try:
-        bot.run(DISCORD_TOKEN)
-    finally:
-        supervisor.stop()
-        log_message("Goon shutting down")
+    with RuntimeLock("goon"):
+        try:
+            supervisor.start()
+            bot.run(DISCORD_TOKEN)
+        finally:
+            supervisor.stop()
+            log_message("Goon shutting down")

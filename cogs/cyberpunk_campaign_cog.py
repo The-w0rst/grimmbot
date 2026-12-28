@@ -24,6 +24,7 @@ from src.campaign_hall import CampaignHall
 from src.campaign_secret import SecretMenu
 from src.campaign_consumables import SABOTAGE_ITEMS
 from src.campaign_whispers import WhisperStore, whisper_key, deliver_whisper
+from src.campaign_side_events import EVENTS, event_status, event_catalog
 
 COG_VERSION = "2.2"
 logger = logging.getLogger(__name__)
@@ -508,7 +509,8 @@ class CyberpunkCampaignCog(commands.Cog):
         if action == "buy":
             result += "\nBloom: Thanks for shopping with me! Stay safe out there."
         if action in {"start", "create", "choose", "explore", "act", "fight", "heal", "rest", "favor",
-                      "buy", "equip", "unequip", "charge", "pause", "resume", "leave", "novelty"}:
+                      "buy", "equip", "unequip", "charge", "pause", "resume", "leave", "novelty",
+                      "sideeventresolve", "sideeventdecline"}:
             await self._with_actions(ctx, result, state)
         else:
             await self._say(ctx, result)
@@ -564,32 +566,31 @@ class CyberpunkCampaignCog(commands.Cog):
         guide = ("**Neon Goon City** • six-player cooperative campaign\n"
                  "?cyberstart [easy|medium|hard] [short|medium|long] — select settings before players join, or resume unchanged\n"
                  "Five chapters. Short/medium/long need 1/2/3 progress points each (Hard adds one).\n"
-                 "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
+                 "?cybercreate <class> <background> — join (background optional); classes: " + ", ".join(CLASSES) +
                  "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
                  "?cyberexplore — reveal the next scene\n"
                  "?cyberwhispers [on|off|status|request] — optional private story hints via DM\n"
                  "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
                  "?cybervillains — view recurring rivals and battle history\n"
-                 "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
-                 "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
+                 "?cyberfavor [curse|bloom|grimm] [bonded] — companion aid outside combat\n"
+                 "?cyberevent [catalog|start <host>|choose <code> A/B/C|decline <code>] — optional side encounters\n"
+                 "?cybercatalog [chapter] — 30 main-chapter collectibles and four side-event souvenirs (1–5 optional)\n"
                  "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
                  "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
                  "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
                  "?cyberheal [item] / ?cyberrest — recover HP; ?cybercharge <item> — recharge gear outside combat\n"
-                 "?cybergear <class> [page] / ?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
-                 "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
+                 "?cybergear <class> [page] / ?cybershop / ?cyberbuy <item> [bonded] / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
+                 "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — local character dialogue; optional AI\n"
                  "?cybertrade @member <your item> <their item> / ?cybertrades / ?cyberaccept|cyberdecline|cybercancel <code>\n"
                  "?cyberchampion [status|enable|disable] — cosmetic finale title; setup enables it.\n"
                  "?cyberuse <item> - harmless novelty supplies outside combat.\n"
-                 "?cyberleave — save/leave. DM ?cybersecret for optional private interactions.")
-        page = ""
-        for line in guide.splitlines():
-            if page and len(page) + len(line) + 1 > 1900:
-                await self._say(ctx, page)
-                page = ""
-            page += ("\n" if page else "") + line
-        if page:
-            await self._say(ctx, page)
+                 "?cyberleave — save/leave. DM ?cybersecret for optional private interactions.\n"
+                 "Server managers can pause/resume absent players or start a fresh campaign after completion; see ?help-admin.")
+        # Keep a deliberate section break rather than stranding one command
+        # or staff hint on a nearly empty final page.
+        first, second = guide.split("\n?cybergear", 1)
+        await self._say(ctx, first + "\n**Page 1/2 — Adventure and combat**")
+        await self._say(ctx, "**Neon Goon City • Page 2/2 — Gear, social and party controls**\n?cybergear" + second)
 
     @commands.command(name="cyberchampion")
     async def cyber_champion(self, ctx, mode: str = "status"):
@@ -964,12 +965,12 @@ class CyberpunkCampaignCog(commands.Cog):
 
     @commands.command(name="cybercatalog")
     async def cyber_catalog(self, ctx, chapter: int | None = None):
-        """Browse the 30 campaign-only member collectibles and their real unlock conditions."""
+        """Browse 30 main-chapter collectibles and four optional side-event souvenirs."""
         if chapter is not None and not 1 <= chapter <= len(QUESTS):
             await self._say(ctx, "Use ?cybercatalog or ?cybercatalog <1–5>.")
             return
         pages = []
-        current = ("**Neon Goon City • 30 collectible catalog**\n"
+        current = ("**Neon Goon City • 30 main-chapter collectible catalog**\n"
                    "Collection souvenirs and trophies are not usable in-game gear. All rewards are once per member/campaign.")
         chapters = [chapter - 1] if chapter is not None else range(len(QUESTS))
         for index in chapters:
@@ -980,15 +981,30 @@ class CyberpunkCampaignCog(commands.Cog):
                 pages.append(current)
                 current = "**Neon Goon City • catalog continued**"
             current += "\n" + section
+        if chapter is None:
+            extras = "\n**Optional side-encounter souvenirs (rare)**\n" + "\n".join(
+                f"• {event.souvenir} — successfully complete {event.title}."
+                for event in EVENTS.values() if event.souvenir
+            )
+            if len(current) + len(extras) > 1900:
+                pages.append(current)
+                current = extras.lstrip()
+            else:
+                current += extras
         pages.append(current)
         for page in pages:
             await self._say(ctx, page)
 
     @commands.command(name="cyberfavor")
-    async def cyber_favor(self, ctx, companion: str | None = None):
+    async def cyber_favor(self, ctx, companion: str | None = None, mode: str = ""):
         """Request or inspect a once-per-party, per-chapter companion favor."""
         if companion is not None:
-            await self._action(ctx, "favor", companion)
+            if mode.casefold() == "bonded":
+                await self._action(ctx, "favor", companion, "bonded")
+            elif not mode:
+                await self._action(ctx, "favor", companion)
+            else:
+                await self._say(ctx, "Use ?cyberfavor <grimm|bloom|curse> [bonded].")
             return
         state = await self._load(ctx)
         if not state:
@@ -1005,7 +1021,39 @@ class CyberpunkCampaignCog(commands.Cog):
         lines = ["Optional companion favors: once each per party this chapter, self only, outside combat."]
         lines.extend(f"• ?cyberfavor {name} — {offer} ({'used' if name in used else 'available'})"
                      for name, offer in offerings.items())
+        lines.append("Optional at 35 affinity with that companion: `?cyberfavor grimm bonded` (+1 ward strength), "
+                     "`?cyberfavor bloom bonded` (+1 HP), `?cyberfavor curse bonded` (4 credits instead of 5). "
+                     "Or use `?cyberbuy repair_patch bonded` for Bloom's one-credit health-item discount. "
+                     "All share the existing party favor limits; no extra charges.")
         await self._say(ctx, "\n".join(lines))
+
+    @commands.command(name="cyberevent")
+    @commands.cooldown(1, 3, commands.BucketType.user)
+    async def cyber_event(self, ctx, operation: str = "status", *, value: str = ""):
+        """Optional offline side encounters: catalog, start random/grimm/bloom/curse/squad, choose or decline."""
+        operation = operation.casefold()
+        if operation == "catalog":
+            await self._say(ctx, event_catalog())
+            return
+        if operation in {"status", "help"}:
+            state = await self._load(ctx)
+            if state:
+                if quest(state) is None:
+                    await self._say(ctx, "The completed campaign has no new side encounters.")
+                else:
+                    await self._say(ctx, event_status(state, ctx.author.id))
+            return
+        parts = value.split()
+        if operation == "start" and len(parts) <= 1:
+            await self._action(ctx, "sideeventoffer", parts[0] if parts else "random")
+            return
+        if operation == "choose" and len(parts) == 2:
+            await self._action(ctx, "sideeventresolve", *parts)
+            return
+        if operation == "decline" and len(parts) == 1:
+            await self._action(ctx, "sideeventdecline", parts[0])
+            return
+        await self._say(ctx, "Use ?cyberevent, ?cyberevent catalog, ?cyberevent start random, or copy the choice from your offer.")
 
     @commands.command(name="cybertrade")
     @commands.cooldown(3, 60, commands.BucketType.user)
@@ -1047,6 +1095,8 @@ class CyberpunkCampaignCog(commands.Cog):
         lines = shop_summary().splitlines()
         lines[0] = "**Bloom's Neon Bazaar (credits)**"
         lines.insert(1, "Bloom: Welcome in! Let's find something that suits your build and keeps you safe.")
+        lines.insert(2, "Trusted Bloom bond (35 affinity): `?cyberbuy <health-item> bonded` saves one credit, "
+                     "using Bloom's once-per-party/chapter favor.")
         page = ""
         for line in lines:
             if page and len(page) + len(line) + 1 > 1900:
@@ -1057,9 +1107,14 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._say(ctx, page)
 
     @commands.command(name="cyberbuy")
-    async def cyber_buy(self, ctx, item: str):
-        """Spend credits on gear or a medkit outside combat."""
-        await self._action(ctx, "buy", item)
+    async def cyber_buy(self, ctx, item: str, mode: str = ""):
+        """Spend credits outside combat; optional bonded healing-item discount uses Bloom's party favor."""
+        if mode.casefold() == "bonded":
+            await self._action(ctx, "buy", item, "bonded")
+        elif not mode:
+            await self._action(ctx, "buy", item)
+        else:
+            await self._say(ctx, "Use ?cyberbuy <item> [bonded].")
 
     @commands.command(name="cybercharge")
     async def cyber_charge(self, ctx, item: str = "pulse_shield"):

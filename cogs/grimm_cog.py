@@ -1,5 +1,5 @@
 from src.gift_schedule import eligible_role_effect_members, gift_badge, gift_preview, run_gifts
-from src.command_routing import public_chatter_allowed
+from src.command_routing import public_chatter_allowed, claim_passive
 import discord
 from src.role_safety import safe_fun_role
 from src.persona_responses import ResponsePool
@@ -410,21 +410,25 @@ class GrimmCog(commands.Cog):
         }
         for trigger, responses in keywords.items():
             if trigger in lowered:
+                if not await claim_passive(message):
+                    return
                 line = self.responses.choose(("keyword", trigger), responses)
                 await message.channel.send(character_line(message.guild, "grimm", line))
                 send_status("active", f"Reacted to {trigger} mention.")
                 return
 
-        if "bloom" in lowered and random.random() < 0.18:
+        if "bloom" in lowered and random.random() < 0.18 and await claim_passive(message):
             await message.channel.send(
                 "Someone said Bloom? She’s probably off singing again..."
             )
             send_status("active", "Reacted to Bloom mention.")
-        elif "curse" in lowered and random.random() < 0.18:
+            return
+        elif "curse" in lowered and random.random() < 0.18 and await claim_passive(message):
             await message.channel.send("I told you, don’t trust the cat. Ever.")
             send_status("active", "Reacted to Curse mention.")
+            return
 
-        if random.random() < 0.05:
+        if random.random() < 0.05 and await claim_passive(message):
             grimm_responses = [
                 "What now?",
                 "I'm not angry, just disappointed... again.",

@@ -8,6 +8,16 @@ import time
 import uuid
 
 
+def discard_checkpoints(db, guild_id, channel_id=None):
+    """After an explicit archive, the archived full save is authoritative."""
+    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_checkpoints'").fetchone()
+    if exists:
+        if channel_id is None:
+            db.execute("DELETE FROM campaign_checkpoints WHERE guild=?", (str(guild_id),))
+        else:
+            db.execute("DELETE FROM campaign_checkpoints WHERE guild=? AND channel=?", (str(guild_id), str(channel_id)))
+
+
 def _rows(db, guild_id):
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaigns'").fetchone()
     if not exists:
@@ -58,6 +68,7 @@ def archive_campaigns(path, guild_id, snapshot):
         deleted = db.execute("DELETE FROM campaigns WHERE guild=?", (str(guild_id),)).rowcount
         if deleted != len(rows):
             raise ValueError("Campaign reset could not be verified. Nothing reset.")
+        discard_checkpoints(db, guild_id)
         return deleted
 
 
@@ -109,4 +120,5 @@ def archive_completed_campaign(path, guild_id, channel_id, snapshot):
                              (str(guild_id), str(channel_id))).rowcount
         if deleted != 1:
             raise ValueError("Campaign reset could not be verified. Nothing reset.")
+        discard_checkpoints(db, guild_id, channel_id)
         return reset_id

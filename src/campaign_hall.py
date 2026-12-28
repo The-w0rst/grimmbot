@@ -18,7 +18,7 @@ from src.member_channels import member_readable, ordinary_roles, same_read_audie
 from src.server_layout import configured_text_channel
 
 PUBLIC_ACTIONS = frozenset({"start", "create", "choose", "explore", "act", "fight", "heal",
-                            "rest", "favor", "pause", "resume", "leave"})
+                            "rest", "favor", "pause", "resume", "leave", "sideeventresolve"})
 RETRY = 60
 LEASE = 120
 HISTORY_LIMIT = 250

@@ -16,12 +16,13 @@ import tempfile
 import warnings
 import venv
 from src.invite_permissions import MATRIX, PRESETS, MANAGED_PRESETS, PRESET_NOTES, invite_url
+from src.api_utils import persona_keys
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATE_PATH = ROOT / "config" / "env_template.env"
 SETUP_PATH = ROOT / "config" / "setup.env"
 REQUIREMENTS = ROOT / "requirements" / "base.txt"
-VERSION = "2.1"
+VERSION = "2.2"
 PERSONAS = (
     ("GRIMM", "Grimm", "teal", "!"),
     ("BLOOM", "Bloom", "orange", "*"),
@@ -114,7 +115,14 @@ def read_existing(path):
             if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
                 continue
             key, value = line.split("=", 1)
-            data[key.strip()] = value.strip()
+            value = value.strip()
+            # Decode the quoted values written by write_config even when the
+            # initial environment does not yet have python-dotenv installed.
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = re.sub(r'\\(["\\n])', lambda match: "\n" if match[1] == "n" else match[1], value[1:-1])
+            elif len(value) >= 2 and value[0] == value[-1] == "'":
+                value = re.sub(r"\\(['\\])", lambda match: match[1], value[1:-1])
+            data[key.strip()] = value
         return data
 
 
@@ -267,7 +275,11 @@ def onboarding_guidance(required, preset, values=None):
     print("  Role/permission changes are backed up before apply; unsafe elevated or unmanageable roles block setup.")
     print("  Setup adds read-only Neon Hall of Heroes above the campaign, subject to identical reader access.")
     print("  Curse maintains a pinned campaign welcome after confirmed setup, finales and resets if it can pin.")
+    print("  Setup fills default text channel topics on creation or when blank; existing custom topics are preserved.")
+    print("  Voice channel purposes are described in related text topics; Discord has no permanent voice topics.")
+    print("  Gooning is previewed as an age-restricted (18+) channel; Bot Logs receives no default topic.")
     print("  Role color defaults preserve existing custom colors; optional Grimm Staff access requires separate owner approval.")
+    print("  Preview separately: ~setupserver grimmstaff preview (actual server owner only).")
     print("  Review all proposed channel/role access changes and blockers before confirming.")
     print("  Apply only the reviewed five-minute token: ~setupserver apply <code>.")
     print("  Use private Bot Logs (server administrator); initial setup can bootstrap it.")
@@ -275,7 +287,33 @@ def onboarding_guidance(required, preset, values=None):
     print("  or ~cleanupserver preview campaign (also archives/resets campaign test state).")
     print("  ~cleanupserver preview campaign-only clears only the completed campaign channel and exact save.")
     print("  Messages are deleted permanently; nothing happens until ~cleanupserver apply <code>.")
-    print("  Cleanup protects current pickers/signups, Bot Logs and Hall of Heroes; never runs automatically.")
+    print("  Cleanup protects pinned posts, current pickers/signups, Bot Logs and Hall of Heroes; never runs automatically.")
+    print("  One live progress message in Bot Logs reports deleted, skipped, failed and remaining counts.")
+    print("  Old messages are individually checked; recent approved messages use fresh pages of up to 100.")
+    print("  Incomplete or stale cleanup leaves campaign saves unchanged; review the final report.")
+
+
+def local_features_guidance(required):
+    """Advertise local features with the same scope as the selected bot profile."""
+    lines = [
+        "Discord connectivity is required; no OpenAI or Spotify credentials are needed for local play.",
+        "Optional character bonds, scripted social scenes and collectible gifts use local game data.",
+        "Each character's relationship is opt-in; leave anytime to remove that saved profile.",
+        "Use !bond for Grimm, *bond for Bloom or ?bond for Curse (selected bots only).",
+        "Some features depend on Discord permissions, safe role hierarchy and member intent.",
+    ]
+    if "CURSE_DISCORD_TOKEN" in required:
+        lines.extend([
+            "Neon Goon City: use ?cyberhelp for its campaign guide and local encounters/favors.",
+            "AI narration is optional; private story messages require player opt-in.",
+            "The server owner's ?cybercheat menu is DM-only (CHEAT MODE remains private).",
+        ])
+    if "DISCORD_TOKEN" in required:
+        lines.extend([
+            "Full squad: use ~health and ~permissions in private Bot Logs for Goon's checks.",
+            "Goon supervises the selected personality processes; do not launch duplicate copies.",
+        ])
+    panel("PLAY WITHOUT AN AI KEY", lines)
 
 
 def update_guidance():
@@ -287,6 +325,8 @@ def update_guidance():
         "Existing-server onboarding/access is optional: review the server setup preview after restart.",
         "Goons/Goonets replace Member for new arrivals; legacy Member access remains until a verified choice.",
         "Existing channel overwrite and safe role normalization changes require preview/confirmation; no private widening.",
+        "New blank text topics and the Gooning age restriction are previewed before changes; custom topics stay intact.",
+        "Local play, relationship progress, collectible gifts and campaign saves remain separate from AI credentials.",
         "Goon corrects manageable access-role positions and supported @everyone permission bits only after approval.",
         "No automatic role reset, message deletion or campaign reset is part of an update.",
     ])
@@ -390,17 +430,18 @@ def summary(values, profile, required, preview=False):
     if "DISCORD_TOKEN" in required:
         lines.append("Optional onboarding and managed layout require a separate Discord preview/confirmation.")
         lines.append("New arrivals choose Goons/Goonets for ordinary access; existing legacy Member access is preserved.")
+        lines.append("Text topics, age restriction and layout updates are separately reviewed; custom topics are preserved.")
     for key, name, _, prefix in PERSONAS:
         if f"{key}_DISCORD_TOKEN" in required:
             lines.append(f"{name:7} {prefix}  Discord: {secret_status(values.get(f'{key}_DISCORD_TOKEN'))}")
             enabled = values.get(f"{key}_GPT_ENABLED", "").lower() == "true"
-            gpt = enabled and (bool(values.get("OPENAI_API_KEY")) if values.get("AI_KEY_MODE") == "shared"
-                               else any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4)))
+            gpt = enabled and bool(persona_keys(key, values))
             lines.append(f"           AI replies: {'ON' if gpt else 'OFF'}")
     if "DISCORD_TOKEN" in required:
         lines.append(f"Goon      Discord: {secret_status(values.get('DISCORD_TOKEN'))}")
     spotify = bool(values.get("SPOTIFY_CLIENT_ID") and values.get("SPOTIFY_CLIENT_SECRET"))
     lines.append(f"AI key mode: {values.get('AI_KEY_MODE', 'legacy')}")
+    lines.append("Local commands, opted-in character bonds and scripted campaign play need no AI key.")
     lines.append(f"AI model: {values.get('AI_MODEL', 'gpt-4o-mini')}")
     lines.append(f"AI daily request cap: {values.get('AI_DAILY_REQUESTS', '100')}")
     lines.append(f"AI estimated daily USD ceiling: {values.get('AI_ESTIMATED_DAILY_USD', '1.00')}")
@@ -505,14 +546,19 @@ def configure_env(required=None, profile="Full squad", preset=None):
     shared_setup = preset is not None
     if shared_setup:
         panel("AI CREDENTIALS", [
-            "1  One shared OpenAI project key (recommended)",
+            "0  No AI (recommended for a new local-first install)",
+            "1  One shared OpenAI project key (recommended if enabling AI)",
             "2  Separate persona keys (advanced, optional)",
-            "0  No AI — Discord commands still work",
+            "Local character bonds, games and scripted campaign play need no AI key.",
         ])
         previous_mode = existing.get("AI_KEY_MODE")
-        if not previous_mode and any(existing.get(f"{key}_API_KEY_{i}") for key, *_ in PERSONAS for i in range(1, 4)):
+        # Do not silently switch an existing installation's chosen credential mode.
+        # Before AI_KEY_MODE existed, either shared or persona credentials used legacy routing.
+        if not previous_mode and (existing.get("OPENAI_API_KEY") or any(
+            existing.get(f"{key}_API_KEY_{i}") for key, *_ in PERSONAS for i in range(1, 4)
+        )):
             previous_mode = "legacy"
-        default_mode = {"off": "0", "shared": "1", "legacy": "2"}.get(previous_mode, "1")
+        default_mode = {"off": "0", "shared": "1", "legacy": "2"}.get(previous_mode, "0")
         mode = prompt_choice("AI key mode", {"0", "1", "2"}, default_mode)
         values["AI_KEY_MODE"] = {"0": "off", "1": "shared", "2": "legacy"}[mode]
         if mode == "1":
@@ -554,11 +600,14 @@ def configure_env(required=None, profile="Full squad", preset=None):
         if shared_setup and values["AI_KEY_MODE"] != "legacy":
             enabled = values["AI_KEY_MODE"] == "shared" and bool(values.get("OPENAI_API_KEY"))
             values[f"{key}_GPT_ENABLED"] = str(
-                enabled and ask_yes(f"Enable AI replies for {name} using the shared key?", True)
+                enabled and ask_yes(f"Enable AI replies for {name} using the shared key?",
+                                    existing.get(f"{key}_GPT_ENABLED", "true").lower() == "true")
             ).lower()
             continue
-        existing_keys = any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
-        enabled = ask_yes(f"Enable AI replies for {name}?", existing_keys)
+        # Legacy routing may use either a persona key or a saved shared fallback.
+        existing_keys = bool(persona_keys(key, {**values, "AI_KEY_MODE": "legacy"}))
+        enabled = ask_yes(f"Enable AI replies for {name}?", existing_keys and
+                          existing.get(f"{key}_GPT_ENABLED", "true").lower() == "true")
         if enabled:
             for i in range(1, 4):
                 field = f"{key}_API_KEY_{i}"
@@ -567,7 +616,7 @@ def configure_env(required=None, profile="Full squad", preset=None):
                     break
                 if i == 1 and not ask_yes("Configure backup keys?", bool(values.get(f"{key}_API_KEY_2"))):
                     break
-            enabled = any(values.get(f"{key}_API_KEY_{i}") for i in range(1, 4))
+            enabled = bool(persona_keys(key, {**values, "AI_KEY_MODE": "legacy"}))
         values[f"{key}_GPT_ENABLED"] = str(enabled).lower()
     if "DISCORD_TOKEN" in required:
         panel("GOON   |   Shared command hub", ["One token for the supervisor, separate from the three personalities."])
@@ -585,7 +634,7 @@ def configure_env(required=None, profile="Full squad", preset=None):
         configure_budget(values)
     print()
     panel("OPTIONAL INTEGRATIONS", [
-        "No integrations are required for basic Discord commands.",
+        "No integrations are required for local games, bonds or scripted campaign play.",
         "Spotify is catalog lookup and links, not Discord audio relay.",
     ])
     if ask_yes("Enable Spotify catalog lookup?", bool(values.get("SPOTIFY_CLIENT_ID"))):
@@ -687,13 +736,15 @@ def preview():
     panel("BLOOM   *", ["Discord bot token: [hidden]", "AI replies: optional"], "orange")
     panel("CURSE   ?", ["Discord bot token: [hidden]", "AI replies: optional"], "red")
     panel("AI COST SAFETY", [
-        "One shared OpenAI key is recommended; AI is optional.",
+        "No AI is the fresh-install default. One shared OpenAI key is optional.",
         "Shared daily budget: 100 requests / up to 25,000 tokens",
         "Estimated $1 daily ceiling (configurable)",
         "Independent account watchdog: optional",
     ])
     values = {key: "preview" for key in REQUIRED_VARS}
     values["DISCORD_PERMISSION_PRESET"] = "managed"
+    values["AI_KEY_MODE"] = "off"
+    local_features_guidance(REQUIRED_VARS)
     step(4, "REVIEW", "See the masked configuration before saving.")
     summary(values, "Full squad", REQUIRED_VARS, preview=True)
     step(5, "LAUNCH", "Choose a bot, the full squad, or exit.")
@@ -736,14 +787,22 @@ def main():
         return local_doctor(args.online)
     if args.update:
         update_guidance()
-        if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
-            print("Update refused: uncommitted files exist. Commit or stash them yourself first.")
+        try:
+            if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
+                print("Update refused: uncommitted files exist. Commit or stash them yourself first.")
+                return 1
+            subprocess.check_call(["git", "pull", "--ff-only"])
+        except (OSError, subprocess.CalledProcessError):
+            status("Update stopped: Git could not fast-forward. Check the checkout and remote; no bot restart performed.", False)
             return 1
-        subprocess.check_call(["git", "pull", "--ff-only"])
         status("Source updated. No Discord setup, cleanup, or bot restart was performed.")
         args.repair = True
     if args.repair:
-        result = install_requirements(args)
+        try:
+            result = install_requirements(args)
+        except (OSError, subprocess.CalledProcessError):
+            status("Dependency repair stopped. Check the environment and retry; no bots started.", False)
+            return 1
         if result is None:
             status("Dependencies ready; no configuration or running bots changed.")
         return result or 0
@@ -764,6 +823,7 @@ def main():
         step(5, "FINISH", "Your local configuration is ready.")
         status("Invite the bots to your Discord test server.")
         onboarding_guidance(required, preset, config)
+        local_features_guidance(required)
         if not config.get("_PREFLIGHT_FAILED"):
             from asset_setup import available, interactive
             if available():
