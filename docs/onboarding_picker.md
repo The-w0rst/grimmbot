@@ -6,7 +6,7 @@ enable the arrival gate on an already configured server.
 
 Fresh setup creates Newcomer, Goons, Goonets, legacy Member and the template roles and gates new
 channels at creation. Existing setup preserves every unrelated overwrite and
-does not move existing roles. It explicitly previews needed Newcomer, Goons, Goonets and
+moves existing Goons/Goonets only when a confirmed safe downward hierarchy repair is needed. It explicitly previews needed Newcomer, Goons, Goonets and
 `@everyone` overwrites on each real text, voice, forum or other content channel.
 New Here is the system welcome channel, read-only for arrivals. Every other
 content channel must deny viewing to `@everyone` and Newcomer, so an arriving
@@ -32,7 +32,14 @@ two chosen access roles, which must be below Member, Staff and Goon. Goons and
 Goonets receive the exact ordinary channel overwrites of legacy Member, not
 guild privileges. They never unlock Staff/Royalty-only channels. Existing
 conflicting role overwrites or newly copied deny bits on existing access roles
-are blocked for manual review. Existing roles are not silently reordered.
+are blocked for manual review. Setup previews a safe downward position repair for Goons/Goonets when needed,
+preserving the relative order and permissions of other roles. @everyone can
+have only Create Expressions, Mention Everyone and Create Events disabled
+automatically, as shown in the exact preview. Other elevated baseline or
+conflicting access permissions block setup. The original REST positions and
+permissions are backed up privately before changes. No unconfirmed role
+reordering occurs. If Discord cannot verify the approved result, setup stops
+and can be previewed again without repeating completed repairs.
 Setup retains legacy Member access for established holders without adding it
 to new members.
 

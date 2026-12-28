@@ -419,6 +419,11 @@ async def test_fresh_setup_creates_roles_and_channels_gated_at_creation(world):
     guild.members = [world.owner, guild.me]
     guild.member_count = 2
     guild.system_channel = None
+    guild.default_role.permissions.update(create_expressions=True, mention_everyone=True, create_events=True)
+
+    async def default_edit(*, permissions, **kwargs):
+        guild.default_role.permissions = permissions
+    guild.default_role.edit = AsyncMock(side_effect=default_edit)
     guild.get_member = lambda id_: next((member for member in guild.members if member.id == id_), None)
     next_id = 500
 
@@ -464,6 +469,7 @@ async def test_fresh_setup_creates_roles_and_channels_gated_at_creation(world):
     await world.cog.apply.callback(world.cog, world.ctx, preview.token)
     state = layout.read_state()[str(guild.id)]
     assert state["arrival_gate"]["version"] == ag.VERSION
+    assert not any(getattr(guild.default_role.permissions, flag) for flag in ag.REPAIRABLE_BASELINE)
     welcome = next(channel for channel in guild.text_channels if channel.name == "new-here")
     assert guild.system_channel == welcome and welcome.permissions_for(guild.default_role).view_channel
     assert all(not channel.permissions_for(guild.default_role).view_channel
@@ -533,6 +539,7 @@ async def test_conflicting_label_override_or_privilege_blocks_migration(world):
     assert "Goons has conflicting access" in world.ctx.send.await_args.args[0]
     world.private.overwrites.pop(world.goons)
     world.goonets.position = world.staff.position + 1
+    world.goonets.managed = True
     await world.cog.preview.callback(world.cog, world.ctx, "existing")
     assert world.guild.id not in world.cog.pending
 
@@ -556,3 +563,149 @@ async def test_expressive_member_deny_not_automatically_applied_to_existing_labe
     await world.cog.preview.callback(world.cog, world.ctx, "existing")
     assert world.guild.id not in world.cog.pending
     assert "would acquire existing Member denies" in " ".join(call.args[0] for call in world.ctx.send.await_args_list)
+
+
+def repair_world(world):
+    # Realistic contiguous Discord hierarchy including two labels above Staff.
+    ordered = [world.default, world.member_role, world.royalty, world.staff, world.goons, world.goonets,
+               world.guild.me.top_role]
+    for position, role in enumerate(ordered):
+        role.position = position
+    world.guild.roles[:] = ordered
+    world.default.permissions.update(create_expressions=True, mention_everyone=True, create_events=True,
+                                     connect=True, speak=True, send_messages=True)
+
+    async def edit(*, permissions, reason):
+        assert layout.ACCESS_BACKUP_PATH.exists()
+        world.default.permissions = permissions
+    world.default.edit = AsyncMock(side_effect=edit)
+
+    async def move(*, positions, reason):
+        assert layout.ACCESS_BACKUP_PATH.exists()
+        for role, position in positions.items():
+            role.position = position
+    world.guild.edit_role_positions = AsyncMock(side_effect=move)
+
+    async def create(**kwargs):
+        for role in world.guild.roles:
+            if not role.is_default():
+                role.position += 1
+        world.newcomer.position = 1
+        world.guild.roles.append(world.newcomer)
+        return world.newcomer
+    world.guild.create_role.side_effect = create
+
+
+@pytest.mark.asyncio
+async def test_preview_apply_repairs_safe_baseline_and_only_lowers_access_roles(world):
+    repair_world(world)
+    old_permissions = world.default.permissions.value
+    old_positions = {role.id: role.position for role in world.guild.roles}
+    prior_view = {(member.id, channel.id): channel.permissions_for(member).view_channel
+                  for member in (world.established, world.royal) for channel in world.guild.channels}
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    preview = world.cog.pending[world.guild.id]
+    assert preview.gate_plan.repair.baseline_flags == ag.REPAIRABLE_BASELINE
+    assert set(preview.gate_plan.repair.moved) == {world.goons.id, world.goonets.id}
+    assert world.default.permissions.value == old_permissions
+    assert {role.id: role.position for role in world.guild.roles} == old_positions
+    world.default.edit.assert_not_awaited()
+    world.guild.edit_role_positions.assert_not_awaited()
+    messages = " ".join(call.args[0] for call in world.ctx.send.await_args_list)
+    assert "disable create expressions, mention everyone, create events" in messages
+    assert "Move Goons" in messages and "Move Goonets" in messages
+    await world.cog.apply.callback(world.cog, world.ctx, preview.token)
+    assert world.store.get(world.guild.id) is not None
+    expected = discord.Permissions(old_permissions)
+    expected.update(**dict.fromkeys(ag.REPAIRABLE_BASELINE, False))
+    assert world.default.permissions.value == expected.value
+    assert world.newcomer.position < world.goons.position < world.member_role.position < world.staff.position
+    assert world.newcomer.position < world.goonets.position < world.member_role.position
+    assert all(channel.permissions_for(member).view_channel == prior_view[member.id, channel.id]
+               for member in (world.established, world.royal) for channel in world.guild.channels)
+    assert world.established.events == world.royal.events == []
+    import json
+    backup = json.loads(layout.ACCESS_BACKUP_PATH.read_text())[str(world.guild.id)][-1]
+    assert [row for row in backup["role_snapshot"] if row[0] == world.default.id][0][3] == old_permissions
+    assert world.private.permissions_for(world.royalty).view_channel
+    assert not world.private.permissions_for(world.goons).view_channel
+    assert any(call.args[0] == "arrival_baseline_permissions" for call in ag.audit_action.call_args_list)
+    world.default.edit.assert_awaited_once()
+    world.guild.edit_role_positions.assert_awaited_once()
+    await configure(world)
+    world.default.edit.assert_awaited_once()
+    world.guild.edit_role_positions.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_repair_rejects_stale_permissions_and_other_actor(world):
+    repair_world(world)
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    token = world.cog.pending[world.guild.id].token
+    other = NS(guild=world.guild, author=Member(world.guild, 99, [], admin=True), send=AsyncMock())
+    await world.cog.apply.callback(world.cog, other, token)
+    world.default.edit.assert_not_awaited()
+    world.default.permissions.add_reactions = True
+    await world.cog.apply.callback(world.cog, world.ctx, token)
+    world.default.edit.assert_not_awaited()
+    world.guild.edit_role_positions.assert_not_awaited()
+    assert not layout.ACCESS_BACKUP_PATH.exists()
+
+
+@pytest.mark.asyncio
+async def test_repair_recovers_partial_discord_failure(world):
+    repair_world(world)
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    token = world.cog.pending[world.guild.id].token
+    move = world.guild.edit_role_positions.side_effect
+    world.guild.edit_role_positions.side_effect = discord.Forbidden(NS(status=403, reason="denied"), "denied")
+    await world.cog.apply.callback(world.cog, world.ctx, token)
+    assert layout.ACCESS_BACKUP_PATH.exists()
+    assert not world.default.permissions.create_events
+    assert world.store.get(world.guild.id) is None
+    world.guild.create_role.assert_not_awaited()
+    world.guild.edit_role_positions.side_effect = move
+    await configure(world)
+    world.default.edit.assert_awaited_once()
+    assert world.store.get(world.guild.id) is not None
+
+
+@pytest.mark.asyncio
+async def test_repair_blocks_unrelated_elevated_flags_or_unmanageable_labels(world):
+    repair_world(world)
+    world.default.permissions.manage_roles = True
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+    world.default.permissions.manage_roles = False
+    world.goons.managed = True
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+    world.default.edit.assert_not_awaited()
+    world.guild.edit_role_positions.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_hierarchy_repair_preserves_nonlabel_order_with_sparse_and_tied_slots(world):
+    repair_world(world)
+    world.member_role.position = 2
+    world.royalty.position = 4
+    world.staff.position = 6
+    world.goons.position = world.goonets.position = 8
+    world.guild.me.top_role.position = 12
+    original = [role.id for role in ag._ordered(world.guild.roles, world.guild.id) if role not in (world.goons, world.goonets)]
+    await configure(world)
+    after = [role.id for role in ag._ordered(world.guild.roles, world.guild.id)
+             if role not in (world.goons, world.goonets, world.newcomer)]
+    assert original == after
+    assert world.goons.position < world.member_role.position
+    assert world.goonets.position < world.member_role.position
+
+
+@pytest.mark.asyncio
+async def test_nonowner_below_label_cannot_approve_repair(world):
+    repair_world(world)
+    world.ctx.author = Member(world.guild, 99, [world.staff], admin=True)
+    await world.cog.preview.callback(world.cog, world.ctx, "existing")
+    assert world.guild.id not in world.cog.pending
+    world.default.edit.assert_not_awaited()
+    assert "administrator above both access roles" in " ".join(call.args[0] for call in world.ctx.send.await_args_list)

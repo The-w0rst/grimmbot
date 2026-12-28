@@ -13,8 +13,9 @@ VERSION = 2
 ACCESS_NAMES = ("Goons", "Goonets")
 logger = logging.getLogger(__name__)
 WELCOME_WRITES = ("send_messages", "send_messages_in_threads", "create_public_threads", "create_private_threads")
+REPAIRABLE_BASELINE = ("create_expressions", "mention_everyone", "create_events")
 BASELINE_RISK = set(SENSITIVE_ROLE_FLAGS) | {
-    "manage_nicknames", "mute_members", "deafen_members", "move_members", "create_events", "create_guild_expressions",
+    "manage_nicknames", "mute_members", "deafen_members", "move_members", "create_events", "create_expressions", "manage_expressions",
 }
 
 
@@ -164,6 +165,162 @@ async def current_gate(guild, roles=None, channels=None):
     return validate(guild, roles, channels, gate, state.get("channels", {}))
 
 
+def _ordered(roles, guild_id):
+    # Discord's equal-position tie-break: higher snowflake is lower role.
+    return sorted(roles, key=lambda role: (role.id != guild_id, role.position, -role.id))
+
+
+def _snapshot_order(rows, guild_id):
+    return tuple(row[0] for row in sorted(rows, key=lambda row: (row[0] != guild_id, row[2], -row[0])))
+
+
+def _role_snapshot(roles):
+    return tuple(sorted((role.id, role.name, role.position, role.permissions.value, role.managed, role.mentionable)
+                        for role in roles))
+
+
+@dataclass(frozen=True)
+class RoleRepair:
+    before: tuple
+    after: tuple
+    baseline_flags: tuple
+    moved: tuple
+
+    def display(self):
+        lines = []
+        if self.baseline_flags:
+            lines.append("@everyone guild permissions: disable " + ", ".join(
+                flag.replace("_", " ") for flag in self.baseline_flags) + "; preserve all other permissions.")
+        previous = {row[0]: row for row in self.before}
+        for row in self.after:
+            if row[0] in self.moved:
+                lines.append(f"Move {row[1]} (ID {row[0]}) from position {previous[row[0]][2]} to {row[2]}, "
+                             "below Member and Staff; only cosmetic/access hierarchy changes.")
+        if self.moved:
+            shifts = [f"{row[1]} (ID {row[0]}): {previous[row[0]][2]} → {row[2]}"
+                      for row in self.after if row[0] not in self.moved and row[2] != previous[row[0]][2]]
+            if shifts:
+                lines.append("Unavoidable numeric shifts (no relative order or permission changes): " + "; ".join(shifts))
+            lines.append("Other roles retain their relative order and permissions; original positions are backed up.")
+        return lines
+
+    @property
+    def changed(self):
+        return bool(self.baseline_flags or self.moved)
+
+
+def _plan_repair(guild, roles, member, arrival, labels, staff, top, blockers):
+    before = _role_snapshot(roles)
+    default = next((role for role in roles if role.id == guild.id), None)
+    if default is None:
+        blockers.append("Cannot verify @everyone role.")
+        return RoleRepair(before, before, (), ())
+    flags = tuple(flag for flag in REPAIRABLE_BASELINE if getattr(default.permissions, flag, False))
+    permission = discord.Permissions(default.permissions.value)
+    permission.update(**dict.fromkeys(flags, False))
+    if any(getattr(permission, flag, False) for flag in BASELINE_RISK):
+        blockers.append("@everyone has elevated permissions beyond the safe automatic repair; review them manually.")
+    # Only lower safe existing labels. This never raises a user's hierarchy.
+    to_move = [label for label in labels if label and member and label >= member]
+    positions = {role.id: role.position for role in roles}
+    moved = []
+    if to_move:
+        ordered = _ordered(roles, guild.id)
+        original_order = list(ordered)
+        if (top is None or member >= top or (staff and member >= staff)
+                or any(label >= top or label.managed or label.mentionable or label.permissions.value for label in to_move)
+                or (arrival and arrival >= member)):
+            blockers.append("Goons/Goonets hierarchy cannot be repaired safely below Member.")
+        else:
+            for label in [role for role in original_order if role in to_move]:
+                ordered.remove(label)
+                ordered.insert(ordered.index(member), label)
+                moved.append(label.id)
+            # Reuse existing numeric slots where possible; only shifted range
+            # needs normalization. Ties are legal and resolved by snowflake ID.
+            first = next(i for i, (old, new) in enumerate(zip(original_order, ordered)) if old.id != new.id)
+            last = max(i for i, (old, new) in enumerate(zip(original_order, ordered)) if old.id != new.id)
+            slots = [role.position for role in original_order[first:last + 1]]
+            if len(set(slots)) != len(slots):
+                # Expand over tied boundary roles without crossing Goon.
+                while first > 1 and original_order[first - 1].position == original_order[first].position:
+                    first -= 1
+                while last + 1 < len(ordered) and original_order[last + 1].position == original_order[last].position:
+                    last += 1
+                lower = original_order[first - 1].position + 1
+                upper = original_order[last + 1].position if last + 1 < len(ordered) else top.position
+                if lower + last - first >= upper:
+                    # Use all below-bot slots if that permits a stable order.
+                    first, last = 1, original_order.index(top) - 1
+                    lower, upper = 1, top.position
+                if last >= original_order.index(top) or lower + last - first >= upper:
+                    blockers.append("Not enough distinct positions below Goon to safely repair tied role hierarchy.")
+                    moved.clear()
+                    return RoleRepair(before, before, flags, ())
+                slots = list(range(lower, lower + last - first + 1))
+            for role, position in zip(ordered[first:last + 1], slots):
+                positions[role.id] = position
+            # Confirm the proposed position assignment itself produces the exact order.
+            proposed = sorted(roles, key=lambda role: (role.id != guild.id, positions[role.id], -role.id))
+            if proposed != ordered:
+                # A tie at an outer boundary may affect the order despite
+                # unique slots inside the moved range. Normalize below Goon
+                # only when enough distinct positions exist.
+                end = original_order.index(top)
+                if end <= top.position:
+                    for index, role in enumerate(ordered[1:end], 1):
+                        positions[role.id] = index
+                    proposed = sorted(roles, key=lambda role: (role.id != guild.id, positions[role.id], -role.id))
+                if proposed != ordered:
+                    blockers.append("Role order would remain ambiguous after repair; no changes will be applied.")
+                    moved.clear()
+                    positions = {role.id: role.position for role in roles}
+    after = tuple((role_id, name, positions[role_id], permission.value if role_id == guild.id else value, managed, mentionable)
+                  for role_id, name, _, value, managed, mentionable in before)
+    return RoleRepair(before, after, flags, tuple(moved))
+
+
+async def apply_repair(guild, repair, reason, completed, actor_id):
+    if repair is None or not repair.changed:
+        return
+    fresh = await guild.fetch_roles()
+    if _role_snapshot(fresh) != repair.before:
+        raise GateError("Role permissions or hierarchy changed after preview; preview again.")
+    old = {row[0]: row for row in repair.before}
+    expected = {row[0]: row for row in repair.after}
+    by_id = {role.id: role for role in fresh}
+    if repair.baseline_flags:
+        await by_id[guild.id].edit(permissions=discord.Permissions(expected[guild.id][3]), reason=reason)
+        completed.append("@everyone: disabled only " + ", ".join(repair.baseline_flags))
+        if not audit_action("arrival_baseline_permissions", guild.id, actor_id=actor_id, role_id=guild.id):
+            completed.append("Baseline permission edit applied; local audit write failed (backup retained).")
+        fresh = await guild.fetch_roles()
+        provisional = tuple(expected[guild.id] if row[0] == guild.id else row for row in repair.before)
+        if _role_snapshot(fresh) != provisional:
+            raise GateError("Baseline permissions or role positions could not be verified; preview again.")
+        by_id = {role.id: role for role in fresh}
+    if repair.moved:
+        # Discord's own role-move algorithm sends the position changes of shifted
+        # roles as well. Specify exact final numbers, then verify all roles.
+        positions = {by_id[role_id]: row[2] for role_id, row in expected.items() if old[role_id][2] != row[2]}
+        await guild.edit_role_positions(positions=positions, reason=reason)
+        completed.append("Goons/Goonets moved below Member and Staff; other role ordering preserved.")
+        for role_id in repair.moved:
+            if not audit_action("arrival_access_role_position", guild.id, actor_id=actor_id, role_id=role_id):
+                completed.append("Access role position edit applied; local audit write failed (backup retained).")
+        fresh = await guild.fetch_roles()
+    final = _role_snapshot(fresh)
+    # Discord may normalize numeric positions. The user-approved consequence
+    # is the exact relative hierarchy and unchanged role data/permissions.
+
+    def metadata(rows):
+        return tuple(row[:2] + row[3:] for row in rows)
+
+    if (metadata(final) != metadata(repair.after)
+            or _snapshot_order(final, guild.id) != _snapshot_order(repair.after, guild.id)):
+        raise GateError("Role repair did not produce the previewed result; preview again.")
+
+
 @dataclass(frozen=True)
 class GateStep:
     channel_id: int
@@ -202,9 +359,11 @@ class GatePlan:
     welcome_id: int
     arrival_id: int
     blockers: tuple[str, ...] = ()
+    repair: RoleRepair | None = None
 
     def display(self):
-        lines = [step.display() for step in self.steps]
+        lines = self.repair.display() if self.repair is not None else []
+        lines.extend(step.display() for step in self.steps)
         lines.append("New template channels use gated access at creation; arrivals can only read New Here.")
         lines.extend(f"ARRIVAL GATE BLOCKED: {blocker}" for blocker in self.blockers)
         return lines
@@ -273,20 +432,15 @@ async def plan(guild, template, layout_plan, mode):
     if existing_member and (existing_member.permissions.value or existing_member.managed
                             or existing_member.mentionable or existing_member.is_default()):
         blockers.append("Existing Member role is not a safe permissionless member role; fix it manually.")
-    if _unsafe_default(guild, roles):
-        blockers.append("@everyone has elevated permissions; channel denies cannot protect arrivals.")
-    if existing_arrival and existing_member and all(labels):
-        try:
-            _roles(guild, roles, None)
-        except GateError as exc:
-            blockers.append(str(exc))
-    elif existing_member:
-        top = next((role for role in roles if role.id == guild.me.top_role.id), None)
-        staff = [role for role in roles if role.name.casefold() == "staff"]
-        if top is None or existing_member >= top or len(staff) > 1 or (staff and existing_member >= staff[0]):
-            blockers.append("Existing Member role must be below Goon and Staff. Reorder it manually.")
     staff = server_layout.unique_named(roles, "Staff")
     top = next((role for role in roles if role.id == guild.me.top_role.id), None)
+    if existing_member and (top is None or existing_member >= top or (staff and existing_member >= staff)):
+        blockers.append("Existing Member role must be below Goon and Staff.")
+    if existing_arrival and (top is None or existing_arrival >= top
+                             or (existing_member and existing_arrival >= existing_member)
+                             or (staff and existing_arrival >= staff)):
+        blockers.append("Existing Newcomer must be below Member, Staff and Goon.")
+    repair = _plan_repair(guild, roles, existing_member, existing_arrival, labels, staff, top, blockers)
     if existing_arrival and not all(labels):
         blockers.append("Existing Newcomer would be above newly created access roles; create missing Goons/Goonets above it manually.")
     if existing_member is None and any(labels):
@@ -295,8 +449,9 @@ async def plan(guild, template, layout_plan, mode):
         blockers.append("Existing Member would be above newly created Staff; create Staff and position it manually.")
     for label in labels:
         if label and (label.permissions.value or label.managed or label.mentionable or label.is_default()
-                      or top is None or label >= top or (staff and label >= staff)
-                      or (existing_member and label >= existing_member)
+                      or top is None or label >= top
+                      or (staff and label >= staff and label.id not in repair.moved)
+                      or (existing_member and label >= existing_member and label.id not in repair.moved)
                       or (existing_arrival and existing_arrival >= label)):
             blockers.append(f"{label.name} must be safe and below Member and Staff, above Newcomer; reorder manually.")
     managed_changes = [step for step in layout_plan if step.kind in {"access", "archive"} and step.channel_id]
@@ -370,7 +525,7 @@ async def plan(guild, template, layout_plan, mode):
         for channel in _private_channels(guild, channels, configured):
             if channel.permissions_for(existing_member).view_channel:
                 blockers.append(f"Existing Member role can view private #{channel.name}; review that access manually.")
-    return GatePlan(tuple(sorted(steps, key=lambda step: step.channel_id)), welcome_name, welcome_id, arrival_id, tuple(blockers))
+    return GatePlan(tuple(sorted(steps, key=lambda step: step.channel_id)), welcome_name, welcome_id, arrival_id, tuple(blockers), repair)
 
 
 async def apply(guild, gate_plan, configured_layout, reason, completed, actor_id):

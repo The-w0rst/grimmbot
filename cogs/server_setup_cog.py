@@ -1,6 +1,6 @@
 """Administrator-only, preview-first server setup commands."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import secrets
 import sqlite3
 import time
@@ -38,6 +38,17 @@ async def send_lines(ctx, lines):
             chunk += ("\n" if chunk else "") + part
     if chunk:
         await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+
+
+def check_repair_actor(guild, author, gate_plan):
+    if gate_plan is None or gate_plan.repair is None or not gate_plan.repair.moved or author.id == guild.owner_id:
+        return gate_plan
+    top = next((row[2] for row in gate_plan.repair.before if row[0] == author.top_role.id), None)
+    moved = [row[2] for row in gate_plan.repair.before if row[0] in gate_plan.repair.moved]
+    if top is None or any(position >= top for position in moved):
+        notice = "Only the owner or an administrator above both access roles can approve this hierarchy repair."
+        return replace(gate_plan, blockers=gate_plan.blockers + (notice,))
+    return gate_plan
 
 
 class ServerSetupCog(commands.Cog):
@@ -83,7 +94,8 @@ class ServerSetupCog(commands.Cog):
             missing = server_layout.missing_permissions(ctx.guild, plan)
             picker_plan = await self.picker.plan(ctx.guild, template, mode)
             gate_plan = await arrival_gate.plan(ctx.guild, template, plan, mode)
-            if gate_plan and gate_plan.steps:
+            gate_plan = check_repair_actor(ctx.guild, ctx.author, gate_plan)
+            if gate_plan and (gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed)):
                 missing = sorted(set(missing) | {flag for flag in ("manage_roles", "manage_channels")
                                                  if not getattr(ctx.guild.me.guild_permissions, flag, False)})
         except (ValueError, OSError, KeyError, PickerError, arrival_gate.GateError, sqlite3.Error, discord.HTTPException) as exc:
@@ -105,13 +117,13 @@ class ServerSetupCog(commands.Cog):
             lines.extend([
                 "Managed mode replaces overrides only on listed template channels and moves them as shown.",
                 "Staff is a moderation role; assign it manually only to trusted staff. No roles are assigned by setup.",
-                "No channels are deleted; unrelated channels and existing role permissions are unchanged.",
+                "No channels are deleted; unrelated channels and permissions are unchanged except the listed baseline repairs.",
                 "Previous channel overrides and role/category positions are backed up locally before applying.",
             ])
         else:
             lines.extend([
-                "Existing channels and roles will not be deleted or moved.",
-                ("Only the listed @everyone/Newcomer/Goons/Goonets overrides will change; every other existing overwrite is retained."
+                "Existing channels and roles will not be deleted; only the listed access-role positions may change.",
+                ("Only listed baseline permission, hierarchy and @everyone/Newcomer/Goons/Goonets overwrite repairs will change."
                  if gate_plan is not None else "Existing channel and role permissions stay unchanged."),
                 "New roles get no elevated permissions.",
             ])
@@ -145,6 +157,7 @@ class ServerSetupCog(commands.Cog):
                 current = server_layout.plan_layout(ctx.guild, template, preview.mode, preview.name)
                 picker_plan = await self.picker.plan(ctx.guild, template, preview.mode)
                 gate_plan = await arrival_gate.plan(ctx.guild, template, current, preview.mode)
+                gate_plan = check_repair_actor(ctx.guild, ctx.author, gate_plan)
                 if (template != preview.template or current != preview.plan or picker_plan != preview.picker_plan
                         or gate_plan != preview.gate_plan):
                     await ctx.send("The server or template changed. Preview again before applying.")
@@ -154,15 +167,19 @@ class ServerSetupCog(commands.Cog):
                     if gate_plan.blockers:
                         await send_lines(ctx, gate_plan.display() + ["Nothing changed. Resolve blockers and preview again."])
                         return
-                    if gate_plan.steps:
+                    if gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed):
                         missing = sorted(set(missing) | {flag for flag in ("manage_roles", "manage_channels")
                                                          if not getattr(ctx.guild.me.guild_permissions, flag, False)})
                 if missing:
                     await ctx.send("Missing bot permissions: " + ", ".join(missing))
                     return
-                if ((preview.mode in server_layout.MANAGED_MODES and current) or (gate_plan is not None and gate_plan.steps)):
+                repair_changes = (gate_plan is not None and (gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed)))
+                if (preview.mode in server_layout.MANAGED_MODES and current) or repair_changes:
                     backup = list(current) + (gate_plan.backup_changes() if gate_plan is not None else [])
-                    server_layout.backup_access(ctx.guild, backup)
+                    server_layout.backup_access(ctx.guild, backup, role_snapshot=gate_plan.repair.before if gate_plan and gate_plan.repair else None)
+                if gate_plan is not None:
+                    await arrival_gate.apply_repair(ctx.guild, gate_plan.repair, f"Arrival gate approved by {ctx.author.id}",
+                                                    completed, ctx.author.id)
                 created = await server_layout.apply_layout(
                     ctx.guild, current, f"Server setup approved by {ctx.author.id}", completed
                 )

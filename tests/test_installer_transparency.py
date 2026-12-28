@@ -49,6 +49,8 @@ def test_preview_entrypoint_prints_onboarding_cleanup_update_without_changes(tmp
         "New arrivals receive no Member role", "preserves established users' existing access",
         "Neither leaves an arrival-only newcomer", "Bot Playground", "complete roster",
         "no existing readable member loses access", "~setupserver preview existing",
+        "moves only manageable Goons/Goonets", "Create Expressions, Mention Everyone and Create Events",
+        "relative order of unrelated roles are preserved", "backed up before apply", "unsafe elevated or unmanageable roles block setup",
         "Legacy Member holders retain access until they choose Goons/Goonets", "never widens private Staff/Royalty access",
         "~setupserver apply <code>", "~cleanupserver preview campaign",
         "Messages are deleted permanently", "~cleanupserver apply <code>",
@@ -95,6 +97,8 @@ def test_update_entrypoint_only_fast_forwards_and_repairs(monkeypatch, capsys):
     assert "No automatic role reset, message deletion or campaign reset" in text
     assert "Goons/Goonets replace Member for new arrivals" in text
     assert "no private widening" in text
+    assert "safe role normalization changes require preview/confirmation" in text
+    assert "only after approval" in text
     assert "No Discord setup, cleanup, or bot restart was performed" in text
 
 
@@ -112,6 +116,7 @@ async def test_permissions_report_shows_managed_text_capability_and_members_inte
     assert "Administrator: OFF" in text
     assert "Goons/Goonets grant regular access directly" in text
     assert "Member + chosen title" not in text
+    assert "Setup previews safe positions/baseline fixes" in text
     assert "Cleanup is never automatic" in text
     assert len(text) < 2000
     bot.intents.members = True

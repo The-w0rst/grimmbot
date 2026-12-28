@@ -241,6 +241,8 @@ in private Bot Logs (or bootstrap setup when it does not yet exist).
   proposed only when complete roster verification proves no existing readable
   human loses view. Unsafe changes are blocked; private Staff/Royalty access
   is never widened by the gate. Existing mode does not rename the server.
+  The preview includes safe, manageable Goons/Goonets position corrections and
+  supported @everyone baseline normalization if needed; no unreviewed changes.
 - `~setupserver preview managed Goon Squad` previews the full managed layout,
   channel permissions and optional gated onboarding.
 - For an existing server, supply its current name explicitly in managed mode
@@ -381,8 +383,14 @@ Voice interactions are deferred; voice playback is only for authorized local med
 - Existing legacy Member holders retain access until they select Goons/Goonets.
   Review explicitly previewed channel overwrite changes; unsafe migration
   is blocked, private Staff/Royalty access is never widened, and setup does
-  not automatically reorder or mass-reset roles. If setup cannot
-  safely enforce the gate, resolve the reported blockers. Administrators can
+  not mass-reset roles. Safe normalization previews only manageable,
+  permissionless Goons/Goonets moved beneath Goon, Staff and any legacy Member
+  role, and above Newcomer; unrelated roles retain their relative order. It can
+  also preview removal of @everyone Create Guild Expressions, Mention Everyone
+  and Create Events permissions; other bits are preserved. Confirmed corrections
+  are applied by Goon after local backups, and unsafe elevated or unmanageable
+  roles block setup instead of being silently changed. If setup cannot safely
+  enforce the gate, resolve the reported blockers. Administrators can
   bypass channel overwrites by Discord design, which is why bot Administrator
   is unnecessary and not recommended for normal setup.
 - The thirty personality cosmetic roles are zero-permission, non-privileged
@@ -391,8 +399,8 @@ Voice interactions are deferred; voice playback is only for authorized local med
   above all protected roles.
 - `~setupserver preview managed-clean <server name>` additionally previews
   archiving the unused default General voice channel if present. This is an
-  access/layout operation, not message deletion. Managed setup keeps local
-  pre-change backups in ignored `config/guild_access_backups.json`.
+  access/layout operation, not message deletion. Setup's confirmed access/role
+  normalization keeps local pre-change backups in ignored `config/guild_access_backups.json`.
 - Review and apply only an exact `~setupserver apply <code>` preview. Installation,
   routine restart and upgrade do not perform either access or history cleanup.
 

@@ -75,7 +75,7 @@ def save_state(guild_id, state):
     os.replace(tmp, STATE_PATH)
 
 
-def backup_access(guild, plan):
+def backup_access(guild, plan, role_snapshot=None):
     """Save the pre-change channel permissions, category IDs, and role positions locally."""
     records = json.loads(ACCESS_BACKUP_PATH.read_text(encoding="utf-8")) if ACCESS_BACKUP_PATH.exists() else {}
     key = str(guild.id)
@@ -85,6 +85,7 @@ def backup_access(guild, plan):
         "server_name": guild.name,
         "system_channel_id": getattr(getattr(guild, "system_channel", None), "id", None),
         "roles": {str(role.id): role.position for role in guild.roles},
+        "role_snapshot": role_snapshot,
         "categories": {str(category.id): category.position for category in guild.categories},
         "channels": [{"id": step.channel_id, "name": step.name, "old": step.snapshot}
                      for step in plan if step.kind in {"access", "archive"}],

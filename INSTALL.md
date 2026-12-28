@@ -63,6 +63,19 @@ proposed changes and blockers before applying. Confirm exactly the displayed
 `~setupserver apply <code>` within five minutes. The installer never applies
 a Discord server layout merely by saving config or updating its code.
 
+The existing-server preview also plans safe normalization automatically rather
+than making you manually reorder ordinary access roles. It previews manageable,
+permissionless Goons/Goonets moved below Goon, Staff and any legacy Member
+role, and above Newcomer, when necessary. Unrelated roles retain their relative
+order. It can preview removing only the supported unsafe @everyone baseline
+bits: Create Guild Expressions (`create_guild_expressions`), Mention Everyone
+(`mention_everyone`) and Create Events (`create_events`). Other permission
+bits remain unchanged. Apply only the exact reviewed corrections; before making
+them, Goon backs up the existing role positions, permissions and affected
+access information in the ignored local `config/guild_access_backups.json`.
+Elevated or unmanageable roles and other unsafe access conflicts block the
+preview/apply rather than silently changing custom security settings.
+
 When confirmed onboarding can safely enforce gated access, new arrivals
 receive a low-access **Newcomer** role and see only **New Here**. Selecting
 **Goons** or **Goonets** in that channel directly grants the chosen ordinary
@@ -71,7 +84,8 @@ permissions. New arrivals do not receive a separate Member role. The picker
 verifies that the chosen role was granted before removing Newcomer, the other
 access role or a legacy Member role. Existing legacy Member holders keep
 ordinary access until they choose a replacement; no one is mass-reset to
-Newcomer or automatically reordered. **Neither** leaves a not-yet-onboarded
+Newcomer, and only the explicitly previewed access-role position corrections
+are applied. **Neither** leaves a not-yet-onboarded
 user arrival-only and preserves the existing access of an established member.
 No gender is inferred. Review any proposed channel overwrites for existing
 users' access; existing private Staff/Royalty access is not widened. If the

@@ -40,7 +40,7 @@ class PermissionsCog(commands.Cog):
             "This checks Goon's own access when run in Bot Logs; character bots have separate permissions/intents.",
             "Managed access is sufficient for normal setup. Administrator is not required and bypasses channel overwrites.",
             "Newcomer onboarding needs verified setup; Goons/Goonets grant regular access directly. Legacy Member access stays until choice.",
-            "Role assignment requires a manageable role below the bot, and each bot's relevant member intent.",
+            "Role assignment needs manageable roles and member intent. Setup previews safe positions/baseline fixes; unsafe roles block.",
             "Thirty cosmetic roles grant no extra permissions; actual channel access and unmanageable roles can still limit actions.",
             "AI needs credentials; Spotify links work without keys (optional catalog credentials). Voice needs FFmpeg and authorized audio.",
             "Cleanup is never automatic; only the server owner can preview and separately confirm exact eligible deletions.",

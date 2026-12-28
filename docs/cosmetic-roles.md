@@ -10,6 +10,16 @@ channels are never widened. The automatically managed Discord Server Booster
 role is reused by setup and isn't manually assigned. Staff is assigned manually
 to trusted people.
 
+If existing ordinary access roles need normalization, Goon explicitly
+previews manageable, permissionless Goons/Goonets position corrections below
+Goon, Staff and any legacy Member role and above Newcomer. The relative order
+of unrelated roles stays unchanged. It can preview removing Create Guild
+Expressions, Mention Everyone and Create Events from the @everyone baseline,
+while preserving all other permission bits. Goon backs up existing role and
+access state before confirmed apply. Unsafe elevated or unmanageable roles
+and other conflicts block setup; no unreviewed custom privilege cleanup is
+performed.
+
 The persistent welcome picker lets people choose **Goons** or **Goonets** as
 their ordinary access role, or **Neither**. It does not infer gender from names
 or avatars. Goons and Goonets are **not cosmetic titles**: they directly unlock

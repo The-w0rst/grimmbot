@@ -261,6 +261,10 @@ def onboarding_guidance(required, preset, values=None):
     print("  The gate never widens private Staff/Royalty access. Existing access roles are preserved.")
     print("  Legacy Member holders retain access until they choose Goons/Goonets in the picker.")
     print("  Optional full managed layout: ~setupserver preview managed <current server name>")
+    print("  Safe normalization: preview/apply moves only manageable Goons/Goonets into the safe role band.")
+    print("  It can remove @everyone Create Expressions, Mention Everyone and Create Events permissions, when safe.")
+    print("  Other @everyone permission bits and the relative order of unrelated roles are preserved.")
+    print("  Role/permission changes are backed up before apply; unsafe elevated or unmanageable roles block setup.")
     print("  Review all proposed channel/role access changes and blockers before confirming.")
     print("  Apply only the reviewed five-minute token: ~setupserver apply <code>.")
     print("  Use private Bot Logs (server administrator); initial setup can bootstrap it.")
@@ -278,7 +282,8 @@ def update_guidance():
         "To review new features, run install.py --preview (no files or Discord changes).",
         "Existing-server onboarding/access is optional: review the server setup preview after restart.",
         "Goons/Goonets replace Member for new arrivals; legacy Member access remains until a verified choice.",
-        "Existing channel overwrite changes must be previewed safely and confirmed; no private widening.",
+        "Existing channel overwrite and safe role normalization changes require preview/confirmation; no private widening.",
+        "Goon corrects manageable access-role positions and supported @everyone permission bits only after approval.",
         "No automatic role reset, message deletion or campaign reset is part of an update.",
     ])
 
