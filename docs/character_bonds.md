@@ -26,6 +26,8 @@ Try these in Bot Playground (or another allowed ordinary server channel).
 | `!bond privacy` | Explains stored data, reward limits and opting out. |
 | `!bond leave` | Opts out and deletes your own saved profile and scene progress for Grimm in this server. |
 
+The scene list also offers an optional menu of available scenes, then buttons for A/B. A menu belongs only to the requesting member in that channel, expires after 90 seconds and cannot submit twice. Another bond action, opt-out or rejoin makes the old choice stale. No button bypasses the unlocks or reward cooldown; the typed commands above remain available.
+
 Repeat with `*bond` or `?bond` to interact with Bloom or Curse. Opt-in and
 progress are separate for each character, server and member. Other people
 can see command replies in channels where they have access. There is no
@@ -86,7 +88,7 @@ ambient message surveillance, message history, raw command text, external
 API call, public leaderboard, or administrator lookup command. The local
 SQLite database records server/member/character IDs, affinity/category
 counts, the UTC reward day/count, last credit/talk timestamps, the
-optional fixed branch ID, and flags for the completed fixed scenes. Scene
+optional fixed branch ID, scene completion flags, and opaque menu generation/revision identifiers for stale-action protection. Scene
 choices are not stored as raw text. The database survives restart;
 existing rows are migrated additively without resetting scores or badges.
 

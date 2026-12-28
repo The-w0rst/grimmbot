@@ -52,3 +52,13 @@ grow as members earn collectibles or join, or as additional servers use
 the installation. Existing user-created/timestamped external backup
 folders and local media remain untouched. Do not delete any external
 backup until you have verified that you no longer need it.
+
+## Optional installation-level recovery
+
+The installer can also verify and replace a single private
+`config/recovery-backup.zip` for local runtime recovery. It is a separate
+optional bounded bundle, not an extra campaign history. No keys, media,
+logs or API budget/watchdog state are saved. Run `--backup`,
+`--restore-preview`, or `--update --backup-before-update` while following
+the detailed [local recovery and update review](recovery.md). Restore is
+explicit, rechecked and cannot rewind Discord-side changes.

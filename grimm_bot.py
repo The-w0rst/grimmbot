@@ -14,6 +14,7 @@
 import discord
 from discord.ext import commands
 import os
+import atexit
 import openai
 import datetime
 
@@ -32,12 +33,21 @@ from src.command_routing import (
 )
 from src import personality, squad_events, health as runtime_health
 from src.runtime_lock import RuntimeLock
+from src.runtime_shutdown import run_bot
 import grimm_utils
 import random
 import socketio
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
 from src.permissions import permission_check, apply_cooldown
+
+
+# Claim the runtime lock before logging, configuration, or any persisted state
+# is initialized. Refusal during maintenance must not mutate the save.
+runtime_lock = RuntimeLock("grimm")
+if __name__ == "__main__":
+    runtime_lock.__enter__()
+    atexit.register(runtime_lock.close)
 
 # Color for embeds (Tiffany blue)
 GRIMM_COLOR = discord.Colour.from_rgb(10, 186, 181)
@@ -49,12 +59,14 @@ def embed_msg(text: str) -> discord.Embed:
 
 
 # Configure logging
-setup_logging("grimm_bot.log")
+if __name__ == "__main__":
+    setup_logging("grimm_bot.log")
 logger = logging.getLogger(__name__)
 
 # === ENVIRONMENT VARIABLES ===
 # Load shared configuration
-load_config({"GRIMM_DISCORD_TOKEN"})
+if __name__ == "__main__":
+    load_config({"GRIMM_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("GRIMM_DISCORD_TOKEN")
 GRIMM_OPENAI_KEY = persona_keys("GRIMM")
 GRIMM_GPT_ENABLED = os.getenv("GRIMM_GPT_ENABLED", "true").lower() == "true"
@@ -75,11 +87,6 @@ def check_required() -> None:
 
 # === SOCKET.IO CLIENT FOR DASHBOARD ===
 sio = socketio.Client()
-if SOCKET_SERVER:
-    try:
-        sio.connect(SOCKET_SERVER)
-    except Exception as e:
-        logger.warning("Failed to connect to Socket.IO dashboard: %s", e)
 
 
 def send_status(status, message):
@@ -88,7 +95,7 @@ def send_status(status, message):
     try:
         sio.emit("bot_status", {"bot": "Grimm", "status": status, "message": message})
     except Exception as e:
-        logger.warning("SocketIO error: %s", e)
+        logger.warning("SocketIO error: %s", type(e).__name__)
 
 
 # === GRIMM PERSONALITY ===
@@ -640,6 +647,13 @@ async def on_message(message):
 
 # === RUN THE BOT ===
 async def setup_hook():
+    # Do not open an optional dashboard before the runtime lock or before
+    # Discord's login succeeds. Close it along with the bot below.
+    if SOCKET_SERVER:
+        try:
+            sio.connect(SOCKET_SERVER)
+        except Exception as exc:
+            logger.warning("Failed to connect to Socket.IO dashboard: %s", type(exc).__name__)
     runtime_health.start_monitor(bot, "grimm")
     await load_persona_cogs(bot, "grimm")
     publish_basic_catalog(bot, "grimm")
@@ -647,10 +661,16 @@ async def setup_hook():
     squad_events.start_listener(bot, "grimm")
 
 
-check_required()
-bot.setup_hook = setup_hook
-with RuntimeLock("grimm"):
-    try:
-        bot.run(DISCORD_TOKEN)
-    finally:
-        log_message("Grimm shutting down")
+if __name__ == "__main__":
+    check_required()
+    bot.setup_hook = setup_hook
+    with runtime_lock:
+        try:
+            run_bot(bot, DISCORD_TOKEN)
+        finally:
+            if SOCKET_SERVER:
+                try:
+                    sio.shutdown()
+                except Exception as exc:
+                    logger.warning("Could not close Socket.IO dashboard: %s", type(exc).__name__)
+            log_message("Grimm shutting down")

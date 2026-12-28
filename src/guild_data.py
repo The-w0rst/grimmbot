@@ -11,6 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = ROOT / "config" / "guild_data.sqlite3"
 LEGACY_TAGS_PATH = ROOT / "config" / "tags.json"
+MAX_CUSTOM_TRIVIA = 200
 logger = logging.getLogger(__name__)
 
 
@@ -132,10 +133,18 @@ class GuildData:
 
     def save_trivia(self, guild_id, question, answers):
         with closing(self._connect()) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            guild_id = str(guild_id)
+            exists = con.execute("SELECT 1 FROM trivia WHERE guild_id=? AND question=?", (guild_id, question)).fetchone()
+            count = con.execute("SELECT COUNT(*) FROM trivia WHERE guild_id=?", (guild_id,)).fetchone()[0]
+            # Preserve legacy rows (including older, larger libraries), but do not accumulate newly.
+            if not exists and count >= MAX_CUSTOM_TRIVIA:
+                return False
             con.execute("""
                 INSERT INTO trivia (guild_id, question, answers) VALUES (?, ?, ?)
                 ON CONFLICT (guild_id, question) DO UPDATE SET answers = excluded.answers
-            """, (str(guild_id), question, json.dumps(answers)))
+            """, (guild_id, question, json.dumps(answers)))
+            return True
 
     def trivia_questions(self, guild_id):
         with closing(self._connect()) as con:

@@ -14,6 +14,7 @@ import discord
 from discord.ext import commands, tasks
 import random
 import os
+import atexit
 import openai
 import datetime
 import logging
@@ -30,11 +31,22 @@ from src.command_routing import (
     random_chatter_owner, handle_work_safe_chatter, claim_passive,
 )
 from src.gift_schedule import GiftSchedule, gift_badge, gift_preview, run_daily_curses, run_gifts
+from src.intent_diagnostics import requested_flags
+from src.scene_audience import cosmetic_scene
 from src import personality, squad_events, health as runtime_health
 from src.runtime_lock import RuntimeLock
+from src.runtime_shutdown import run_bot
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
+
+
+# Claim the runtime lock before logging, configuration, or any persisted state
+# is initialized. Refusal during maintenance must not mutate the save.
+runtime_lock = RuntimeLock("curse")
+if __name__ == "__main__":
+    runtime_lock.__enter__()
+    atexit.register(runtime_lock.close)
 
 # Embed color for Curse (red)
 CURSE_COLOR = discord.Colour.red()
@@ -46,14 +58,16 @@ def embed_msg(text: str) -> discord.Embed:
 
 
 # Configure logging
-setup_logging("curse_bot.log")
+if __name__ == "__main__":
+    setup_logging("curse_bot.log")
 logger = logging.getLogger(__name__)
 
 # Load a single shared configuration file for all bots
 ENV_PATH = Path(__file__).resolve().parent / "config" / "setup.env"
-if not ENV_PATH.exists():
-    raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
-load_config({"CURSE_DISCORD_TOKEN"})
+if __name__ == "__main__":
+    if not ENV_PATH.exists():
+        raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
+    load_config({"CURSE_DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("CURSE_DISCORD_TOKEN")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 CURSE_OPENAI_KEY = persona_keys("CURSE")
@@ -73,8 +87,9 @@ def check_required() -> None:
 
 intents = discord.Intents.default()
 intents.message_content = True
-intents.members = os.getenv("CURSE_MEMBERS_INTENT", "true").lower() == "true"
-intents.presences = True
+_privileged = requested_flags("CURSE", os.environ)
+intents.members = _privileged["members"]
+intents.presences = _privileged["presences"]
 bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
 START_TIME = datetime.datetime.utcnow()
@@ -784,22 +799,7 @@ async def pet(ctx):
         await ctx.send(
             "😼 Curse sends up an imaginary chaos cloud! Roleplay only; nobody is muted, timed out, or shadow-banned."
         )
-        for member in ctx.guild.members:
-            if member == bot.user:
-                continue
-            if member.status == discord.Status.offline:
-                continue
-            if random.random() < 0.5:
-                if member.bot:
-                    await ctx.send(
-                        f"{member.display_name} {random.choice(fent_bot_responses)}"
-                    )
-                else:
-                    minutes = random.randint(1, 3)
-                    await ctx.send(
-                        f"{member.display_name} "
-                        f"{random.choice(fent_player_responses).format(minutes=minutes)}"
-                    )
+        await cosmetic_scene(ctx.send, bot, ctx.guild, getattr(ctx, "channel", None), fent_player_responses)
     elif outcome < 0.66:
         await ctx.send("😼 *purrs softly* Maybe I'll spare you... for now.")
     else:
@@ -859,10 +859,11 @@ async def setup_hook():
     squad_events.start_listener(bot, "curse")
 
 
-check_required()
-bot.setup_hook = setup_hook
-with RuntimeLock("curse"):
-    try:
-        bot.run(DISCORD_TOKEN)
-    finally:
-        log_message("Curse shutting down")
+if __name__ == "__main__":
+    check_required()
+    bot.setup_hook = setup_hook
+    with runtime_lock:
+        try:
+            run_bot(bot, DISCORD_TOKEN)
+        finally:
+            log_message("Curse shutting down")

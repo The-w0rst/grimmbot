@@ -51,7 +51,7 @@ def test_cancelled_review_keeps_existing_config(tmp_path, monkeypatch):
 
 def test_launch_only_shows_configured_personas(monkeypatch):
     call = MagicMock()
-    monkeypatch.setattr(install.subprocess, "call", call)
+    monkeypatch.setattr(install.subprocess, "Popen", call)
     monkeypatch.setattr("builtins.input", lambda prompt: "1")
     install.choose_bot({"GRIMM_DISCORD_TOKEN": "fake"})
     assert call.call_args.args[0][-1] == "grimm_bot.py"
@@ -153,7 +153,7 @@ def test_selected_single_profile_limits_launch_even_with_retained_full_squad_tok
     config = {key: "example-token" for key in install.REQUIRED_VARS}
     config["INSTALL_PROFILE"] = "Curse only"
     calls = MagicMock()
-    monkeypatch.setattr(install.subprocess, "call", calls)
+    monkeypatch.setattr(install.subprocess, "Popen", calls)
     monkeypatch.setattr("builtins.input", lambda _: "3")
     install.choose_bot(config)
     output = capsys.readouterr().out

@@ -10,9 +10,9 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview,
-                          attribute_summary, initiative_summary, progress_summary, length_summary, TEST_MARK)
+                          attribute_summary, initiative_summary, progress_summary, length_summary, TEST_MARK, ready, initiative_order)
 from src.campaign_progression import (route_summary, villain_summary, shop_summary, equipment_summary,
-                                      catalog_entries, charge_summary, class_catalog)
+                                      catalog_entries, charge_summary, class_catalog, ROUTES, selected_route)
 from src.server_layout import configured_text_channel
 from src.campaign_action_hints import next_actions, equip_actions
 from src.campaign_restart import start_new_campaign
@@ -22,9 +22,10 @@ from src import server_layout
 from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
 from src.campaign_hall import CampaignHall
 from src.campaign_secret import SecretMenu
-from src.campaign_consumables import SABOTAGE_ITEMS
+from src.campaign_consumables import SABOTAGE_ITEMS, available_healing
 from src.campaign_whispers import WhisperStore, whisper_key, deliver_whisper
 from src.campaign_side_events import EVENTS, event_status, event_catalog
+from src.scoped_controls import ControlRegistry, make_controls
 
 COG_VERSION = "2.2"
 logger = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ class CyberpunkCampaignCog(commands.Cog):
     def __init__(self, bot: commands.Bot, store=None, award_campaign=None, whispers=None):
         self.bot = bot
         self.store = store or CampaignStore()
+        self.controls = ControlRegistry()
         self.award_campaign = award_campaign
         self.hall = CampaignHall(self.store.path.with_name("campaign_hall.sqlite3"))
         self.whispers = whispers or WhisperStore(self.store.path.with_name("campaign_whispers.sqlite3"))
@@ -393,17 +395,103 @@ class CyberpunkCampaignCog(commands.Cog):
     def _ids(ctx):
         return ctx.guild.id, ctx.channel.id, ctx.author.id
 
-    async def _say(self, ctx, text):
-        await ctx.send(str(text)[:1900], allowed_mentions=discord.AllowedMentions.none())
+    async def _say(self, ctx, text, *, view=None):
+        kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
+        if view:
+            kwargs["view"] = view
+        message = await ctx.send(str(text)[:1900], **kwargs)
+        if view:
+            view.bind_message(message)
 
-    async def _with_actions(self, ctx, text, state, *, equipment=False):
-        hint = equip_actions(state, ctx.author.id) if equipment else next_actions(state, ctx.author.id)
-        if hint and len(str(text)) + len(hint) + 1 <= 1900:
-            await self._say(ctx, f"{text}\n{hint}")
+    @staticmethod
+    def _inventory_text(player):
+        items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items() if name not in SABOTAGE_ITEMS)
+        return (f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}"
+                + "\n" + charge_summary(player))
+
+    def _campaign_controls(self, ctx, state):
+        """Offer fixed public actions to the current player; inventory stays personal."""
+        actor = str(ctx.author.id)
+        player = state["players"].get(actor)
+        if not player or not player["active"] or player.get("paused") or not quest(state):
+            return None
+        options = []
+        eligible = ready(state)
+        turn = state["turn"] if state["turn"] in eligible else next(
+            (member for member in initiative_order(state) if member in eligible), None)
+        if turn == actor:
+            if state["encounter"]:
+                options.extend((f"fight:{style}", style.title()) for style in ("standard", "aimed", "guarded", "burst"))
+            else:
+                if state["chapter"] not in state.get("route_locks", []) and not selected_route(state):
+                    options.extend((f"choose:{key}", route.label) for key, route in ROUTES[state["chapter"]].items())
+                options.extend((("explore", "Explore"), ("fight:standard", "Fight")))
+        if player["hp"] < player["max_hp"] and (not state["encounter"] or turn == actor):
+            options.extend((f"heal:{item}", f"Heal: {item.replace('_', ' ').title()}") for item in available_healing(player))
+        options.append(("inventory", "My inventory"))
+        # Retain only the revision/identity and fixed choices in the view, not the sheet.
+        campaign_id, revision = state["campaign_id"], state["revision"]
+
+        async def handle(interaction, choice):
+            await self._control_choice(interaction, choice, campaign_id, revision)
+
+        return make_controls(ctx, options, handle, self.controls)
+
+    async def _control_choice(self, interaction, choice, campaign_id, revision):
+        async def reply(text):
+            await interaction.followup.send(str(text)[:1900], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+        guild, channel, actor = interaction.guild, interaction.channel, interaction.user
+        current = configured_text_channel(guild, "campaign", "neon-goon-city")
+        if current is None or current.id != channel.id:
+            await reply("The campaign channel changed. Open the menu in #neon-goon-city.")
+            return
+        if choice == "inventory":
+            try:
+                state = await asyncio.to_thread(self.store.load, guild.id, channel.id)
+            except (OSError, sqlite3.Error):
+                await reply("Campaign storage is unavailable.")
+                return
+            if (not state or state["campaign_id"] != campaign_id or state["revision"] != revision):
+                await reply("The campaign changed. Reopen ?cyberstatus for a fresh menu.")
+                return
+            player = state["players"].get(str(actor.id))
+            if not player or not player["active"] or player.get("paused"):
+                await reply("Your character is no longer active.")
+                return
+            await reply(self._inventory_text(player))
+            return
+        action, _, value = choice.partition(":")
+        if action == "explore" and not value:
+            args, narrate = (random.choice(self.scenarios),), True
+        elif action == "fight" and value in {"standard", "aimed", "guarded", "burst"}:
+            args, narrate = (value,), True
+        elif action in {"choose", "heal"} and value:
+            args, narrate = (value,), False
         else:
-            await self._say(ctx, text)
+            await reply("That action is unavailable. Reopen ?cyberstatus.")
+            return
+        # Mutations and reward/hall/narration delivery share the typed command path.
+        # Only the existing atomic store may approve a turn or change inventory.
+        ctx = SimpleNamespace(guild=guild, channel=channel, author=actor, send=channel.send)
+        result = await self._action(ctx, action, *args, narrate=narrate,
+                                    expected={"expected_campaign_id": campaign_id, "expected_revision": revision},
+                                    on_error=reply)
+        if result is not None:
+            await reply("Action saved. See the campaign channel for the result.")
+
+    def cog_unload(self):
+        self.controls.close()
+
+    async def _with_actions(self, ctx, text, state, *, equipment=False, controls=False):
+        hint = equip_actions(state, ctx.author.id) if equipment else next_actions(state, ctx.author.id)
+        view = self._campaign_controls(ctx, state) if controls else None
+        if hint and len(str(text)) + len(hint) + 1 <= 1900:
+            await self._say(ctx, f"{text}\n{hint}", view=view)
+        else:
+            await self._say(ctx, text, view=view if not hint else None)
             if hint:
-                await self._say(ctx, hint)
+                await self._say(ctx, hint, view=view)
 
     async def _load(self, ctx):
         guild, channel, _ = self._ids(ctx)
@@ -497,21 +585,29 @@ class CyberpunkCampaignCog(commands.Cog):
             except (OSError, sqlite3.Error, ChampionRoleError):
                 logger.warning("Champion role delivery deferred; earned titles are saved.")
 
-    async def _action(self, ctx, action, *args, narrate=False):
+    async def _action(self, ctx, action, *args, narrate=False, expected=None, on_error=None):
         try:
-            result, state = await asyncio.to_thread(self.store.apply, *self._ids(ctx), action, *args)
+            result, state = await asyncio.to_thread(self.store.apply, *self._ids(ctx), action, *args, **(expected or {}))
         except CampaignError as exc:
-            await self._say(ctx, str(exc))
+            if on_error:
+                await on_error("That action is no longer available. Reopen ?cyberstatus or use a typed command.")
+            else:
+                await self._say(ctx, str(exc))
             return None
         except (OSError, sqlite3.Error):
-            await self._say(ctx, "Campaign storage is unavailable; no turn was confirmed.")
+            text = "Campaign storage is unavailable; no turn was confirmed."
+            if on_error:
+                await on_error(text)
+            else:
+                await self._say(ctx, text)
             return None
         if action == "buy":
             result += "\nBloom: Thanks for shopping with me! Stay safe out there."
         if action in {"start", "create", "choose", "explore", "act", "fight", "heal", "rest", "favor",
                       "buy", "equip", "unequip", "charge", "pause", "resume", "leave", "novelty",
                       "sideeventresolve", "sideeventdecline"}:
-            await self._with_actions(ctx, result, state)
+            controls = action in {"choose", "explore", "act", "fight", "heal"} and not (narrate and ai_enabled())
+            await self._with_actions(ctx, result, state, controls=controls)
         else:
             await self._say(ctx, result)
         await self.hall.action(ctx, state, action, result, args)
@@ -568,6 +664,7 @@ class CyberpunkCampaignCog(commands.Cog):
                  "Five chapters. Short/medium/long need 1/2/3 progress points each (Hard adds one).\n"
                  "?cybercreate <class> <background> — join (background optional); classes: " + ", ".join(CLASSES) +
                  "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
+                 "Status, quest and tactics may show your short-lived action buttons. Typed commands always work.\n"
                  "?cyberexplore — reveal the next scene\n"
                  "?cyberwhispers [on|off|status|request] — optional private story hints via DM\n"
                  "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
@@ -1142,7 +1239,7 @@ class CyberpunkCampaignCog(commands.Cog):
         state = await self._load(ctx)
         if state:
             try:
-                await self._with_actions(ctx, tactics_preview(state, ctx.author.id), state)
+                await self._with_actions(ctx, tactics_preview(state, ctx.author.id), state, controls=True)
             except CampaignError as exc:
                 await self._say(ctx, str(exc))
 
@@ -1256,7 +1353,7 @@ class CyberpunkCampaignCog(commands.Cog):
                      if player else "\nCreate your character with ?cybercreate.")
             if player and quest(state) and player.get("grimm_guard_chapter") == state["chapter"]:
                 sheet += " Grimm's ward is active."
-            await self._with_actions(ctx, describe(state) + sheet, state)
+            await self._with_actions(ctx, describe(state) + sheet, state, controls=True)
 
     @commands.command(name="cyberparty")
     async def cyber_party(self, ctx):
@@ -1277,9 +1374,7 @@ class CyberpunkCampaignCog(commands.Cog):
             if not player:
                 await self._say(ctx, "Create your character first.")
                 return
-            items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items() if name not in SABOTAGE_ITEMS)
-            await self._with_actions(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}"
-                                     + "\n" + charge_summary(player), state, equipment=True)
+            await self._with_actions(ctx, self._inventory_text(player), state, equipment=True)
 
     @commands.command(name="cyberquest", aliases=["cyberquests"])
     async def cyber_quest(self, ctx):
@@ -1287,7 +1382,8 @@ class CyberpunkCampaignCog(commands.Cog):
         if state:
             chapter = quest(state)
             await self._say(ctx, (f"**{chapter[0]}** — {chapter[2]} ({progress_summary(state)})\n{length_summary(state)}\n"
-                                  if chapter else "All chapters completed! ") + route_summary(state))
+                                  if chapter else "All chapters completed! ") + route_summary(state),
+                            view=self._campaign_controls(ctx, state))
 
     @commands.command(name="cyberjournal")
     async def cyber_journal(self, ctx):

@@ -10,10 +10,12 @@ Hey, mortals. Get the squad running without handing your keys to the underworld.
 6. Use `!help`, `*help`, or `?help` in Bot Playground, and `~help` privately in Bot Logs for the current command menu. See [command.txt](command.txt) for the shipped list, [the player handbook](docs/gameplay-README.md) for Neon Goon City, and [the admin guide](docs/admin_commands.md) for explicitly confirmed cleanup. Startup greetings stay in Bot Playground.
 7. Try the three local relationship trees with `!bond`, `*bond` or `?bond`. Opt into each separately; the menus show branches, activities and keepsakes. The [relationship guide](docs/character_bonds.md) explains progression. In Neon Goon City, `?cyberevent catalog` offers optional encounters, and `?cyberfavor` explains normal and trusted-bond favors. None require paid AI.
 
-**Updating:** Stop the running bots, run `python install.py --update`, run `python install.py --repair` once when upgrading from an older installer, then explicitly restart after dependency verification succeeds. Updating isn't a server reset or a permission change. See [INSTALL.md](INSTALL.md) for full instructions. Keep the private configuration and saves out of Git.
+**Updating:** Stop all running bots with Ctrl+C and wait for their processes to exit. Review with `python install.py --update-preview`; optionally use `python install.py --update --backup-before-update` to replace a single verified local recovery bundle while updating, or use plain `--update`. Run `python install.py --repair` once when upgrading from an older installer, then explicitly restart after dependency verification succeeds. Updating isn't a server reset or a permission change. See [INSTALL.md](INSTALL.md) for full instructions. Keep the private configuration and saves out of Git.
 
 Enjoy the chaos. — Curse
 
 Storage: use `python install.py --storage` for a local read-only size and integrity check. One rolling campaign recovery snapshot per channel replaces the previous one; earned collectibles and relationship progress remain.
 
 Dependencies: the installer automatically verifies the canonical runtime manifest, including Discord voice and Socket.IO client support. Use `python install.py --repair` to repair dependencies without launching bots, or `python install.py --doctor` to check them and optional FFmpeg/FFprobe.
+
+New tools: `~intents` and `~serverwarnings` in private Bot Logs; `!trivia categories` in Bot Playground; relationship scenes and `?cyberstatus` offer optional short-lived buttons. Bloom’s local DJ uses DAVE-compatible voice and a now-playing control panel. See [validation checklist](docs/release-validation.md) and [local recovery](docs/recovery.md).

@@ -68,6 +68,8 @@ class BondProfile:
     persona: str = ""
     branch: str | None = None
     completed_scenes: tuple[str, ...] = ()
+    menu_epoch: str = ""
+    menu_revision: int = 0
 
     @property
     def character_title(self):
@@ -145,6 +147,8 @@ class CharacterBonds:
                     last_talk REAL,
                     active_branch TEXT,
                     scene_mask INTEGER NOT NULL DEFAULT 0,
+                    menu_epoch TEXT NOT NULL DEFAULT '',
+                    menu_revision INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(guild_id, member_id, persona)
                 )
             """)
@@ -153,6 +157,12 @@ class CharacterBonds:
                 db.execute("ALTER TABLE character_bonds ADD COLUMN active_branch TEXT")
             if "scene_mask" not in columns:
                 db.execute("ALTER TABLE character_bonds ADD COLUMN scene_mask INTEGER NOT NULL DEFAULT 0")
+            if "menu_epoch" not in columns:
+                db.execute("ALTER TABLE character_bonds ADD COLUMN menu_epoch TEXT NOT NULL DEFAULT ''")
+            if "menu_revision" not in columns:
+                db.execute("ALTER TABLE character_bonds ADD COLUMN menu_revision INTEGER NOT NULL DEFAULT 0")
+            # Add an opaque generation to existing profiles, never resetting their progress.
+            db.execute("UPDATE character_bonds SET menu_epoch=lower(hex(randomblob(16))) WHERE menu_epoch=''")
 
     @contextmanager
     def _db(self):
@@ -174,7 +184,7 @@ class CharacterBonds:
     def _row(db, key):
         return db.execute("""
             SELECT persona, affinity, banter, care, play, conversation, day, day_count, last_credit, last_talk,
-                   active_branch, scene_mask
+                   active_branch, scene_mask, menu_epoch, menu_revision
             FROM character_bonds WHERE guild_id=? AND member_id=? AND persona=?
         """, key).fetchone()
 
@@ -187,13 +197,13 @@ class CharacterBonds:
                           if row["scene_mask"] & (1 << index))
         return BondProfile(row["affinity"], {name: row[name] for name in CATEGORIES},
                            row["day"], row["day_count"], row["last_credit"], row["last_talk"],
-                           persona, row["active_branch"], completed)
+                           persona, row["active_branch"], completed, row["menu_epoch"], row["menu_revision"])
 
     def join(self, guild, member, persona):
         """Return true only for a new opt-in. Rejoining never resets existing progress."""
         with self._db() as db:
             return db.execute("""
-                INSERT OR IGNORE INTO character_bonds(guild_id,member_id,persona) VALUES(?,?,?)
+                INSERT OR IGNORE INTO character_bonds(guild_id,member_id,persona,menu_epoch) VALUES(?,?,?,lower(hex(randomblob(16))))
             """, self._key(guild, member, persona)).rowcount == 1
 
     def leave(self, guild, member, persona):
@@ -226,7 +236,7 @@ class CharacterBonds:
             return False
         db.execute(f"""
             UPDATE character_bonds SET affinity=affinity+1, {category}={category}+1,
-                day=?, day_count=?, last_credit=?
+                day=?, day_count=?, last_credit=?, menu_revision=menu_revision+1
             WHERE guild_id=? AND member_id=? AND persona=?
         """, (max(previous_day, day), count + 1, now, *key))
         return True
@@ -258,7 +268,7 @@ class CharacterBonds:
                 remaining = TALK_COOLDOWN - (now - row["last_talk"])
                 if remaining > 0:
                     return TalkResult("cooldown", self._profile(row), wait_seconds=min(TALK_COOLDOWN, math.ceil(remaining)))
-            db.execute("UPDATE character_bonds SET last_talk=? WHERE guild_id=? AND member_id=? AND persona=?",
+            db.execute("UPDATE character_bonds SET last_talk=?, menu_revision=menu_revision+1 WHERE guild_id=? AND member_id=? AND persona=?",
                        (now, *key))
             credited = self._credit(db, key, row, "conversation", now)
             return TalkResult("ok", self._profile(self._row(db, key)), credited=credited)
@@ -277,11 +287,11 @@ class CharacterBonds:
                 return "locked"
             if row["active_branch"] == branch:
                 return "unchanged"
-            db.execute("UPDATE character_bonds SET active_branch=? WHERE guild_id=? AND member_id=? AND persona=?",
+            db.execute("UPDATE character_bonds SET active_branch=?, menu_revision=menu_revision+1 WHERE guild_id=? AND member_id=? AND persona=?",
                        (branch, *key))
             return "ok"
 
-    def scene(self, guild, member, persona, slug, choice, *, now=None):
+    def scene(self, guild, member, persona, slug, choice, *, now=None, expected=None):
         """Play a fixed scene with one recorded keepsake; share talk/affinity limits."""
         now = time.time() if now is None else now
         key = self._key(guild, member, persona)
@@ -294,6 +304,8 @@ class CharacterBonds:
             row = self._row(db, key)
             if row is None:
                 return SceneResult("not_joined", None)
+            if expected is not None and (row["menu_epoch"], row["menu_revision"]) != expected:
+                return SceneResult("stale", self._profile(row))
             if row["affinity"] < scene.minimum:
                 return SceneResult("locked", self._profile(row))
             if row["last_talk"] is not None:
@@ -302,7 +314,7 @@ class CharacterBonds:
                     return SceneResult("cooldown", self._profile(row),
                                        wait_seconds=min(TALK_COOLDOWN, math.ceil(remaining)))
             first = not bool(row["scene_mask"] & mask)
-            db.execute("""UPDATE character_bonds SET last_talk=?, scene_mask=scene_mask | ?
+            db.execute("""UPDATE character_bonds SET last_talk=?, scene_mask=scene_mask | ?, menu_revision=menu_revision+1
                           WHERE guild_id=? AND member_id=? AND persona=?""", (now, mask, *key))
             credited = self._credit(db, key, row, scene.categories[0 if choice == "a" else 1], now)
             return SceneResult("ok", self._profile(self._row(db, key)), credited, first)

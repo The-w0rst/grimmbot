@@ -17,8 +17,8 @@ The [command reference](../command.txt) and live `help` / `help-admin` menus ref
 | `collection_cog.py` | Grimm, Bloom, Curse | Persistent collectible inventory and private trading. |
 | `curse_cog.py` | Curse | Curse dialogue, sushi, reversible cosmetic curses and gifts. |
 | `custom_commands_cog.py` | Curse | Server-scoped custom text triggers. |
-| `cyberpunk_campaign_cog.py` | Curse | Offline-first Neon Goon City gameplay, Hall delivery, private clues and owner cheats. |
-| `dj_cog.py` | Bloom | Authorized local music rotation and server listening preferences. |
+| `cyberpunk_campaign_cog.py` | Curse | Offline-first campaign with contextual player menus, Hall delivery, clues and private owner cheats. |
+| `dj_cog.py` | Bloom | Authorized local music rotation, bounded preferences and DAVE-compatible now-playing controls. |
 | `fun_cog.py` | Grimm | Dice, coin flips, eight-ball and quotes. |
 | `goon_cog.py` | Curse | Shared group dialogue commands. |
 | `gpt_cog.py` | Grimm, Bloom, Curse | Optional budget-limited text AI chat and mention replies. |
@@ -31,11 +31,11 @@ The [command reference](../command.txt) and live `help` / `help-admin` menus ref
 | `judge_cog.py` | Grimm, Bloom, Curse | Persistent private consent-based judgement cases and appeals. |
 | `local_events_cog.py` | Grimm | Optional daily scripted Bot Playground challenges. |
 | `logging_cog.py` | Goon | Private server event logging; suppresses duplicate cleanup receipts and log-channel edits. |
-| `moderation_cog.py` | Goon | Moderation and persistent private warnings. |
+| `moderation_cog.py` | Goon | Moderation, persistent private warnings and server-wide summaries. |
 | `music_cog.py` | Bloom | Authorized local audio queue and Spotify catalog links. |
 | `nickname_cleanup_cog.py` | Grimm, Bloom, Curse | Restores expired temporary cosmetic nicknames. |
 | `owner_gift_cog.py` | Goon | Owner-restricted collectible grants and collection inspection. |
-| `permissions_cog.py` | Goon | Reports Discord permissions and available capabilities. |
+| `permissions_cog.py` | Goon | Reports Discord permissions and per-feature Gateway intent prerequisites. |
 | `polls_cog.py` | Bloom | Reaction polls. |
 | `reaction_roles_cog.py` | Goon | Restart-safe, safe-role reaction signups. |
 | `reminder_cog.py` | Bloom | Persistent private reminders and cancellation. |
@@ -46,7 +46,7 @@ The [command reference](../command.txt) and live `help` / `help-admin` menus ref
 | `squad_scene_cog.py` | Grimm | Scripted, paced three-character conversations. |
 | `starboard_cog.py` | Bloom | Restart-safe work-safe highlights with reader-access checks. |
 | `tag_cog.py` | Curse | Server-scoped notes and taglines. |
-| `trivia_cog.py` | Grimm | Randomized trivia and stored scores. |
+| `trivia_cog.py` | Grimm | Offline math, 100 curated questions across four themed categories and bounded server custom questions. |
 | `utility_cog.py` | Grimm | General user/server info and avatars. |
 | `welcome_cog.py` | Grimm, Bloom, Curse | Startup greetings and restricted newcomer access. |
 | `xp_cog.py` | Grimm | Persistent server-scoped XP and rankings. |

@@ -180,7 +180,8 @@ cleanup command. Ordinary setup and upgrades never run it.
 
 ## Voice and resident DJ
 
-Install FFmpeg and FFprobe separately if you want voice playback. Place audio
+Install FFmpeg and FFprobe separately if you want voice playback. The installer
+includes the DAVE-compatible discord.py 2.7.1 voice stack and verifies its Python imports. Place audio
 you are authorized to share in `localtracks/dj` and use `!dj start rotate`.
 The resident DJ learns from listening preferences and does not download songs.
 Spotify lookup is optional and links to playback in the Spotify client.
@@ -241,7 +242,9 @@ permissions as well.
    the full squad).
 2. In each application, open **Bot** and enable **Message Content Intent**.
    Enable **Server Members Intent** if you want member joins, departures and
-   member-driven features; confirm the same choice in the installer.
+   member-driven features; choose the matching per-bot setting in the installer.
+   Curse's optional Presence Intent is separate and defaults off. See
+   [intent diagnostics](docs/intent-diagnostics.md).
 3. Under **Bot**, copy the private token (or reset it if you need a new one).
    Enter it only into the matching hidden installer prompt. Under **General
    Information**, copy the public Application ID for the invite-link prompt.
@@ -281,17 +284,23 @@ intent flags are present when Discord exposes them. No actual Discord login
 or API-model test is performed. Missing checks are explicitly reported.
 
 Use these maintenance commands from the checkout:
-- `python install.py --doctor`: dependency integrity/imports, FFmpeg/FFprobe and local configuration checks.
+- `python install.py --doctor`: dependency integrity/imports, FFmpeg/FFprobe, local configuration and feature-level intent checks.
 - `python install.py --doctor --online`: optionally verify tokens and Discord intents.
 - `python install.py --repair`: install/repair dependency versions and verify transitive dependencies/imports without launching.
+- `python install.py --update-preview`: review incoming commits, compatibility and dependency changes without changing the checkout.
+- `python install.py --backup`: explicitly replace the one verified local runtime recovery bundle.
+- `python install.py --restore-preview`: verify and review stored state and files. `--restore` requires explicit typed confirmation with all bots stopped; `--restore-recover` resolves an interrupted restore. See [local recovery](docs/recovery.md).
+- `python install.py --update --backup-before-update`: optionally verify/replace the rolling bundle before a Git fast-forward.
 - `python install.py --update`: fast-forward a clean Git checkout and run the
   freshly downloaded installer in dependency-repair mode. When upgrading
   from an installer older than this version, run `python install.py --repair`
   explicitly after the pull, before restarting the squad.
   `bash update.sh` invokes this same safe updater, preferring the existing `.venv`.
   This refuses dirty or divergent checkouts instead of overwriting changes.
-  Back up local configuration and databases privately while bots are stopped;
-  these files must never be committed. Stop the bots
+  Back up local configuration separately and keep credentials private; the optional
+  verified runtime bundle excludes them. Stop all bots before repair, backup,
+  restore, and update; the updater refuses active runtime locks.
+  These files must never be committed. Stop the bots
   before updating and explicitly restart them afterward. The updater does not
   run Discord setup, change permissions, mass-assign roles, delete messages,
   or reset saves. To opt in to newer layout/access features, use a fresh
@@ -318,3 +327,5 @@ listening, recording, or speech generation in this launch).
 
 Run `python install.py --storage` for a read-only local size and campaign integrity report.
 See [storage policy](docs/storage-policy.md) for rolling backups, bounded records and preserved collectibles.
+
+See [visible startup and shutdown](docs/shutdown.md) and [release smoke checklist](docs/release-validation.md) for safe live verification.

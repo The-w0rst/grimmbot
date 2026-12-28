@@ -10,20 +10,28 @@ import sys
 
 
 ALREADY_RUNNING = 75
+RESTORE_PENDING = 76
 PERSONAS = ("goon", "grimm", "bloom", "curse")
 CONFIG = Path(__file__).resolve().parents[1] / "config"
 
 
 class RuntimeLock:
-    def __init__(self, persona, directory=None):
+    def __init__(self, persona, directory=None, *, maintenance=False):
         if persona not in PERSONAS:
             raise ValueError("Unknown bot persona")
         self.path = Path(directory or CONFIG) / f"runtime-{persona}.lock"
         self._file = None
+        self.maintenance = maintenance
+
+    def _check_restore(self):
+        if not self.maintenance and os.path.lexists(self.path.parent / ".recovery-txn"):
+            print("A local restore was interrupted. Run install.py --restore-recover before starting bots.", file=sys.stderr)
+            raise SystemExit(RESTORE_PENDING)
 
     def acquire(self):
         if self._file is not None:
             return True
+        self._check_restore()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Keep this file in place after releasing the lock. Unlinking an
         # advisory lock can let two processes lock different inodes.
@@ -50,6 +58,15 @@ class RuntimeLock:
                 except BlockingIOError:
                     fd.close()
                     return False
+            self._check_restore()
+            if not self.maintenance:
+                # One bounded activation marker, replaced on each real launch.
+                # Maintenance locks leave it unchanged; byte zero remains the
+                # Windows lock byte. Restore previews can detect a bot that
+                # started and stopped while awaiting the operator's decision.
+                fd.truncate(1)
+                fd.write(os.urandom(16))
+                fd.flush()
         except BaseException:
             fd.close()
             raise

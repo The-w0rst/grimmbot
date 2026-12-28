@@ -6,7 +6,8 @@ import discord
 from discord.ext import commands
 
 from src.activity_logger import audit_action, audit_note
-from src.moderation_warnings import MAX_REASON, WarningStore, valid_reason
+from src.moderation_warnings import MAX_REASON, MAX_SUMMARY_PAGE, SUMMARY_PAGE_SIZE, WarningStore, valid_reason
+from src import command_routing
 from src.role_safety import target_allowed
 
 COG_VERSION = "1.6"
@@ -16,6 +17,14 @@ MAX_TIMEOUT_SECONDS = 28 * 24 * 60 * 60
 def can_moderate(ctx, member):
     return (ctx.guild is not None and member.guild.id == ctx.guild.id
             and target_allowed(ctx.guild, ctx.author, member))
+
+
+def private_warning_context(ctx):
+    """Require the same verified reader audience as Goon's global admin gate."""
+    if not command_routing.admin_context(ctx):
+        return False
+    channel = command_routing.private_logs(ctx.guild)
+    return channel is not None and channel.id == ctx.channel.id
 
 
 class ModerationCog(commands.Cog):
@@ -87,20 +96,68 @@ class ModerationCog(commands.Cog):
         if ctx.guild is None or member.guild.id != ctx.guild.id or not 1 <= limit <= 20:
             await ctx.send("Choose a member of this server and a limit from 1 to 20.")
             return
+        if not private_warning_context(ctx):
+            return
         try:
             total, rows = await asyncio.to_thread(self.warning_store.active, ctx.guild.id, member.id, limit)
         except (OSError, sqlite3.Error):
-            await ctx.send("Warning records are unavailable.")
+            if private_warning_context(ctx):
+                await ctx.send("Warning records are unavailable.", allowed_mentions=discord.AllowedMentions.none())
+            return
+        if not private_warning_context(ctx):
             return
         chunk = f"**Active warnings for member {member.id}: {total}** (latest {len(rows)})"
         for warning_id, actor_id, reason, when in rows:
             reason = discord.utils.escape_markdown(discord.utils.escape_mentions(reason))
             line = f"#{warning_id} | {when} | Moderator {actor_id}\n{reason}"
             if len(chunk) + len(line) + 2 > 1800:
+                if not private_warning_context(ctx):
+                    return
                 await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
                 chunk = ""
             chunk += ("\n\n" if chunk else "") + line
-        await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+        if private_warning_context(ctx):
+            await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.command(name="serverwarnings", usage="[page]")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def server_warnings(self, ctx, page: int = 1):
+        """Show active warning counts across this server, in private Bot Logs only."""
+        # Keep the callback independently fail-closed even if invoked by a view or
+        # another command rather than through Goon's normal global command check.
+        if not private_warning_context(ctx):
+            return
+        if not 1 <= page <= MAX_SUMMARY_PAGE:
+            await ctx.send(f"Choose a page from 1 to {MAX_SUMMARY_PAGE}.", allowed_mentions=discord.AllowedMentions.none())
+            return
+        try:
+            total, members, rows = await asyncio.to_thread(self.warning_store.server_summary, ctx.guild.id, page)
+        except (OSError, sqlite3.Error):
+            if private_warning_context(ctx):
+                await ctx.send("Warning records are unavailable.", allowed_mentions=discord.AllowedMentions.none())
+            return
+        # A role/channel permission change while the database query ran must
+        # not move an administrator-only report into ordinary member view.
+        if not private_warning_context(ctx):
+            return
+        pages = max(1, (members + SUMMARY_PAGE_SIZE - 1) // SUMMARY_PAGE_SIZE)
+        lines = [f"**Server active warnings:** {total} across {members} member IDs.",
+                 f"Page {page} of {pages} (max {SUMMARY_PAGE_SIZE} members per page)."]
+        for member_id, count, latest in rows:
+            try:
+                latest = datetime.datetime.fromisoformat(latest).isoformat(timespec="seconds")
+            except (ValueError, TypeError):
+                latest = "unknown"
+            lines.append(f"`{member_id}` | {count} active | Latest {latest}")
+        if not rows:
+            lines.append("No active warnings." if not total else "No results on this page.")
+        lines.append("Use `~warnings @member [limit]` for details.")
+        if page < min(pages, MAX_SUMMARY_PAGE):
+            lines.append(f"Next: `~serverwarnings {page + 1}`")
+        if page > 1:
+            lines.append(f"Previous: `~serverwarnings {page - 1}`")
+        await ctx.send("\n".join(lines), allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="clearwarnings", aliases=["clearwarns"], usage="<member> <reason>")
     @commands.guild_only()

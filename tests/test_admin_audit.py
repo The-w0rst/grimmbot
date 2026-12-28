@@ -38,12 +38,15 @@ def world(tmp_path, monkeypatch):
     guild = NS(id=101, owner_id=102)
     role = Role(guild, 103, 2)
     guild.me = NS(id=104, top_role=Role(guild, 106, 10))
-    author = NS(id=guild.owner_id, top_role=Role(guild, 107, 11), guild_permissions=discord.Permissions(administrator=True))
+    author = NS(id=guild.owner_id, top_role=Role(guild, 107, 11), guild_permissions=discord.Permissions(administrator=True), bot=False)
     member = NS(id=108, display_name="private-member-name", guild=guild, top_role=Role(guild, 109, 1), add_roles=AsyncMock(),
                 remove_roles=AsyncMock(), timeout=AsyncMock(), kick=AsyncMock(), ban=AsyncMock(), send=AsyncMock())
     guild.create_role = AsyncMock(return_value=role)
     ctx = NS(guild=guild, author=author, send=AsyncMock(), message=NS(id=111),
              channel=NS(id=112, purge=AsyncMock(return_value=[NS(id=111), NS(id=113)])))
+    from src import command_routing
+    private_channel = ctx.channel
+    monkeypatch.setattr(command_routing, "private_logs", lambda g: private_channel if g.id == guild.id else None)
     bot = NS()
     db = tmp_path / "warnings.sqlite3"
     yield NS(guild=guild, role=role, author=author, member=member, ctx=ctx,
@@ -255,3 +258,140 @@ async def test_clear_rejects_private_logs_cross_guild_and_missing_permissions(wo
         await mod.clear.callback(mod, ctx, amount=5, channel=channel)
         channel.purge.assert_not_awaited()
     assert not audit.guild_log_path(world.guild.id).exists()
+
+
+@pytest.mark.asyncio
+async def test_server_warning_summary_private_paginated_and_read_only(world, monkeypatch):
+    from src import command_routing
+    store, ctx = world.mod.warning_store, world.ctx
+    world.author.bot = False
+
+    def check(guild):
+        return ctx.channel if guild.id == world.guild.id else None
+    monkeypatch.setattr(command_routing, "private_logs", check)
+    # Empty summary neither creates a DB nor makes a moderation change.
+    await world.mod.server_warnings.callback(world.mod, ctx)
+    assert "No active warnings" in ctx.send.await_args.args[0]
+    assert not world.db.exists()
+    # Counts, sort order, pagination, and reasons are server scoped.
+    for member_id in range(1000, 1017):
+        store.add(world.guild.id, member_id, world.author.id, "private @everyone reason")
+    store.add(world.guild.id, 1016, world.author.id, "other private reason")
+    store.add(999, 4000, 4001, "OTHER SERVER")
+    store.add(world.guild.id, 4002, world.author.id, "cleared warning")
+    store.clear(world.guild.id, 4002, world.author.id, "clear")
+    before = world.db.read_bytes()
+    await world.mod.server_warnings.callback(world.mod, ctx)
+    body = ctx.send.await_args.args[0]
+    assert "18 across 17 member IDs" in body
+    assert "Page 1 of 2" in body and "Next: `~serverwarnings 2`" in body
+    assert body.index("`1016`") < body.index("`1000`")
+    assert "`1014`" not in body and "`1015`" not in body
+    assert not any(value in body for value in ("private", "OTHER SERVER", "`4000`", "`4002`"))
+    assert len(body) < 1800
+    mentions = ctx.send.await_args.kwargs["allowed_mentions"]
+    assert not mentions.everyone and not mentions.users and not mentions.roles
+    await world.mod.server_warnings.callback(world.mod, ctx, 2)
+    body = ctx.send.await_args.args[0]
+    assert "`1014`" in body and "`1015`" in body and "`1016`" not in body
+    assert "Previous: `~serverwarnings 1`" in body
+    assert world.db.read_bytes() == before
+    await world.mod.server_warnings.callback(world.mod, ctx, -1)
+    assert "Choose a page" in ctx.send.await_args.args[0]
+    assert world.db.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_server_warning_summary_fails_closed_for_unsafe_or_changed_audience(world, monkeypatch):
+    from src import command_routing
+    store = world.mod.warning_store
+    world.author.bot = False
+    log_channel = world.ctx.channel
+    monkeypatch.setattr(command_routing, "private_logs", lambda _: log_channel)
+    store.add(world.guild.id, world.member.id, world.author.id, "private")
+    # Member outside Bot Logs, or administrator flag missing.
+    world.ctx.channel = NS(id=987)
+    await world.mod.server_warnings.callback(world.mod, world.ctx)
+    world.ctx.channel = log_channel
+    world.author.guild_permissions = discord.Permissions(moderate_members=True)
+    await world.mod.server_warnings.callback(world.mod, world.ctx)
+    world.ctx.send.assert_not_awaited()
+    world.author.guild_permissions = discord.Permissions(administrator=True)
+    real_summary = store.server_summary
+
+    def summary_then_revoke(*args):
+        result = real_summary(*args)
+        monkeypatch.setattr(command_routing, "private_logs", lambda _: None)
+        return result
+
+    monkeypatch.setattr(store, "server_summary", summary_then_revoke)
+    await world.mod.server_warnings.callback(world.mod, world.ctx)
+    world.ctx.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["foreign", "owner", "bot", "self", "actor_equal", "actor_higher", "bot_equal", "bot_higher"])
+async def test_moderation_and_role_callbacks_deny_cross_server_or_hierarchy(world, target):
+    member, author, guild = world.member, world.author, world.guild
+    author.id = 999
+    author.top_role.position = 5
+    if target == "foreign":
+        member.guild = NS(id=888)
+    elif target in {"owner", "bot", "self"}:
+        member.id = {"owner": guild.owner_id, "bot": guild.me.id, "self": author.id}[target]
+    elif target.startswith("actor"):
+        member.top_role.position = author.top_role.position + (target == "actor_higher")
+    else:
+        member.top_role.position = guild.me.top_role.position + (target == "bot_higher")
+    for command, args in ((world.mod.mute, (member, 5)), (world.mod.kick, (member,)), (world.mod.ban, (member,)),
+                          (world.mod.warn, (member,)), (world.mod.clear_warnings, (member,))):
+        await command.callback(world.mod, world.ctx, *args, reason="regression fixture")
+    for command in (world.role_cog.giverole, world.role_cog.removerole):
+        await command.callback(world.role_cog, world.ctx, member, world.role)
+    member.timeout.assert_not_awaited()
+    member.kick.assert_not_awaited()
+    member.ban.assert_not_awaited()
+    member.add_roles.assert_not_awaited()
+    member.remove_roles.assert_not_awaited()
+    assert not world.db.exists()
+    assert not audit.guild_log_path(guild.id).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["foreign", "actor_equal", "actor_higher", "bot_equal", "bot_higher", "administrator"])
+async def test_role_management_denies_unsafe_role_even_for_low_member(world, case):
+    world.author.id = 999
+    world.author.top_role.position = 5
+    if case == "foreign":
+        world.role.guild = NS(id=888)
+    elif case.startswith("actor"):
+        world.role.position = world.author.top_role.position + (case == "actor_higher")
+    elif case.startswith("bot"):
+        world.role.position = world.guild.me.top_role.position + (case == "bot_higher")
+    else:
+        world.role.permissions.administrator = True
+    cog = world.role_cog
+    await cog.giverole.callback(cog, world.ctx, world.member, world.role)
+    await cog.removerole.callback(cog, world.ctx, world.member, world.role)
+    await cog.deleterole.callback(cog, world.ctx, world.role)
+    world.member.add_roles.assert_not_awaited()
+    world.member.remove_roles.assert_not_awaited()
+    world.role.delete.assert_not_awaited()
+    assert not audit.guild_log_path(world.guild.id).exists()
+
+
+@pytest.mark.asyncio
+async def test_member_warning_detail_stays_private_if_channel_audience_changes(world, monkeypatch):
+    from src import command_routing
+    store = world.mod.warning_store
+    store.add(world.guild.id, world.member.id, world.author.id, "PRIVATE REASON")
+    real_active = store.active
+
+    def active_then_revoke(*args):
+        result = real_active(*args)
+        monkeypatch.setattr(command_routing, "private_logs", lambda _: None)
+        return result
+
+    monkeypatch.setattr(store, "active", active_then_revoke)
+    await world.mod.list_warnings.callback(world.mod, world.ctx, world.member)
+    world.ctx.send.assert_not_awaited()

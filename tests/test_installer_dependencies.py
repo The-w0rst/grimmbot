@@ -41,25 +41,25 @@ def test_one_canonical_manifest_and_external_import_coverage():
 
 def test_legacy_extras_missing_reported_without_starting_bots(monkeypatch, tmp_path):
     req = tmp_path / "base.txt"
-    req.write_text("discord.py[voice]==2.5.2\npython-socketio[client]==5.13.0\n")
+    req.write_text("discord.py[voice]==2.7.1\npython-socketio[client]==5.13.0\n")
     monkeypatch.setattr(install, "REQUIREMENTS", req)
 
     def version(dist):
         if dist in install.EXTRA_DISTRIBUTIONS:
             raise install.metadata.PackageNotFoundError(dist)
-        return {"discord.py": "2.5.2", "python-socketio": "5.13.0"}[dist]
+        return {"discord.py": "2.7.1", "python-socketio": "5.13.0"}[dist]
     monkeypatch.setattr(install.metadata, "version", version)
     run = Mock(side_effect=AssertionError("incomplete declarations should fail before imports"))
     monkeypatch.setattr(install.subprocess, "run", run)
-    assert install.dependency_gaps() == ["PyNaCl (Discord voice)", "websocket-client (Socket.IO client)"]
+    assert install.dependency_gaps() == ["PyNaCl (Discord voice)", "davey (Discord encrypted voice (DAVE))", "websocket-client (Socket.IO client)"]
     run.assert_not_called()
 
 
 def test_checks_transitive_graph_and_importability(monkeypatch, tmp_path):
     req = tmp_path / "base.txt"
-    req.write_text("discord.py[voice]==2.5.2\n")
+    req.write_text("discord.py[voice]==2.7.1\n")
     monkeypatch.setattr(install, "REQUIREMENTS", req)
-    monkeypatch.setattr(install.metadata, "version", lambda _: "2.5.2")
+    monkeypatch.setattr(install.metadata, "version", lambda _: "2.7.1")
     run = Mock(side_effect=[
         SimpleNamespace(returncode=1, stdout="broken requirement"),
         SimpleNamespace(returncode=0, stdout="nacl.secret\n"),

@@ -1,6 +1,14 @@
 # Changelog
 
-## Current development release — installer v2.3
+## Current development release — installer v2.4
+- Upgrade Discord.py to 2.7.1 with DAVE-compatible voice; local audio validates queued file identity, holds an authorized stream, blocks external media references and bounds library/queue size. Bloom's DJ has generation-scoped now-playing controls.
+- Graceful visible Ctrl+C child shutdown, bounded escalation, early-login and recovery lock handling. No unrelated processes are adopted or stopped.
+- Add a read-only upstream update preview, one optional verified local installation recovery bundle, explicit restore preview/confirmation and interrupted restore recovery; no media, credentials, automatic Git rollback or live Discord reset.
+- Add feature-level intent diagnostics with separate per-bot choices; Curse Presence is optional and defaults off. Cosmetic member scenes respect the output channel audience and avoid pinging or flooding members.
+- Add private server-wide warning summaries and cross-server/hierarchy regression checks.
+- Add short-lived player-bound campaign and relationship controls, private inventory viewing and 100 original offline trivia questions. Typed commands remain available.
+
+## Previous local-first expansion — installer v2.3
 - Unified runtime requirements, including Discord voice and Socket.IO client extras; installer verifies dependency imports and transitive requirements. Windows x64 and Linux x64 CI run the same checks.
 - Retain one rolling campaign recovery snapshot per channel, compact latest-finale metadata, bounded local delivery/audit receipts, and one setup backup per server. Added read-only installer storage reporting.
 - Bot Logs uses the same fail-closed reader permissions for event logging; cleanup uses transient exact-ID receipts to avoid duplicate log messages.

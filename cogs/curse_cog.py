@@ -4,6 +4,7 @@ import discord
 from src.curse_effects import CURSE_RESPONSES, CURSE_KEYWORDS
 from src.nickname_effects import NicknameEffects, CURSE_NAMES, curse_protected
 from src.persona_responses import ResponsePool
+from src.scene_audience import cosmetic_scene, safe_scene_name
 from src.custom_emoji import gift_emoji, character_line, send_character
 from discord.ext import commands, tasks
 import random
@@ -240,14 +241,15 @@ class CurseCog(commands.Cog):
         else:
             line = random.choice(self.negative_gift_responses)
         await channel.send(
-            f"{gift_emoji(guild, 'curse')} {recipient.display_name}, " + line.format(gift=gift["name"]) + gift_badge(gift),
+            f"{gift_emoji(guild, 'curse')} {safe_scene_name(recipient)}, " + line.format(gift=gift["name"]) + gift_badge(gift),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
         if gift["name"] == "a bucket of fent":
             await channel.send(
-                f"{recipient.display_name}, start a *fictional* chaos-party scene? (yes/no) "
-                "No actual member restrictions or role changes."
+                f"{safe_scene_name(recipient)}, start a *fictional* chaos-party scene? (yes/no) "
+                "No actual member restrictions or role changes.",
+                allowed_mentions=discord.AllowedMentions.none(),
             )
 
             def check(m: discord.Message) -> bool:
@@ -269,31 +271,20 @@ class CurseCog(commands.Cog):
                 )
                 for character in ["Curse", "Bloom", "Grimm"]:
                     await channel.send(
-                        random.choice(self.fent_party_success[character])
+                        random.choice(self.fent_party_success[character]),
+                        allowed_mentions=discord.AllowedMentions.none(),
                     )
-                for member in guild.members:
-                    if member.status == discord.Status.offline:
-                        continue
-                    if random.random() < 0.5:
-                        if member.bot:
-                            await channel.send(
-                                f"{member.display_name} {random.choice(self.fent_bot_responses)}"
-                            )
-                        else:
-                            minutes = random.randint(1, 3)
-                            await channel.send(
-                                f"{member.display_name} "
-                                f"{random.choice(self.fent_player_responses).format(minutes=minutes)}"
-                            )
+                await cosmetic_scene(channel.send, self.bot, guild, channel, self.fent_player_responses)
             else:
-                await channel.send(f"{recipient.display_name} keeps the bucket...")
+                await channel.send(f"{safe_scene_name(recipient)} keeps the bucket...", allowed_mentions=discord.AllowedMentions.none())
                 for character in ["Curse", "Bloom", "Grimm"]:
-                    await channel.send(random.choice(self.fent_party_fail[character]))
+                    await channel.send(random.choice(self.fent_party_fail[character]), allowed_mentions=discord.AllowedMentions.none())
                     if random.random() < 0.5:
                         minutes = random.randint(1, 3)
                         await channel.send(
-                            f"{recipient.display_name} "
-                            f"{random.choice(self.fent_player_responses).format(minutes=minutes)}"
+                            f"{safe_scene_name(recipient)} "
+                            f"{random.choice(self.fent_player_responses).format(minutes=minutes)}",
+                            allowed_mentions=discord.AllowedMentions.none(),
                         )
 
     @commands.Cog.listener()
@@ -416,22 +407,7 @@ class CurseCog(commands.Cog):
             await ctx.send(
                 "😼 Curse sends up an imaginary chaos cloud! Roleplay only; nobody is muted, timed out, or shadow-banned."
             )
-            for member in ctx.guild.members:
-                if member == self.bot.user:
-                    continue
-                if member.status == discord.Status.offline:
-                    continue
-                if random.random() < 0.5:
-                    if member.bot:
-                        await ctx.send(
-                            f"{member.display_name} {random.choice(self.fent_bot_responses)}"
-                        )
-                    else:
-                        minutes = random.randint(1, 3)
-                        await ctx.send(
-                            f"{member.display_name} "
-                            f"{random.choice(self.fent_player_responses).format(minutes=minutes)}"
-                        )
+            await cosmetic_scene(ctx.send, self.bot, ctx.guild, getattr(ctx, "channel", None), self.fent_player_responses)
         elif outcome < 0.66:
             await ctx.send("😼 *purrs softly* Maybe I'll spare you... for now.")
         else:

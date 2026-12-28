@@ -32,7 +32,7 @@ if SOCKET_SERVER:
     try:
         sio.connect(SOCKET_SERVER)
     except Exception as e:
-        log_message(f"Failed to connect to Socket.IO dashboard: {e}")
+        log_message(f"Failed to connect to Socket.IO dashboard: {type(e).__name__}")
 
 
 def send_status(status, message):
@@ -41,7 +41,7 @@ def send_status(status, message):
     try:
         sio.emit("bot_status", {"bot": "Grimm", "status": status, "message": message})
     except Exception as e:
-        log_message(f"SocketIO error: {e}")
+        log_message(f"SocketIO error: {type(e).__name__}")
 
 
 class GrimmCog(commands.Cog):
@@ -118,6 +118,11 @@ class GrimmCog(commands.Cog):
 
     async def cog_unload(self):
         self.daily_gift.cancel()
+        if SOCKET_SERVER:
+            try:
+                sio.shutdown()
+            except Exception as exc:
+                log_message(f"Could not close Socket.IO dashboard: {type(exc).__name__}")
 
     @tasks.loop(minutes=1)
     async def daily_gift(self):

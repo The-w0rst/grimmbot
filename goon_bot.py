@@ -1,5 +1,6 @@
 # Project repository: https://github.com/The-w0rst/grimmbot
 import os
+import atexit
 import logging
 import discord
 from discord.ext import commands
@@ -10,19 +11,30 @@ from src.error_handler import setup_error_handlers
 from src.supervisor import Supervisor
 from src import health as runtime_health
 from src.runtime_lock import RuntimeLock
+from src.runtime_shutdown import run_bot
 from src.command_help import send_catalog, send_all
 from src.command_routing import GOON_COGS, owner_for, admin_context, private_logs
 
-setup_logging("goon_bot.log")
+
+# Claim the runtime lock before logging, configuration, or any persisted state
+# is initialized. Refusal during maintenance must not mutate the save.
+runtime_lock = RuntimeLock("goon")
+if __name__ == "__main__":
+    runtime_lock.__enter__()
+    atexit.register(runtime_lock.close)
+
+if __name__ == "__main__":
+    setup_logging("goon_bot.log")
 logger = logging.getLogger(__name__)
 
 supervisor = Supervisor()
 
 # Load a single shared configuration file for all bots
 ENV_PATH = Path(__file__).resolve().parent / "config" / "setup.env"
-if not ENV_PATH.exists():
-    raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
-load_config({"DISCORD_TOKEN"})
+if __name__ == "__main__":
+    if not ENV_PATH.exists():
+        raise SystemExit("config/setup.env missing. Run 'python install.py' first.")
+    load_config({"DISCORD_TOKEN"})
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID") or 0) or None
 
@@ -132,16 +144,16 @@ async def load_startup_cogs():
             logger.info("Loaded %s", ext)
         except Exception as e:
             logger.warning("Failed to load %s: %s", ext, e)
+    supervisor.start()
     bot.loop.create_task(supervisor.watch())
 
 
 if __name__ == "__main__":
     check_required()
     bot.setup_hook = load_startup_cogs
-    with RuntimeLock("goon"):
+    with runtime_lock:
         try:
-            supervisor.start()
-            bot.run(DISCORD_TOKEN)
+            run_bot(bot, DISCORD_TOKEN, on_shutdown=supervisor.request_stop)
         finally:
             supervisor.stop()
             log_message("Goon shutting down")

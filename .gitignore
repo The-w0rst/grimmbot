@@ -122,3 +122,8 @@ config/campaign_hall.sqlite3*
 config/runtime-*.lock
 config/runtime-health-*.local.json
 config/runtime-health-*.local.tmp
+
+# Single verified local installation recovery bundle and bounded work directories.
+config/recovery-backup.zip
+config/.recovery-build/
+config/.recovery-txn/

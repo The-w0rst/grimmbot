@@ -5,7 +5,7 @@
 
 Hello, puny mortals. **Curse** speaking here. This repository holds me and my fellow goons in all our chaotic glory. Clone it from [GitHub](https://github.com/The-w0rst/grimmbot) if you dare and run whichever of us you want. I'm lightweight and unpredictable, just like the others.
 
-**Installer v2.3 | Local-first play** — AI is optional, not a requirement.
+**Installer v2.4 | Local-first play** — AI is optional, not a requirement.
 
 ## Quickstart
 
@@ -33,12 +33,15 @@ for new installs. OpenAI and Spotify keys are optional.
 
 - Three independent scripted personalities: Grimm (`!`), Bloom (`*`), Curse (`?`).
 - Opt-in, persistent [character bonds](docs/character_bonds.md), nine relationship branches and 27 scripted social scenes, [collectible gifts and trades](docs/scheduled-gifts.md), and
-  [local server events](docs/local-server-events.md) in Discord.
+  [local server events](docs/local-server-events.md) in Discord; scene menus and
+  [expanded offline trivia](docs/trivia.md) are optional.
 - [Neon Goon City campaign](docs/gameplay-README.md): scripted narration,
   gear, companion favors and trusted-bond bonuses, 15 optional side encounters, loot, private
-  story clues and campaign Hall of Heroes. Use `?cyberhelp` to view commands.
+  story clues and campaign Hall of Heroes. Use `?cyberhelp` to view commands,
+  or `?cyberstatus` for contextual player-bound buttons and private inventory.
 - Goon (`~`) supervises the full squad and provides private administration;
-  safe layout preview, optional role onboarding, health checks and cleanup.
+  safe layout preview, optional role onboarding, health checks, private
+  warning summaries and cleanup.
 
 ### API key notice
 
@@ -107,7 +110,7 @@ python generate_env.py
 ### Dependencies
 
 Runtime dependencies are listed in `requirements/base.txt` (including the
-Discord voice and Socket.IO client extras). The top-level `requirements.txt` references this same manifest. `install.py` checks package versions, transitive dependencies, and real imports before launching; it checks and installs them in the local
+Discord.py 2.7.1 encrypted DAVE voice, PyNaCl, davey, and Socket.IO client extras). The top-level `requirements.txt` references this same manifest. `install.py` checks package versions, transitive dependencies, and real imports before launching; it checks and installs them in the local
 virtual environment when required. `setup.sh` and `configure.py` use the same
 masked setup wizard; `configure.py` saves without launching. FFmpeg/FFprobe are external executables and
 are optional for authorized local audio playback; see
@@ -120,13 +123,17 @@ Stop the bots first and privately back up local state. Run from the clean Git
 checkout with the same virtual environment Python used for installation:
 
 ```bash
-python install.py --update
+python install.py --update-preview
+python install.py --update --backup-before-update
 python install.py --repair  # also run once when upgrading from older installers
 ```
 
 On Windows use `.venv\Scripts\python.exe install.py --update` if needed; on
 Linux/macOS use `.venv/bin/python install.py --update` or `bash update.sh`.
-The updater only fast-forwards a clean checkout, then runs the newly downloaded installer in repair mode. A
+The read-only preview reviews the configured upstream. The updater only fast-forwards
+a clean checkout while the bot locks are free, then runs the freshly downloaded
+installer in repair mode. The optional backup flag replaces one verified private
+local recovery bundle before pulling; see [local recovery](docs/recovery.md). A
 dirty or divergent checkout is refused. It never reconfigures credentials,
 changes Discord permissions, runs cleanup, resets progress or restarts the
 bots. Start them explicitly and review an optional setup preview after updating.
@@ -144,7 +151,8 @@ character separately as well):
 On Linux/macOS use `.venv/bin/python goon_bot.py`. Substitute `grimm_bot.py`,
 `bloom_bot.py`, or `curse_bot.py` if intentionally running one character.
 If you used an already active virtual environment instead of `.venv`, use
-that verified interpreter. Ctrl+C stops the visible supervisor.
+that verified interpreter. Press Ctrl+C once and allow [graceful shutdown](docs/shutdown.md) to complete;
+the supervisor requests a cooperative stop from its owned children before escalating.
 
 Each bot now speaks in colorful embeds—Tiffany blue for Grimm, orange for Bloom
 and deep red for Curse—making it easy to tell who's talking at a glance.
@@ -162,6 +170,8 @@ Use each bot's prefix followed by `help` for a quick rundown:
 !health    # or *health or ?health to view bot health
 !status    # check Grimm's own connection status
 ~health    # squad health; private Bot Logs
+~intents   # feature-specific Gateway intent prerequisites; private Bot Logs
+~serverwarnings  # private warning overview
 ```
 
 The [current command reference](command.txt) is generated from all four offline startup catalogs using `python tools/generate_command_reference.py`; CI verifies it against the actual registrations. In Discord, `!help-admin`, `*help-admin`, `?help-admin` and `~help-admin` list restricted commands with their required access; Goon uses private Bot Logs, including `~help` and `~permissions`.
@@ -169,6 +179,7 @@ The [current command reference](command.txt) is generated from all four offline 
 The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybercheat` for a no-ID owner-only testing menu (the legacy ID-targeted `?cybertest` remains available), then explicitly enable private CHEAT MODE and one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign, or [finish a boss](docs/campaign_boss_finish.md) with twenty randomized comedic defeats and normal victory rewards. Public invocations do not execute; the cheat marker and audit remain private. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls. The [pinned welcome](docs/campaign-welcome.md) and [Neon Hall of Heroes](docs/campaign_hall.md) keep play easy to start and preserve the public chronicle and finale rankings.
 
 For details on the modules, see [`docs/cogs_overview.md`](docs/cogs_overview.md).
+The [release validation checklist](docs/release-validation.md) separates offline checks from live Discord verification.
 
 ## Testing
 Install the dev dependencies and run the test suite:
@@ -488,4 +499,4 @@ check award status.
 
 ### Local storage
 
-The configured campaign channel keeps one active save and one rolling recovery save; the Hall keeps public rankings in Discord. Use `python install.py --storage` for local size and integrity checks. See [storage policy](docs/storage-policy.md).
+The configured campaign channel keeps one active save and one rolling recovery save; the Hall keeps public rankings in Discord. Use `python install.py --storage` for local size and integrity checks or `--backup`, `--restore-preview` and `--restore` for the one optional local installation recovery bundle. See [storage policy](docs/storage-policy.md) and [local recovery](docs/recovery.md).

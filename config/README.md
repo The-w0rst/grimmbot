@@ -73,7 +73,8 @@ at https://github.com/The-w0rst/grimmbot
 | `GRIMM_MEMBERS_INTENT` | Match Grimm's Developer Portal Server Members Intent |
 | `BLOOM_MEMBERS_INTENT` | Match Bloom's Server Members Intent |
 | `CURSE_MEMBERS_INTENT` | Match Curse's Server Members Intent |
-| `GOON_MEMBERS_INTENT` | Match Goon's Server Members Intent (needed for newcomer onboarding) |
+| `GOON_MEMBERS_INTENT` | Match Goon's Server Members Intent (needed for newcomer roster verification) |
+| `CURSE_PRESENCES_INTENT` | Optional online-member scenes; default false; also requires Curse Members Intent |
 | `AI_MODEL` | Optional OpenAI text model |
 | `AI_DAILY_REQUESTS` | Shared UTC daily request cap (100 by default) |
 | `AI_DAILY_TOKENS` | Shared UTC daily token cap (25,000) |
@@ -126,6 +127,7 @@ These files are created locally and must never be committed or shared publicly:
 - `ai_usage.sqlite3`, `account_monitor_state.json`, `ai_paused.flag` – private AI limits and status.
 - `guild_layouts.json`, `guild_layouts.json.bak`, `guild_access_backups.json` – setup mapping and bounded permission recovery snapshots.
 - `dj_preferences.json` – local server playback preferences.
+- `recovery-backup.zip` – the one optional private verified runtime bundle; `.recovery-build/` and `.recovery-txn/` are private temporary recovery workspaces.
 - `personalities.local.json`, `command-help-*.local.json` – ignored personality overrides and command menus.
 
 SQLite write-ahead logs, shared-memory files, and journals are private too.

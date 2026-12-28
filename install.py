@@ -18,6 +18,8 @@ import warnings
 import venv
 from src.invite_permissions import MATRIX, PRESETS, MANAGED_PRESETS, PRESET_NOTES, invite_url
 from src.api_utils import persona_keys
+from src.intent_diagnostics import selected_bases, requested_flags, profile_rows, flag_row, feature_rows
+from src.installation_recovery import maintenance
 
 ROOT = Path(__file__).resolve().parent
 TEMPLATE_PATH = ROOT / "config" / "env_template.env"
@@ -28,13 +30,14 @@ REQUIREMENTS = ROOT / "requirements" / "base.txt"
 # cannot be mistaken for a complete install.
 EXTRA_DISTRIBUTIONS = {
     "PyNaCl": "Discord voice",
+    "davey": "Discord encrypted voice (DAVE)",
     "websocket-client": "Socket.IO client",
 }
 RUNTIME_IMPORTS = (
     "discord", "dotenv", "socketio", "openai", "yt_dlp", "lavalink",
-    "colorama", "requests", "bs4", "PIL.Image", "nacl.secret", "websocket",
+    "colorama", "requests", "bs4", "PIL.Image", "nacl.secret", "davey", "websocket",
 )
-VERSION = "2.3"
+VERSION = "2.4"
 PERSONAS = (
     ("GRIMM", "Grimm", "teal", "!"),
     ("BLOOM", "Bloom", "orange", "*"),
@@ -216,7 +219,16 @@ def continue_setup(python, args, *, skip_deps=False):
         launch.append("--repair")
     if args.no_color:
         launch.append("--no-color")
-    return subprocess.call(launch, cwd=ROOT)
+    # The inner wizard shares the visible console and inherits interactive
+    # stdin. subprocess.call would kill it immediately after a Ctrl+C.
+    from src.runtime_shutdown import LAUNCH_GRACE_SECONDS, stop_processes
+    process = subprocess.Popen(launch, cwd=ROOT)
+    try:
+        return process.wait()
+    except KeyboardInterrupt:
+        # Give the inner wizard's own Ctrl+C handler time to stop its squad.
+        stop_processes([process], grace=LAUNCH_GRACE_SECONDS + 10)
+        return 130
 
 
 def install_requirements(args):
@@ -285,6 +297,7 @@ def permission_menu():
     print("  Invite requests only; the installer never changes Discord permissions.")
     print("  Setup needs Manage Channels/Manage Roles; server rename and welcome-channel changes need Manage Server.")
     print("  Role hierarchy, channel permissions and separately enabled Discord intents still apply.")
+    print("  Message Content is required; Members is optional per bot; Presence is optional for Curse only.")
     saved = read_existing(SETUP_PATH).get("DISCORD_PERMISSION_PRESET")
     default = next((key for key, preset in PERMISSION_CHOICES.items() if preset == saved), "3")
     choice = prompt_choice("Invite permissions", PERMISSION_CHOICES, default)
@@ -365,17 +378,24 @@ def local_features_guidance(required):
         "Optional character bonds, scripted social scenes and collectible gifts use local game data.",
         "Each character's relationship is opt-in; leave anytime to remove that saved profile.",
         "Use !bond for Grimm, *bond for Bloom or ?bond for Curse (selected bots only).",
+        "Relationship scenes offer short-lived, player-specific menus; typed commands still work.",
         "Some features depend on Discord permissions, safe role hierarchy and member intent.",
     ]
+    if "GRIMM_DISCORD_TOKEN" in required:
+        lines.append("Grimm: !trivia categories includes science, gaming, general, squad and math.")
+    if "BLOOM_DISCORD_TOKEN" in required:
+        lines.append("Bloom: optional encrypted local voice and DJ buttons; FFmpeg and authorized audio required.")
     if "CURSE_DISCORD_TOKEN" in required:
         lines.extend([
             "Neon Goon City: use ?cyberhelp for its campaign guide and local encounters/favors.",
+            "Status, quest and tactics can display personal action buttons; My inventory is private.",
             "AI narration is optional; private story messages require player opt-in.",
             "The server owner's ?cybercheat menu is DM-only (CHEAT MODE remains private).",
         ])
     if "DISCORD_TOKEN" in required:
         lines.extend([
             "Full squad: use ~health and ~permissions in private Bot Logs for Goon's checks.",
+            "Use ~intents for Gateway prerequisites and ~serverwarnings for private warning counts.",
             "Goon supervises the selected personality processes; do not launch duplicate copies.",
         ])
     panel("PLAY WITHOUT AN AI KEY", lines)
@@ -390,6 +410,9 @@ def update_guidance():
         "Run install.py --storage for a read-only local size and campaign integrity report.",
         "Stop running bots before updating; explicitly restart them after a successful update.",
         "To review new features, run install.py --preview (no files or Discord changes).",
+        "To review upstream changes, run install.py --update-preview (no checkout changes).",
+        "Optional: install.py --backup keeps one verified local data bundle; --restore-preview reviews recovery.",
+        "Use install.py --update --backup-before-update for a verified rolling snapshot before the pull.",
         "Existing-server onboarding/access is optional: review the server setup preview after restart.",
         "Goons/Goonets replace Member for new arrivals; legacy Member access remains until a verified choice.",
         "Existing channel overwrite and safe role normalization changes require preview/confirmation; no private widening.",
@@ -523,6 +546,7 @@ def summary(values, profile, required, preview=False):
         "Preview only — no files changed." if preview else "Ready to save config/setup.env.",
     ])
     panel("04  REVIEW YOUR SETUP", lines)
+    panel("PRIVILEGED INTENT CAPABILITY PLAN | LOCAL SETTINGS", profile_rows(required, values))
 
 
 def quote_env(value):
@@ -551,13 +575,17 @@ def run_discord_checks(values, required):
     all_valid = True
     for field in sorted(required):
         base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
+        requested = requested_flags(base, values)
         result = check_token(
             values.get(field, ""), values.get(f"{base}_APPLICATION_ID", ""),
-            values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true",
+            requested["members"], requested["presences"],
         )
         status(f"{base}: {result.identity or 'not verified'}", result.valid)
         for message in result.messages:
             print("   " + message)
+        print("   " + flag_row(base, requested, result.grants))
+        for row in feature_rows(base, requested, result.grants):
+            print("   " + row)
         if result.valid and result.application_id:
             values[f"{base}_APPLICATION_ID"] = result.application_id
         all_valid = all_valid and result.valid
@@ -574,13 +602,17 @@ def prompt_discord_credentials(values, field, base, token_label, app_label, pres
         if not verify:
             return None
         from src.install_preflight import check_token
+        requested = requested_flags(base, values)
         result = check_token(values[field], values.get(app_field, ""),
-                             values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true")
+                             requested["members"], requested["presences"])
         expected = values.get(app_field, "")
         accepted = bool(result.identity and result.application_id and (not expected or expected == result.application_id))
         status(f"{base}: Discord token accepted for {result.identity}." if accepted else f"{base}: Discord token not verified.", accepted)
         for message in result.messages:
             print("   " + message)
+        print("   " + flag_row(base, requested, result.grants))
+        for row in feature_rows(base, requested, result.grants):
+            print("   " + row)
         if accepted:
             values[app_field] = result.application_id
             return result.valid
@@ -605,6 +637,8 @@ def local_doctor(online=False):
            bool(required) and configured == len(required))
     if online and required:
         return 0 if run_discord_checks(values, required) and not gaps else 1
+    if required:
+        panel("PRIVILEGED INTENTS | PORTAL NOT CHECKED", profile_rows(required, values))
     return 0 if not gaps and required and configured == len(required) else 1
 
 
@@ -641,20 +675,28 @@ def configure_env(required=None, profile="Full squad", preset=None):
     if preset:
         values["DISCORD_PERMISSION_PRESET"] = preset
         print("  Application IDs are public identifiers, not secret tokens.")
-        print("  Server Members Intent is separate from the invite permissions.")
-        print("  Enable it for newcomer role assignment, greetings and other member-event features.")
-        print("  Only answer yes if you enabled it for all selected bots in the Developer Portal.")
-        bases = ["GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN") for field in required]
-        retained = bool(bases) and all(existing.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true" for base in bases)
-        members = ask_yes("Have you enabled Server Members Intent for the selected bots?", retained)
-        for field in required:
-            base = "GOON" if field == "DISCORD_TOKEN" else field.removesuffix("_DISCORD_TOKEN")
-            values[f"{base}_MEMBERS_INTENT"] = str(members).lower()
+        print("  Privileged Gateway intents are separate from invite permissions.")
+        print("  Message Content is always requested: prefix commands need it.")
+        print("  Members enables member-event and roster features. Choose separately for each bot.")
+        for base in selected_bases(required):
+            key = f"{base}_MEMBERS_INTENT"
+            retained = requested_flags(base, existing)["members"]
+            members = ask_yes(f"Request Server Members Intent for {base.title()}? (Enable in Discord Portal first.)", retained)
+            values[key] = str(members).lower()
+            if base == "CURSE":
+                if members:
+                    presence = ask_yes("Request Presence Intent for Curse's optional online-member scenes? (Enable in Portal first.)",
+                                       existing.get("CURSE_PRESENCES_INTENT", "false").lower() == "true")
+                    values["CURSE_PRESENCES_INTENT"] = str(presence).lower()
+                elif values.get("CURSE_PRESENCES_INTENT", "false").lower() == "true":
+                    print("  Curse's saved Presence preference is preserved but inactive until Members is requested.")
+        panel("SELECTED PROFILE | INTENT PLAN", profile_rows(required, values))
     panel("CONNECT DISCORD | FOUR SIMPLE STEPS", [
         "1. Open https://discord.com/developers/applications",
         "2. Create a separate application for each selected bot.",
         "3. In Bot, copy the bot token privately; enable Message Content Intent.",
-        "   Server Members Intent is needed for automatic newcomer onboarding and member event features.",
+        "   Match the per-bot Members choices above; only Curse may optionally request Presence.",
+        "   Gated onboarding requires Goon roster access and Bloom arrival events.",
         "4. In General Information, copy the public Application ID.",
         "   This wizard will print invitation links after you confirm setup.",
     ])
@@ -785,17 +827,17 @@ def choose_bot(config=None):
         choice = "4"
     _, script, _ = available[choice]
     status(f"Starting {script}. Press Ctrl+C to stop.")
-    if choice == "4":
-        bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
-        process = subprocess.Popen([sys.executable, script], cwd=ROOT, env=bot_env)
-        try:
-            process.wait()
-        except KeyboardInterrupt:
-            process.terminate()
-            process.wait()
-    else:
-        bot_env = {k: v for k, v in os.environ.items() if k not in {"OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN"}}
-        subprocess.call([sys.executable, script], cwd=ROOT, env=bot_env)
+    from src.runtime_shutdown import child_environment, close_parent_pipe, LAUNCH_GRACE_SECONDS, stop_processes
+    process = subprocess.Popen([sys.executable, script], cwd=ROOT, env=child_environment(), stdin=subprocess.PIPE)
+    try:
+        result = process.wait()
+        if result:
+            status(f"{script} exited with code {result}. Check the terminal and bot logs.", False)
+    except KeyboardInterrupt:
+        status("Stopping the selected bot(s); waiting for a clean shutdown.")
+        stop_processes([process], grace=LAUNCH_GRACE_SECONDS)
+    finally:
+        close_parent_pipe(process)
 
 
 def preview():
@@ -803,7 +845,7 @@ def preview():
     step(1, "PREFLIGHT", "Check Python and the isolated bot environment.")
     status("Python 3.12 (example)")
     step(2, "DEPENDENCIES", "Install or verify the runtime packages and transitive imports.")
-    status("Discord voice, Socket.IO client, API libraries and local features (example)")
+    status("Encrypted Discord voice (DAVE), Socket.IO client, API libraries and local features (example)")
     print("  FFmpeg and FFprobe are optional external tools for local voice playback.")
     step(3, "CONFIGURE", "Choose your squad and enter only the keys you need.")
     panel("01  CHOOSE YOUR SQUAD", [
@@ -836,6 +878,79 @@ def preview():
     print("Curse: That was painless. This is a preview; no files changed.")
 
 
+def _print_recovery_manifest(manifest):
+    print(f"  Created UTC: {manifest['created']}")
+    print(f"  Source commit: {manifest['commit'] or 'not available'}")
+    print(f"  {len(manifest['files'])} runtime files; verified checksums and data integrity.")
+    print("  Excludes setup.env, media, logs, virtual environments, AI usage budget and watchdog state.")
+    print("  The bundle contains private gameplay/server data and is not encrypted; keep it local.")
+
+
+def recovery_command(args):
+    from src import installation_recovery as recovery
+
+    try:
+        if args.backup:
+            print("One local recovery bundle: config/recovery-backup.zip (max 256 MiB of data).")
+            if not ask_yes("Create or replace the rolling recovery bundle?", False):
+                print("Backup cancelled. Existing bundle unchanged.")
+                return 0
+            manifest = recovery.create_backup(ROOT)
+            _print_recovery_manifest(manifest)
+            status("Rolling recovery bundle verified and saved.")
+            return 0
+        if args.restore_recover:
+            if not ask_yes("Recover an interrupted restore before launching any bots?", False):
+                print("Recovery cancelled. Do not start bots if restore staging remains.")
+                return 0
+            changed = recovery.recover_interrupted(ROOT)
+            status("Interrupted restore staging recovered." if changed else "No interrupted restore found.")
+            return 0
+        manifest, replace, remove, fingerprint = recovery.preview_restore(ROOT)
+        panel("LOCAL RESTORE PREVIEW", [
+            "Stop Goon, Grimm, Bloom and Curse. Restoring earlier local state loses newer local progress.",
+            "Restoring local data cannot rewind Discord messages, channel roles, already-delivered rewards,",
+            "or external state; replaying a restored campaign may change future reward recognition.",
+            "Source code/dependencies and credentials are not restored. Review the source commit first.",
+        ])
+        _print_recovery_manifest(manifest)
+        print("  Restores/replaces: " + ", ".join(replace))
+        print("  Removes known local files absent from that snapshot and old SQLite sidecars: "
+              + (", ".join(remove) if remove else "none"))
+        if args.restore_preview:
+            print("Preview only — no installed files or Discord state changed.")
+            return 0
+        if input("  Type RESTORE to replace exactly this local snapshot: ").strip() != "RESTORE":
+            print("Restore cancelled. No installed state changed.")
+            return 0
+        recovery.restore_backup(ROOT, manifest, replace, remove, fingerprint)
+        status("Local restore complete. No code, credentials, Discord setup or bot launch performed.")
+        return 0
+    except (KeyboardInterrupt, EOFError):
+        print("Recovery command cancelled. If restore staging remains, run install.py --restore-recover.")
+        return 130
+    except (recovery.RecoveryError, OSError) as exc:
+        # Only RecoveryError exposes safe fixed text; filesystem errors may
+        # expose local paths. Never echo archive content or raw SQLite errors.
+        status(str(exc) if isinstance(exc, recovery.RecoveryError) else "Recovery filesystem operation could not complete.", False)
+        return 1
+
+
+def update_preview_command():
+    from src.update_preview import PreviewError, preview_update
+
+    try:
+        compatible, lines = preview_update(ROOT)
+        panel("UPSTREAM UPDATE REVIEW", lines + [
+            "Actual update requires a clean checkout, a Git fast-forward and verified dependency repair.",
+            "No checkout, dependency, Discord, or bot process changes were made for this preview.",
+        ])
+        return 0 if compatible else 1
+    except PreviewError as exc:
+        status(str(exc), False)
+        return 1
+
+
 def main():
     global USE_COLOR
     parser = argparse.ArgumentParser(description="Configure your Goon Squad Discord bots.")
@@ -847,9 +962,21 @@ def main():
     parser.add_argument("--online", action="store_true", help="With --doctor, verify bot tokens with Discord.")
     parser.add_argument("--repair", action="store_true", help="Repair missing or mismatched dependencies without launching.")
     parser.add_argument("--update", action="store_true", help="Fast-forward a clean Git checkout, then repair dependencies.")
+    parser.add_argument("--update-preview", action="store_true", help="Read-only upstream revision and compatibility review.")
+    parser.add_argument("--backup", action="store_true", help="Verify and replace one local runtime recovery bundle.")
+    parser.add_argument("--restore-preview", action="store_true", help="Verify the rolling bundle and preview local restore.")
+    parser.add_argument("--restore", action="store_true", help="Preview and explicitly confirm local state restoration while bots are stopped.")
+    parser.add_argument("--restore-recover", action="store_true", help="Recover a previously interrupted local restore.")
+    parser.add_argument("--backup-before-update", action="store_true", help="With --update, verify a rolling local backup before pulling.")
     parser.add_argument("--no-color", action="store_true", help="Disable terminal colors.")
     parser.add_argument("--skip-deps", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    recovery_modes = (args.backup, args.restore_preview, args.restore, args.restore_recover, args.update_preview)
+    other_modes = (args.preview, args.monitor, args.storage, args.doctor, args.update, args.repair, args.configure_only)
+    if sum(recovery_modes) > 1 or (any(recovery_modes) and any(other_modes)):
+        parser.error("Choose one recovery/update-preview operation at a time.")
+    if args.backup_before_update and not args.update:
+        parser.error("--backup-before-update requires --update.")
     USE_COLOR = USE_COLOR and not args.no_color
     if os.name == "nt" and USE_COLOR:
         try:
@@ -857,6 +984,10 @@ def main():
             just_fix_windows_console()
         except ImportError:
             USE_COLOR = False
+    if args.update_preview:
+        return update_preview_command()
+    if any(recovery_modes):
+        return recovery_command(args)
     if args.storage:
         from src.storage_health import storage_report
         healthy, lines = storage_report(ROOT)
@@ -882,30 +1013,49 @@ def main():
             return subprocess.call(launch, cwd=ROOT)
         return local_doctor(args.online)
     if args.update:
+        from src import installation_recovery as recovery
+
         update_guidance()
         try:
             if subprocess.check_output(["git", "status", "--porcelain"], text=True).strip():
                 print("Update refused: uncommitted files exist. Commit or stash them yourself first.")
                 return 1
-            subprocess.check_call(["git", "pull", "--ff-only"])
+            # Hold all bot locks through Git and dependency repair. Never update
+            # running code or start bots, even if the operator reopens a terminal.
+            with maintenance(ROOT) as config:
+                if args.backup_before_update:
+                    manifest = recovery.create_backup(ROOT, locked_config=config)
+                    _print_recovery_manifest(manifest)
+                    status("Pre-update recovery bundle verified.")
+                subprocess.check_call(["git", "pull", "--ff-only"])
+                status("Source updated. No Discord setup, cleanup, or bot restart was performed.")
+                # Re-exec the newly downloaded dependency checks and manifest.
+                python = environment_python()
+                interpreter = str(python) if python.exists() else sys.executable
+                launch = [interpreter, str(ROOT / "install.py"), "--repair"]
+                if args.no_color:
+                    launch.append("--no-color")
+                if args.skip_deps:
+                    launch.append("--skip-deps")
+                try:
+                    result = subprocess.call(launch, cwd=ROOT)
+                except OSError:
+                    result = 1
+                if result:
+                    status("Source updated, but dependency repair did not pass. Do not start the bots.", False)
+                    print("  Retry install.py --repair. To return to a known-good source version, review Git history")
+                    print("  and the commit recorded by install.py --restore-preview; see docs/recovery.md.")
+                    print("  No automatic Git reset is performed.")
+                return result
+        except recovery.RecoveryError as exc:
+            status(str(exc), False)
+            return 1
         except (OSError, subprocess.CalledProcessError):
             status("Update stopped: Git could not fast-forward. Check the checkout and remote; no bot restart performed.", False)
             return 1
-        status("Source updated. No Discord setup, cleanup, or bot restart was performed.")
-        # This process imported the old installer before the fast-forward.
-        # Re-exec to use the newly downloaded dependency checks and manifest.
-        python = environment_python()
-        interpreter = str(python) if python.exists() else sys.executable
-        launch = [interpreter, str(ROOT / "install.py"), "--repair"]
-        if args.no_color:
-            launch.append("--no-color")
-        if args.skip_deps:
-            launch.append("--skip-deps")
-        try:
-            return subprocess.call(launch, cwd=ROOT)
-        except OSError:
-            status("Source updated, but could not open dependency repair. Run install.py --repair before starting bots.", False)
-            return 1
+        except KeyboardInterrupt:
+            status("Update interrupted. Verify Git and run install.py --repair before launching; no bots were started.", False)
+            return 130
     if args.repair:
         try:
             result = install_requirements(args)

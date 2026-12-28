@@ -177,3 +177,41 @@ def test_startup_without_api_keys(isolated_repo, entry):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "STARTED" in result.stdout
     assert "Failed to load cogs." not in result.stderr
+
+
+@pytest.mark.parametrize("entry", ["grimm_bot.py", "bloom_bot.py", "curse_bot.py", "goon_bot.py"])
+@pytest.mark.parametrize("pending_restore", [True, False])
+def test_entrypoint_declines_recovery_or_maintenance_before_writes(isolated_repo, entry, pending_restore):
+    from src.runtime_lock import ALREADY_RUNNING, RESTORE_PENDING, RuntimeLock
+
+    config = isolated_repo / "config"
+    persona = entry.split("_")[0]
+    txn = config / ".recovery-txn"
+    lock = RuntimeLock(persona, config, maintenance=True)
+    if pending_restore:
+        txn.mkdir()
+        expected_exit = RESTORE_PENDING
+    else:
+        assert lock.acquire()
+        expected_exit = ALREADY_RUNNING
+    try:
+        # Compare real files including runtime logs. A refused entrypoint must
+        # not create, update or rotate any installed state.
+        def snapshot():
+            return {
+                str(path.relative_to(isolated_repo)): (path.stat().st_mtime_ns, path.stat().st_size)
+                for directory in (config, isolated_repo / "logs")
+                for path in directory.rglob("*") if path.is_file()
+                and "__pycache__" not in path.parts
+            }
+        before = snapshot()
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        proc = subprocess.run([sys.executable, str(isolated_repo / entry)], cwd=isolated_repo,
+                              env=env, capture_output=True, text=True, timeout=15)
+        assert proc.returncode == expected_exit, proc.stdout + proc.stderr
+        assert snapshot() == before
+    finally:
+        lock.close()
+        if pending_restore:
+            txn.rmdir()

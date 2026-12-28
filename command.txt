@@ -117,7 +117,7 @@ docs/admin_commands.md.
 
 #### Trivia
 
-- `!trivia` - Ask a random trivia question and wait for an answer.
+- `!trivia [category=random]` - Play offline trivia: random, math, science, gaming, general, squad, custom or categories. Cooldown: 1 use per 3s.
 
 #### Utility
 
@@ -480,6 +480,7 @@ docs/admin_commands.md.
 - `~clearwarnings <member> <reason>` - Clear all active warnings for a member, with a required reason and retained history.; aliases: `~clearwarns <member> <reason>`; requires: moderate members, server administrator
 - `~kick <member> [reason]` - Kick a member from the server.; requires: kick members, server administrator
 - `~mute <member> <seconds> [reason]` - Temporarily mute a member (1 second to 28 days).; requires: moderate members, server administrator
+- `~serverwarnings [page]` - Show active warning counts across this server, in private Bot Logs only.; requires: administrator, server administrator
 - `~warn <member> <reason>` - Record a persistent warning for a member. A reason is required; no DM is sent.; requires: moderate members, server administrator
 - `~warnings <member> [limit=10]` - List up to 20 active warning reasons for a member in this server.; requires: moderate members, server administrator
 
@@ -487,6 +488,10 @@ docs/admin_commands.md.
 
 - `~giftgrant <member> <common|rare|legendary> <item name>` - Server owner only: award a custom collectible without changing roles or daily gifts. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
 - `~ownercollection <member> [all|grimm|bloom|curse|cyber|owner] [page]` - Server owner only: privately inspect a member's collectible inventory. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
+
+#### Permissions
+
+- `~intents` - Private feature-by-feature Gateway intent diagnostic for the squad.; requires: server administrator
 
 #### Reaction Roles
 

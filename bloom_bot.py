@@ -15,13 +15,14 @@ import discord
 from discord.ext import commands, tasks
 import random
 import os
+import atexit
 import asyncio
 import openai
 import datetime
 import logging
 from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
-from src import dj_preferences
+from src import dj_preferences, local_audio
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.command_help import send_catalog, send_all, publish_basic_catalog
@@ -35,9 +36,18 @@ from src.command_routing import (
 from src.server_layout import public_announcement_channel
 from src import personality, squad_events, health as runtime_health
 from src.runtime_lock import RuntimeLock
+from src.runtime_shutdown import run_bot
 from pathlib import Path
 from src.logger import setup_logging, log_message
 from src.error_handler import setup_error_handlers
+
+
+# Claim the runtime lock before logging, configuration, or any persisted state
+# is initialized. Refusal during maintenance must not mutate the save.
+runtime_lock = RuntimeLock("bloom")
+if __name__ == "__main__":
+    runtime_lock.__enter__()
+    atexit.register(runtime_lock.close)
 
 # Embed color for Bloom (orange)
 BLOOM_COLOR = discord.Colour.orange()
@@ -871,36 +881,68 @@ async def drama(ctx, *, song: str | None = None):
 @commands.cooldown(3, 60, commands.BucketType.user)
 async def play(ctx, *, query: str):
     """Play a track supplied in the authorized local audio library."""
-    path = dj_preferences.resolve_track(query)
+    path = await asyncio.to_thread(dj_preferences.resolve_track, query)
     if path is None:
         await ctx.send("Choose an exact title from localtracks/dj. External URLs are disabled.")
         return
     if not ctx.author.voice or not ctx.author.voice.channel:
         await ctx.send("Join a voice channel first.")
         return
-    voice = ctx.voice_client
-    if voice is None:
-        voice = await ctx.author.voice.channel.connect()
-    if voice.channel != ctx.author.voice.channel or voice.is_playing() or voice.is_paused():
-        await ctx.send("I'm busy in a voice session. Join my current channel or wait.")
+    try:
+        ticket = dj_preferences.track_ticket(path)
+    except (OSError, ValueError, RuntimeError):
+        await ctx.send("This local track is unavailable or has changed. Try again.")
         return
-    source = await discord.FFmpegOpusAudio.from_probe(str(path))
-    voice.play(source)
-    dj_preferences.record_title(ctx.guild.id, path.stem)
-    await ctx.send(f"Now playing: {path.stem}")
+    if not local_audio.shutil.which("ffmpeg"):
+        await ctx.send("Local voice playback needs FFmpeg. Text features still work.")
+        return
+    async with local_audio.voice_lock(bot, ctx.guild.id, {}):
+        voice = ctx.voice_client
+        if voice is None:
+            try:
+                voice = await ctx.author.voice.channel.connect()
+            except (discord.DiscordException, OSError, RuntimeError, asyncio.TimeoutError):
+                await ctx.send("Could not connect to encrypted Discord voice. Check permissions and voice dependencies.")
+                return
+        if (not ctx.author.voice or voice.channel != ctx.author.voice.channel
+                or voice.is_playing() or voice.is_paused()):
+            await ctx.send("I'm busy in a voice session. Join my current channel or wait.")
+            return
+        source = None
+        try:
+            source = local_audio.create_source(ticket)
+            voice.play(source)
+        except (OSError, ValueError, RuntimeError, discord.DiscordException):
+            if source is not None:
+                source.cleanup()
+            await ctx.send("This local track is unavailable, changed or unsupported.")
+            return
+        try:
+            dj_preferences.record_title(ctx.guild.id, path.stem)
+        except (OSError, ValueError):
+            logger.warning("Unable to save local listening preferences")
+        await ctx.send(f"Now playing: {path.stem[:200]}", allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.command()
 async def stop(ctx):
     """Stop playback and disconnect."""
-    if not ctx.voice_client or not ctx.voice_client.is_connected():
-        await ctx.send("I'm not connected to a voice channel; nothing to stop.")
+    if ctx.guild is None:
+        await ctx.send("Use music queue controls in a server rather than a DM.")
         return
-    if not ctx.author.voice or ctx.author.voice.channel != ctx.voice_client.channel:
-        await ctx.send("Join the bot's voice channel first.")
-        return
-    await ctx.voice_client.disconnect()
-    await ctx.send("Disconnected.")
+    async with local_audio.voice_lock(bot, ctx.guild.id, {}):
+        if not ctx.voice_client or not ctx.voice_client.is_connected():
+            await ctx.send("I'm not connected to a voice channel; nothing to stop.")
+            return
+        if not ctx.author.voice or ctx.author.voice.channel != ctx.voice_client.channel:
+            await ctx.send("Join the bot's voice channel first.")
+            return
+        try:
+            await ctx.voice_client.disconnect()
+        except (discord.DiscordException, OSError, RuntimeError):
+            await ctx.send("Could not fully disconnect from voice. Try again.")
+            return
+        await ctx.send("Disconnected.")
 
 
 @bot.command()
@@ -1009,8 +1051,8 @@ async def setup_hook():
 if __name__ == "__main__":
     check_required()
     bot.setup_hook = setup_hook
-    with RuntimeLock("bloom"):
+    with runtime_lock:
         try:
-            bot.run(DISCORD_TOKEN)
+            run_bot(bot, DISCORD_TOKEN)
         finally:
             log_message("Bloom shutting down")

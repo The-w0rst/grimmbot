@@ -7,6 +7,8 @@ import sqlite3
 
 DB_PATH = Path(__file__).resolve().parents[1] / "config" / "moderation_warnings.sqlite3"
 MAX_REASON = 500
+SUMMARY_PAGE_SIZE = 15
+MAX_SUMMARY_PAGE = 1000
 
 
 def valid_reason(value):
@@ -76,6 +78,28 @@ class WarningStore:
                 "ORDER BY id DESC LIMIT ?", (guild_id, member_id, limit),
             ).fetchall()
             return self._count(db, guild_id, member_id), rows
+
+    def server_summary(self, guild_id, page=1):
+        """Read active counts per member without exposing warning text or other guilds."""
+        if type(page) is not int or not 1 <= page <= MAX_SUMMARY_PAGE:
+            raise ValueError(f"Choose a page from 1 to {MAX_SUMMARY_PAGE}.")
+        if not self.path.exists():
+            return 0, 0, []
+        # No new database, schema writes, or permission changes on an overview.
+        uri = Path(self.path).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db, db:
+            db.execute("BEGIN")
+            total, members = db.execute(
+                "SELECT COUNT(*), COUNT(DISTINCT member_id) FROM warnings WHERE guild_id = ? AND cleared_at IS NULL",
+                (guild_id,),
+            ).fetchone()
+            rows = db.execute(
+                "SELECT member_id, COUNT(*), MAX(created_at) FROM warnings "
+                "WHERE guild_id = ? AND cleared_at IS NULL GROUP BY member_id "
+                "ORDER BY COUNT(*) DESC, member_id ASC LIMIT ? OFFSET ?",
+                (guild_id, SUMMARY_PAGE_SIZE, (page - 1) * SUMMARY_PAGE_SIZE),
+            ).fetchall()
+            return total, members, rows
 
     def clear(self, guild_id, member_id, actor_id, reason):
         reason = valid_reason(reason)

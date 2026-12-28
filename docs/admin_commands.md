@@ -23,6 +23,12 @@ independent process. Stop the visible supervisor before updating.
   and the reason. It does not send a DM or apply a timeout.
 - `~warnings @member [limit]` shows active warning reasons from this server
   only. The default is 10; choose 1–20.
+- `~serverwarnings [page]` shows server-wide active warning counts, ordered
+  by count then member ID, 15 distinct member IDs per page. It is read-only,
+  omits reasons and mentions, includes records for departed members, and
+  uses the same verified private Bot Logs administrator gate. No other
+  server's records appear. Use `~warnings @member [limit]` for a current
+  member's warning details.
 - `~clearwarnings @member <reason>` clears active warnings and retains the
   historical records locally. The alias is `~clearwarns`.
 - `~mute @member <seconds> [reason]` accepts 1 second–28 days.

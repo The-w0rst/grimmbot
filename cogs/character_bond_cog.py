@@ -4,15 +4,18 @@ import logging
 import sqlite3
 import threading
 
+import discord
 from discord.ext import commands
+from types import SimpleNamespace
 
 from src.character_bonds import (
     CharacterBonds, PERSONAS, MAX_AFFINITY, DAILY_LIMIT, CREDIT_COOLDOWN, BRANCH_UNLOCK,
     SQUAD_FAMILY_AFFINITY, interaction_category,
 )
 from src.character_social import BRANCHES, SCENES, get_branch, get_scene
-from src.custom_emoji import send_character
+from src.custom_emoji import send_character, character_line
 from src.persona_responses import ResponsePool
+from src.scoped_controls import ControlRegistry, make_controls
 
 logger = logging.getLogger(__name__)
 PREFIXES = {"grimm": "!", "bloom": "*", "curse": "?"}
@@ -81,6 +84,7 @@ class CharacterBondCog(commands.Cog):
         self.bot = bot
         self.persona = getattr(bot, "squad_persona", "")
         self._store = store
+        self.controls = ControlRegistry()
         self._store_lock = threading.Lock()
         # Shared script shuffle bags retain no Discord member identifiers.
         self.responses = ResponsePool(max_pools=32)
@@ -93,10 +97,10 @@ class CharacterBondCog(commands.Cog):
                     self._store = CharacterBonds()
         return self._store
 
-    async def _call_store(self, operation, *args):
+    async def _call_store(self, operation, *args, **kwargs):
         """Resolve even the lazy database constructor inside a worker thread."""
         def run():
-            return getattr(self.store, operation)(*args)
+            return getattr(self.store, operation)(*args, **kwargs)
 
         return await asyncio.to_thread(run)
 
@@ -110,8 +114,95 @@ class CharacterBondCog(commands.Cog):
             return None
         return guild.id, author.id, self.persona
 
-    async def _say(self, ctx, line):
-        await send_character(ctx, self.persona, line)
+    async def _say(self, ctx, line, *, view=None):
+        if view:
+            message = await ctx.send(character_line(ctx.guild, self.persona, line), view=view,
+                                     allowed_mentions=discord.AllowedMentions.none())
+            view.bind_message(message)
+        else:
+            await send_character(ctx, self.persona, line)
+
+    def cog_unload(self):
+        self.controls.close()
+
+    def _scene_controls(self, ctx, profile, scene=None):
+        expected = profile.menu_epoch, profile.menu_revision
+        if scene:
+            options = [("a", "Choose A"), ("b", "Choose B")]
+        else:
+            options = [(item.slug, item.title) for item in SCENES[self.persona] if profile.affinity >= item.minimum]
+
+        async def handle(interaction, choice):
+            await self._scene_choice(interaction, choice, expected, scene.slug if scene else None)
+
+        return make_controls(ctx, options, handle, self.controls, select=scene is None)
+
+    async def _scene_choice(self, interaction, choice, expected, scene_id):
+        async def reply(text):
+            await interaction.followup.send(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+        identity = interaction.guild.id, interaction.user.id, self.persona
+        if self.persona not in PERSONAS:
+            await reply("This character is unavailable.")
+            return
+        if scene_id is None:
+            # Browsing has no side effects. Verify the profile before offering a choice.
+            try:
+                profile = await self._call_store("get", *identity)
+            except (sqlite3.Error, OSError):
+                await reply(STORAGE_ERROR)
+                return
+            if not profile or (profile.menu_epoch, profile.menu_revision) != expected:
+                await reply(f"Your bond changed. Reopen {self.prefix}bond scene.")
+                return
+            scene = get_scene(self.persona, choice)
+            if scene is None or profile.affinity < scene.minimum:
+                await reply(f"Scene unavailable. Reopen {self.prefix}bond scene.")
+                return
+            ctx = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
+                                  author=interaction.user, send=interaction.channel.send)
+            await self._scene_preview(ctx, profile, scene)
+            await reply("Scene opened in this channel.")
+            return
+        scene = get_scene(self.persona, scene_id)
+        if scene is None or choice not in {"a", "b"}:
+            await reply(f"Scene unavailable. Reopen {self.prefix}bond scene.")
+            return
+        try:
+            result = await self._call_store("scene", *identity, scene.slug, choice, expected=expected)
+        except (sqlite3.Error, OSError):
+            await reply(STORAGE_ERROR)
+            return
+        if result.status != "ok":
+            await reply(self._scene_failure(result))
+            return
+        # Same authored result as a typed A/B choice. No private progress raw data.
+        ctx = SimpleNamespace(guild=interaction.guild, channel=interaction.channel,
+                              author=interaction.user, send=interaction.channel.send)
+        await self._say(ctx, self._scene_outcome(scene, choice, result))
+        await reply("Scene saved. See the channel for the outcome.")
+
+    async def _scene_preview(self, ctx, profile, scene):
+        await self._say(ctx, f"**{scene.title}**\n{scene.prompt}\n"
+                        f"A — {scene.choices[0]}: `{self.prefix}bond scene {scene.slug} a`\n"
+                        f"B — {scene.choices[1]}: `{self.prefix}bond scene {scene.slug} b`\n"
+                        "Choose either for a different scripted outcome. No real items, money, roles or campaign turns at risk.",
+                        view=self._scene_controls(ctx, profile, scene))
+
+    def _scene_failure(self, result):
+        if result.status == "cooldown":
+            return f"Try another bond scene or talk in {result.wait_seconds} second(s). No progress was lost."
+        return f"Scene unavailable. Reopen `{self.prefix}bond scene` to check your progress."
+
+    def _scene_outcome(self, scene, selected, result):
+        outcome = scene.outcomes[0 if selected == "a" else 1]
+        if result.new_keepsake:
+            outcome += f"\nNew cosmetic keepsake: **{scene.keepsake}**."
+        if result.credited:
+            outcome += f" (+1 affinity: {result.profile.affinity}/{MAX_AFFINITY})"
+        else:
+            outcome += " (No additional affinity this time; your normal reward limits still apply.)"
+        return outcome + f"\n`{self.prefix}bond scene` · `{self.prefix}bond tree`"
 
     def _intro(self):
         return (
@@ -121,7 +212,7 @@ class CharacterBondCog(commands.Cog):
             f"`{self.prefix}bond status` / `{self.prefix}bond achievements` — your own progress.\n"
             f"`{self.prefix}bond tree` — view character branches, unlocks and badges.\n"
             f"`{self.prefix}bond branch` — choose or change your preferred relationship path.\n"
-            f"`{self.prefix}bond scene` — play a short social scene with two choices.\n"
+            f"`{self.prefix}bond scene` — play a short social scene with two choices (menu or typed commands).\n"
             f"`{self.prefix}bond keepsakes` / `{self.prefix}bond squad` — your scene trophies and squad bonds.\n"
             f"`{self.prefix}bond leave` — opt out and delete this character's progress in this server.\n"
             f"`{self.prefix}bond privacy` — what is stored. "
@@ -132,7 +223,8 @@ class CharacterBondCog(commands.Cog):
         return (
             "Bond is disabled until you join, separately for each character and server. "
             "It saves only server/member/character IDs, affinity and category counts, "
-            "UTC daily reward count, last credit/conversation times, your optional fixed branch ID and scene-completion flags. No raw messages, "
+            "UTC daily reward count, last credit/conversation times, your optional fixed branch ID, "
+            "scene-completion flags and menu generation/revision. No raw messages, "
             "command arguments, passive chat monitoring, external API, unsolicited messages, or public leaderboard. "
             f"Only specified direct personality commands, bond talks and scripted scenes can earn one point every {CREDIT_COOLDOWN // 60} minutes, "
             f"up to {DAILY_LIMIT} points per UTC day and {MAX_AFFINITY} total. Scene keepsakes are cosmetic, unique and do not change roles. "
@@ -349,8 +441,9 @@ class CharacterBondCog(commands.Cog):
                     mark = "✓" if scene.slug in profile.completed_scenes else "○"
                     condition = "available" if profile.affinity >= scene.minimum else f"unlocks at {scene.minimum} affinity"
                     lines.append(f"{mark} {scene.title} — {condition} · `{self.prefix}bond scene {scene.slug}`")
-            lines.append("Choose a scene to see its A/B options. One scene or talk per minute; first completion earns a unique keepsake.")
-            await self._say(ctx, "\n".join(lines))
+            lines.append("Select an available scene or type its command to see A/B options. "
+                         "One scene or talk per minute; first completion earns a unique keepsake.")
+            await self._say(ctx, "\n".join(lines), view=self._scene_controls(ctx, profile))
             return
         scene = get_scene(self.persona, scene_id.casefold())
         if scene is None:
@@ -360,10 +453,7 @@ class CharacterBondCog(commands.Cog):
             await ctx.send(f"That scene unlocks at {scene.minimum} affinity. Try another from `{self.prefix}bond scene`.")
             return
         if choice.casefold() not in ("a", "b"):
-            await self._say(ctx, f"**{scene.title}**\n{scene.prompt}\n"
-                            f"A — {scene.choices[0]}: `{self.prefix}bond scene {scene.slug} a`\n"
-                            f"B — {scene.choices[1]}: `{self.prefix}bond scene {scene.slug} b`\n"
-                            "Choose either for a different scripted outcome. No real items, money, roles or campaign turns at risk.")
+            await self._scene_preview(ctx, profile, scene)
             return
         selected = choice.casefold()
         try:
@@ -371,19 +461,10 @@ class CharacterBondCog(commands.Cog):
         except (sqlite3.Error, OSError):
             await self._failed(ctx)
             return
-        if result.status == "cooldown":
-            await ctx.send(f"Try another bond scene or talk in {result.wait_seconds} second(s). No progress was lost.")
-        elif result.status != "ok":
-            await ctx.send(f"Scene unavailable. Reopen `{self.prefix}bond scene` to check your progress.")
+        if result.status != "ok":
+            await ctx.send(self._scene_failure(result))
         else:
-            outcome = scene.outcomes[0 if selected == "a" else 1]
-            if result.new_keepsake:
-                outcome += f"\nNew cosmetic keepsake: **{scene.keepsake}**."
-            if result.credited:
-                outcome += f" (+1 affinity: {result.profile.affinity}/{MAX_AFFINITY})"
-            else:
-                outcome += " (No additional affinity this time; your normal reward limits still apply.)"
-            await self._say(ctx, outcome + f"\n`{self.prefix}bond scene` · `{self.prefix}bond tree`")
+            await self._say(ctx, self._scene_outcome(scene, selected, result))
 
     @bond.command(name="keepsakes")
     @commands.cooldown(1, 3, commands.BucketType.member)

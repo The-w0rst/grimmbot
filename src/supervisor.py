@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 import asyncio
 import logging
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +9,8 @@ import time
 import uuid
 
 from src import health
-from src.runtime_lock import ALREADY_RUNNING
+from src.runtime_lock import ALREADY_RUNNING, RESTORE_PENDING
+from src.runtime_shutdown import child_environment, close_parent_pipe, signal_handlers, stop_processes
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +41,13 @@ class Supervisor:
     def spawn(self, child, now):
         if self._closed or child.stopped or child.process is not None:
             return
-        env = {k: v for k, v in os.environ.items() if k not in {
-            "OPENAI_MONITOR_ADMIN_KEY", "DISCORD_MONITOR_TOKEN",
-        }}
+        env = child_environment()
         script = self.root / f"{child.persona}_bot.py"
         child.launch_id = uuid.uuid4().hex
         env["GRIMMBOT_LAUNCH_ID"] = child.launch_id
         try:
-            child.process = subprocess.Popen([self.executable, str(script)], cwd=self.root, env=env)
+            child.process = subprocess.Popen([self.executable, str(script)], cwd=self.root, env=env,
+                                             stdin=subprocess.PIPE)
             child.started = now
             child.retry_at = None
             child.reason = ""
@@ -89,12 +88,16 @@ class Supervisor:
                     if now - child.started > 300:
                         child.attempts = 0
                     continue
+                close_parent_pipe(child.process)
                 child.process = None
                 child.last_exit = code
-                if code in (0, ALREADY_RUNNING):
+                if code in (0, ALREADY_RUNNING, RESTORE_PENDING):
                     child.stopped = True
-                    child.reason = ("already running outside this supervisor" if code == ALREADY_RUNNING
-                                    else "exited normally")
+                    child.reason = {
+                        ALREADY_RUNNING: "already running outside this supervisor",
+                        RESTORE_PENDING: "pending recovery transaction; finish local recovery first",
+                        0: "exited normally",
+                    }[code]
                     continue
                 logger.warning("%s exited unexpectedly (%s)", child.persona, code)
                 self.schedule(child, now)
@@ -113,7 +116,9 @@ class Supervisor:
     def report(self):
         lines = []
         for persona, child in self.children.items():
-            if self.alive(persona):
+            if self._closed and self.alive(persona):
+                state = f"stopping | {child.reason or 'waiting for owned process'}"
+            elif self.alive(persona):
                 sample = health.read_snapshot(persona, child.process.pid, launch_id=child.launch_id,
                                               directory=self.root / "config")
                 details = sample.description if sample is not None else "gateway/resource sample missing or stale"
@@ -129,24 +134,26 @@ class Supervisor:
             lines.append(f"{persona.title()}: {state}")
         return "\n".join(lines)
 
-    def stop(self):
+    def request_stop(self):
+        """Cancel restart scheduling and let all owned processes close together."""
         self._closed = True
         for child in self.children.values():
-            process = child.process
+            child.retry_at = None
             child.stopped = True
             child.reason = "supervisor stopped"
-            child.retry_at = None
-            if process is None:
-                continue
-            try:
-                if process.poll() is None:
-                    process.terminate()
-                    process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    process.kill()
-                    process.wait(timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    logger.warning("Failed to stop %s cleanly", child.persona)
-            except OSError:
-                logger.warning("Failed to stop %s cleanly", child.persona)
+            if child.process is not None:
+                close_parent_pipe(child.process)
+
+    def stop(self):
+        with signal_handlers(lambda *_: None):
+            self.request_stop()
+            processes = [child.process for child in self.children.values() if child.process is not None]
+            survivors = stop_processes(processes)
+            for child in self.children.values():
+                if child.process is None:
+                    continue
+                if child.process in survivors:
+                    child.reason = "could not stop owned process"
+                else:
+                    child.last_exit = child.process.poll()
+                    child.process = None
