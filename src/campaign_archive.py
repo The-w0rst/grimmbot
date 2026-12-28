@@ -7,6 +7,8 @@ import sqlite3
 import time
 import uuid
 
+from src.campaign_retention import preserve_reset_finale, prune_scope
+
 
 def discard_checkpoints(db, guild_id, channel_id=None):
     """After an explicit archive, the archived full save is authoritative."""
@@ -68,7 +70,9 @@ def archive_campaigns(path, guild_id, snapshot):
         deleted = db.execute("DELETE FROM campaigns WHERE guild=?", (str(guild_id),)).rowcount
         if deleted != len(rows):
             raise ValueError("Campaign reset could not be verified. Nothing reset.")
-        discard_checkpoints(db, guild_id)
+        for channel, raw in rows:
+            preserve_reset_finale(db, guild_id, channel, raw, now)
+            prune_scope(db, guild_id, channel, "reset")
         return deleted
 
 
@@ -114,11 +118,13 @@ def archive_completed_campaign(path, guild_id, channel_id, snapshot):
             )
         """)
         reset_id = uuid.uuid4().hex
+        now = time.time()
         db.execute("INSERT INTO campaign_reset_archive(reset_id,guild,channel,archived_at,data) VALUES (?,?,?,?,?)",
-                   (reset_id, str(guild_id), str(channel_id), time.time(), row[1]))
+                   (reset_id, str(guild_id), str(channel_id), now, row[1]))
         deleted = db.execute("DELETE FROM campaigns WHERE guild=? AND channel=?",
                              (str(guild_id), str(channel_id))).rowcount
         if deleted != 1:
             raise ValueError("Campaign reset could not be verified. Nothing reset.")
-        discard_checkpoints(db, guild_id, channel_id)
+        preserve_reset_finale(db, guild_id, channel_id, row[1], now)
+        prune_scope(db, guild_id, channel_id, "reset")
         return reset_id

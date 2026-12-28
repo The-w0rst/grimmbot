@@ -251,14 +251,13 @@ other rewards are ordinary campaign inventory and coins.
 
 ### Local pre-transition backups
 
-Every committed chapter advance (including the final chapter and owner
-boss-finish path) saves the previous state privately in a bounded table
-inside the existing campaign database, in the same transaction as the
-new save. Failed writes roll back both. At most five previous-state
-snapshots per live campaign are retained. Explicit rollover or reset
-continues to preserve the authoritative full campaign archive and removes
-the now-redundant checkpoints for that scope. No automatic restoration or
-public backup-content command is provided.
+Every committed chapter advance saves the previous state in the same private
+database transaction as the new save. A failed write rolls back both.
+One full rolling recovery snapshot per campaign channel is retained; a new
+checkpoint, confirmed reset, or rollover supersedes the earlier full snapshot.
+The latest completed ranking and reset identifiers may remain as compact
+metadata for Hall delivery and welcome recovery. No automatic restoration or
+public backup-content command is provided. See [local storage policy](storage-policy.md).
 
 ### 30 campaign-only collectibles
 

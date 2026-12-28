@@ -159,7 +159,7 @@ cleanup command. Ordinary setup and upgrades never run it.
 
 - `~cleanupserver preview` lists eligible text-message counts without deletion.
 - `~cleanupserver preview campaign` also previews a campaign test-save reset
-  (the old saves are archived privately in the campaign database).
+  (each old save replaces its previous rolling recovery snapshot privately).
 - `~cleanupserver preview campaign-only` targets only the configured completed
   Neon Goon City campaign and its eligible chat, preserving all other channels.
 - Only if intended, issue the exact `~cleanupserver apply <code>` within five
@@ -304,3 +304,8 @@ To edit the personalities without changing code, use
 in ignored `config/personalities.local.json`; restart the relevant bot to
 load updated quips. The bots remain text-based for conversation (no voice
 listening, recording, or speech generation in this launch).
+
+### Local storage and recovery
+
+Run `python install.py --storage` for a read-only local size and campaign integrity report.
+See [storage policy](docs/storage-policy.md) for rolling backups, bounded records and preserved collectibles.

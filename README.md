@@ -405,7 +405,7 @@ Voice interactions are deferred; voice playback is only for authorized local med
 - `~setupserver preview managed-clean <server name>` additionally previews
   archiving the unused default General voice channel if present. This is an
   access/layout operation, not message deletion. Setup's confirmed access/role
-  normalization keeps local pre-change backups in ignored `config/guild_access_backups.json`.
+  normalization keeps the latest local pre-change backup per server in ignored `config/guild_access_backups.json`.
 - Review and apply only an exact `~setupserver apply <code>` preview. Installation,
   routine restart and upgrade do not perform either access or history cleanup.
 
@@ -415,7 +415,7 @@ In private Bot Logs, `~cleanupserver preview` previews eligible chat history
 for deletion; `~cleanupserver preview campaign` also previews an archived
 campaign-save reset. `~cleanupserver preview campaign-only` limits cleanup and save reset to the completed campaign channel. Only the server owner may apply the exact five-minute
 token using `~cleanupserver apply <code>`. Chat deletions are permanent;
-campaign saves selected for reset are archived privately. Active onboarding
+campaign saves selected for reset replace their private rolling recovery snapshots. Active onboarding
 and reaction-role signup posts, pinned posts, Bot Logs, Neon Hall of Heroes
 and other protected messages are excluded; roles, members, channels and shared
 collectibles remain. Fresh history pages recheck the approved IDs, and a single
@@ -480,3 +480,7 @@ zero permissions. Actual final-boss contributors can earn it in the offline
 campaign; nothing is granted merely by setup. Use existing-server preview to
 add the role without changing existing permissions, and `?cyberchampion` to
 check award status.
+
+### Local storage
+
+The configured campaign channel keeps one active save and one rolling recovery save; the Hall keeps public rankings in Discord. Use `python install.py --storage` for local size and integrity checks. See [storage policy](docs/storage-policy.md).

@@ -106,7 +106,7 @@ def backup_access(guild, plan, role_snapshot=None, colour_snapshot=None):
         "channels": [{"id": step.channel_id, "name": step.name, "old": step.snapshot}
                      for step in plan if step.kind in {"access", "archive"}],
     })
-    del existing[:-5]
+    del existing[:-1]
     ACCESS_BACKUP_PATH.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=ACCESS_BACKUP_PATH.parent, delete=False) as fp:
         json.dump(records, fp, indent=2)

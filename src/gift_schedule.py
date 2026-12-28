@@ -205,6 +205,8 @@ class GiftSchedule:
         with closing(self._connect()) as con, con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("UPDATE gift_trade SET status='expired' WHERE status='pending' AND expires<=?", (now,))
+            # Completed/expired offers are no longer actionable; keep one week of receipts.
+            con.execute("DELETE FROM gift_trade WHERE status<>'pending' AND expires<=?", (now - 7 * DAY,))
             count = con.execute("""
                 SELECT COUNT(*) FROM gift_trade WHERE guild_id=? AND maker_id=? AND status='pending'
             """, (guild_id, maker)).fetchone()[0]

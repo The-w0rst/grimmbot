@@ -13,3 +13,5 @@ Hey, mortals. Get the squad running without handing your keys to the underworld.
 **Updating:** Stop the running bots, run `python install.py --update`, then explicitly restart after it succeeds. Updating isn't a server reset or a permission change. See [INSTALL.md](INSTALL.md) for full instructions. Keep the private configuration and saves out of Git.
 
 Enjoy the chaos. — Curse
+
+Storage: use `python install.py --storage` for a local read-only size and integrity check. One rolling campaign recovery snapshot per channel replaces the previous one; earned collectibles and relationship progress remain.

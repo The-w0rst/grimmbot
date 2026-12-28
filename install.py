@@ -319,7 +319,9 @@ def local_features_guidance(required):
 def update_guidance():
     panel("UPGRADE | NO AUTOMATIC DISCORD CHANGES", [
         "A Git update refreshes code/dependencies; it does not change server access or clear chat.",
-        "Local credentials, artwork and saved campaign data are not reconfigured by this command.",
+        "Local credentials, artwork and active campaign data are not reconfigured by this command.",
+        "One rolling campaign recovery snapshot per channel; older legacy snapshots are pruned on first use.",
+        "Run install.py --storage for a read-only local size and campaign integrity report.",
         "Stop running bots before updating; explicitly restart them after a successful update.",
         "To review new features, run install.py --preview (no files or Discord changes).",
         "Existing-server onboarding/access is optional: review the server setup preview after restart.",
@@ -760,6 +762,7 @@ def main():
     parser.add_argument("--configure-only", action="store_true", help="Save setup and exit without launching.")
     parser.add_argument("--preview", action="store_true", help="Show the wizard without changing files.")
     parser.add_argument("--monitor", action="store_true", help="Start the independent API-account watchdog, not the bots.")
+    parser.add_argument("--storage", action="store_true", help="Read-only local storage and campaign integrity report.")
     parser.add_argument("--doctor", action="store_true", help="Check local dependencies and configured bot tokens.")
     parser.add_argument("--online", action="store_true", help="With --doctor, verify bot tokens with Discord.")
     parser.add_argument("--repair", action="store_true", help="Repair missing or mismatched dependencies without launching.")
@@ -774,6 +777,11 @@ def main():
             just_fix_windows_console()
         except ImportError:
             USE_COLOR = False
+    if args.storage:
+        from src.storage_health import storage_report
+        healthy, lines = storage_report(ROOT)
+        print("\n".join(lines))
+        return 0 if healthy else 1
     if args.preview:
         preview()
         return 0

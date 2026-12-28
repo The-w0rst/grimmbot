@@ -111,3 +111,7 @@ are **not** automatically shared with any server. Review the archive privately
 and recreate each tag in its intended guild using `?tag save`. Previously
 in-memory XP had no persistent state to migrate; new XP persists separately
 for every server.
+
+### Rolling recovery and size
+
+The campaign database retains one full recovery snapshot per campaign channel, plus compact lifecycle/ranking metadata. See [storage policy](../docs/storage-policy.md). The setup-access backup keeps the latest pre-change record per server. Use `python install.py --storage` for a read-only size and integrity report; no credentials or save contents are printed.

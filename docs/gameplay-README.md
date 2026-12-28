@@ -184,7 +184,7 @@ Use **?cyberbuy medkit** or **?cyberbuy <item>** to spend saved credits,
 lists the exact item keys and currently equipped gear. Weapons improve
 damage/accuracy, armor reduces incoming damage (minimum 1), and tools
 improve skill checks. Gear is unique and does not stack; medkits cap at five.
-All gear, credits, choices, rival history and campaign state survive restarts. Before each chapter transition, the store atomically saves a private bounded previous-state checkpoint (up to five per live campaign). The confirmed reset/rollover preserves the full archive; no automatic restore or public backup-content command is provided.
+All gear, credits, choices, rival history and campaign state survive restarts. Before each chapter transition, the store atomically replaces the private rolling recovery snapshot. Confirmed reset/rollover also replaces that single full snapshot. A compact latest finale ranking remains for Hall delivery, not a collection of old saves. No automatic restore or public backup-content command is provided. See [local storage policy](storage-policy.md).
 
 ### Optional companion favors
 

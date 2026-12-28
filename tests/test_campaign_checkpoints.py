@@ -42,12 +42,12 @@ def test_previous_chapter_snapshot_is_atomic_and_archive_remains_authoritative(t
     assert json.loads(data[0][2]) == before
     for _ in range(4):
         store.apply(1, 10, 100, "act", "combat", "advance")
-    assert len(rows(store)) == 5
+    assert len(rows(store)) == 1
     state = store.load(1, 10)
     assert state["chapter"] == 5
     with sqlite3.connect(store.path) as db:
         CampaignStore._checkpoint(db, 1, 10, state["campaign_id"], 999, 5, "{}")
-    assert len(rows(store)) == 5
+    assert len(rows(store)) == 1
     assert rows(store)[-1][1] == 999
     assert archive_campaigns(store.path, 1, snapshot_campaigns(store.path, 1)) == 1
     assert rows(store) == []

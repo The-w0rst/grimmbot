@@ -28,8 +28,7 @@ A local outbox holds sanitized pending public text, retries on subsequent
 gameplay interactions and deduplicates through a stable nonce, record
 marker and persisted delivery state. Confirmed bodies are erased locally;
 a missing acknowledgement is recovered by checking Curse's Hall messages.
-An inconclusive recovery search is not resent. Recent completed archives
-can recover a missed finale after channel access is repaired. Keep
+An inconclusive recovery search is not resent. The latest completed campaign’s compact ranking can recover a missed finale after channel access is repaired. Delivered public messages remain in Discord; local delivery receipts and queued text are bounded. If a Hall outage fills the queue, new chronicle entries are skipped, with space reserved for the finale. Keep
 `config/campaign_hall.sqlite3` private and include it in local state backups.
 This file is ignored by Git. Removing a server clears that server's records
 when the bot observes the guild-removal event.

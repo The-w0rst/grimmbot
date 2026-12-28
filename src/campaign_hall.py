@@ -23,6 +23,8 @@ RETRY = 60
 LEASE = 120
 HISTORY_LIMIT = 250
 MAX_PENDING = 1000
+MAX_DELIVERED = 250
+FINALE_RESERVE = 8
 
 
 def _strip_private_mark(body):
@@ -144,12 +146,26 @@ class HallStore:
             for event, body in rows:
                 if not body:
                     continue
-                if not event.startswith("finale:") and db.execute(
-                        "SELECT COUNT(*) FROM hall WHERE guild=? AND body IS NOT NULL", (scope[0],)).fetchone()[0] >= MAX_PENDING:
+                limit = MAX_PENDING if event.startswith("finale:") else MAX_PENDING - FINALE_RESERVE
+                if db.execute("SELECT COUNT(*) FROM hall WHERE guild=? AND body IS NOT NULL",
+                              (scope[0],)).fetchone()[0] >= limit:
                     continue
                 ident = hashlib.sha256(":".join((*scope[:2], campaign, event)).encode()).hexdigest()[:24]
                 db.execute("""INSERT OR IGNORE INTO hall(id,guild,source,dest,campaign,event,body,created)
                     VALUES(?,?,?,?,?,?,?,?)""", (ident, *scope, campaign, event, body, time.time()))
+            self._prune_delivered(db, scope[0])
+
+    @staticmethod
+    def _prune_delivered(db, guild):
+        # Keep recent ordinary delivery markers and two campaigns' finale markers.
+        # Pending rows are never discarded; their admission is capped separately.
+        db.execute("DELETE FROM hall WHERE guild=? AND body IS NULL AND event NOT LIKE 'finale:%' "
+                   "AND id NOT IN (SELECT id FROM hall WHERE guild=? AND body IS NULL AND event NOT LIKE 'finale:%' "
+                   "ORDER BY created DESC,rowid DESC LIMIT ?)", (guild, guild, MAX_DELIVERED))
+        db.execute("DELETE FROM hall WHERE guild=? AND body IS NULL AND event LIKE 'finale:%' "
+                   "AND (source,campaign) NOT IN (SELECT source,campaign FROM hall WHERE guild=? "
+                   "AND event LIKE 'finale:%' GROUP BY source,campaign ORDER BY MAX(created) DESC,MAX(rowid) DESC LIMIT 2)",
+                   (guild, guild))
 
     def claim(self, scope):
         now = time.time()
@@ -169,8 +185,11 @@ class HallStore:
     def finish(self, ident, token, delivered):
         with self._db() as db:
             if delivered:
+                row = db.execute("SELECT guild FROM hall WHERE id=? AND lease=?", (ident, token)).fetchone()
                 db.execute("UPDATE hall SET body=NULL, lease=NULL,lease_until=0 WHERE id=? AND lease=?",
                            (ident, token))
+                if row:
+                    self._prune_delivered(db, row[0])
             else:
                 db.execute("""UPDATE hall SET lease=NULL,lease_until=0,retry_at=?
                     WHERE id=? AND lease=?""", (time.time() + RETRY, ident, token))
@@ -232,7 +251,7 @@ class CampaignHall:
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_completed_archive'").fetchone():
                     return
                 rows = db.execute("""SELECT campaign_id,data FROM campaign_completed_archive
-                    WHERE guild=? AND channel=? ORDER BY archived_at DESC LIMIT 100""", scope[:2]).fetchall()
+                    WHERE guild=? AND channel=? ORDER BY archived_at DESC LIMIT 1""", scope[:2]).fetchall()
             for campaign_id, raw in reversed(rows):
                 state = json.loads(raw)
                 if state.get("campaign_id") != campaign_id:

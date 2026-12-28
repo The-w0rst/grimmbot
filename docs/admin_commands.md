@@ -65,7 +65,7 @@ another administrator.
   exact count of selected messages, including older messages. It deletes nothing.
 - `~cleanupserver preview campaign` additionally previews a reset of this
   server's campaign saves, including character sheets, campaign XP, credits,
-  gear and pending campaign trades. The old save JSON is archived privately
+  gear and pending campaign trades. The old save JSON replaces the previous full recovery snapshot privately
   inside the campaign database. Shared collectible trophies, general server XP,
   tags, gift inventories, Discord roles, channels and members remain unchanged.
 - Review the preview carefully, then use the exact

@@ -8,6 +8,7 @@ import json
 import random
 import sqlite3
 import uuid
+from src.campaign_retention import migrate_retention, prune_audit, prune_scope
 from src.campaign_loot import award_chapter_gear
 from src.campaign_boss_finish import boss_defeat
 from src.campaign_trade import offer_equipment_trade, resolve_equipment_trade
@@ -232,7 +233,7 @@ def _upgrade(state):
                 line = line.removeprefix(prefix)
                 break
         journal.append(line)
-    state["journal"] = journal
+    state["journal"] = journal[-MAX_JOURNAL:]
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
         player["equipment"].setdefault("cyberware", None)
@@ -504,6 +505,11 @@ class CampaignStore:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.execute("CREATE TABLE IF NOT EXISTS campaigns (guild TEXT, channel TEXT, data TEXT NOT NULL, PRIMARY KEY(guild, channel))")
         conn.commit()
+        try:
+            migrate_retention(conn)
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def load(self, guild, channel):
@@ -527,10 +533,8 @@ class CampaignStore:
         key = (str(guild), str(channel), campaign_id)
         conn.execute("INSERT OR IGNORE INTO campaign_checkpoints VALUES(?,?,?,?,?,?)",
                      (*key, revision, chapter, data))
-        # Keep only five snapshots per live campaign, without retaining a second archive after rollover.
-        conn.execute("DELETE FROM campaign_checkpoints WHERE guild=? AND channel=? AND campaign_id=? "
-                     "AND revision NOT IN (SELECT revision FROM campaign_checkpoints "
-                     "WHERE guild=? AND channel=? AND campaign_id=? ORDER BY revision DESC LIMIT 5)", (*key, *key))
+        # A new checkpoint supersedes the previous full recovery snapshot.
+        prune_scope(conn, guild, channel, "checkpoint")
 
     def apply(self, guild, channel, user, action, *args, expected_campaign_id=_ANY_CAMPAIGN, expected_revision=None):
         """Read, validate and save the whole turn atomically under a write lock."""
@@ -589,6 +593,7 @@ class CampaignStore:
                 conn.execute("INSERT INTO campaign_test_audit (guild,channel,campaign_id,actor,operation,value,revision) "
                              "VALUES (?,?,?,?,?,?,?)", (str(guild), str(channel), state["campaign_id"], str(user),
                                                         args[0], str(args[1]), state["revision"]))
+                prune_audit(conn, guild, channel)
             return result, state
 
     def remember(self, guild, channel, revision, line):

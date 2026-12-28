@@ -4,7 +4,7 @@ import json
 import time
 
 from src.campaign import CampaignError, _new, _start_settings, _upgrade, quest, describe
-from src.campaign_archive import discard_checkpoints
+from src.campaign_retention import prune_scope
 
 
 def start_new_campaign(store, guild, channel, expected_campaign, difficulty, length):
@@ -33,5 +33,5 @@ def start_new_campaign(store, guild, channel, expected_campaign, difficulty, len
         db.execute("INSERT INTO campaign_completed_archive VALUES(?,?,?,?,?)",
                    (expected_campaign, str(guild), str(channel), time.time(), row[0]))
         store._save(db, guild, channel, state)
-        discard_checkpoints(db, guild, channel)
+        prune_scope(db, guild, channel, "completed")
         return "A new campaign begins. Your previous finale is archived. " + describe(state), state
