@@ -7,11 +7,11 @@ rests, favors and party changes) and authored public story narration from
 Neon Goon City. No extra game command or API key is required.
 
 The Hall records the public mechanic's outcome, not the player's raw
-skill-check intention, background, private test adjustment, inventory
+skill-check intention, background, private cheat adjustment, inventory
 lookup, dialogue prompt or story whisper. AI-generated text can repeat
 private prompt or journal material, so it is not independently copied
 into the Hall; authored offline narration and offline fallback narration
-are included. Test labels and private owner actions are excluded. No
+are included. Cheat labels (including legacy test labels) and private owner actions are excluded. No
 mentions ping members.
 
 The completed-campaign leaderboard includes actual saved character class,

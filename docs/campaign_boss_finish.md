@@ -1,10 +1,10 @@
 # Owner-only cinematic boss finish
 
 In a one-to-one DM to Curse, the current Discord server owner can enable
-private test mode and select an active campaign using the existing
+private cheat mode and select an active campaign using the existing
 `?cybercheat` menu. The `?cybercheat finish` command (or
 `?cybercheat glitchfinish`) requires no arguments. It is available only
-with test mode enabled, while the owner's active, unpaused, living
+with cheat mode enabled, while the owner's active, unpaused, living
 character has the current turn against an active boss. It cannot skip a
 regular encounter, skip another player's turn, or target a replacement
 encounter after the selected revision changes.

@@ -26,6 +26,8 @@ class Change:
     channel_id: int = 0
     snapshot: tuple = ()
     arrival: bool = False
+    topic: str = ""
+    nsfw: bool = False
 
     def display(self):
         if self.kind == "rename":
@@ -34,6 +36,10 @@ class Change:
             return f"Set {self.name} (ID {self.channel_id}) in {self.category}: {access_label(self.access)}; replace channel overrides"
         if self.kind == "archive":
             return f"Archive unused default voice {self.name} (ID {self.channel_id}) in {self.category}; staff only, no deletion"
+        if self.kind == "topic":
+            return f"Fill blank topic for #{self.name}: {self.topic}"
+        if self.kind == "age-restriction":
+            return f"Mark #{self.name} age-restricted (18+)"
         if self.kind == "welcome":
             return f"Set server system/welcome channel to #{self.name}"
         if self.kind == "campaign-log-position":
@@ -50,7 +56,9 @@ class Change:
         if self.arrival and self.access:
             access += " (Newcomer read-only; @everyone read-only)" if self.access == "welcome" else " (Newcomer and @everyone View Channel denied)"
         colour = " (gold #F1C40F)" if self.kind == "role" and self.name in DEFAULT_GOLD_ROLE_NAMES else ""
-        return f"Create {self.kind}: {self.name}{where}{private}{access}{colour}"
+        description = f"; topic: {self.topic}" if self.topic else ""
+        restriction = "; age-restricted (18+)" if self.nsfw else ""
+        return f"Create {self.kind}: {self.name}{where}{private}{access}{colour}{description}{restriction}"
 
 
 def read_template():
@@ -92,6 +100,8 @@ def backup_access(guild, plan, role_snapshot=None, colour_snapshot=None):
         "role_colours": colour_snapshot,
         "campaign_log_positions": [{"id": step.channel_id, "other_channel_order": step.snapshot}
                                    for step in plan if step.kind == "campaign-log-position"],
+        "channel_topics": [{"id": step.channel_id, "old": step.snapshot[0]}
+                           for step in plan if step.kind in {"topic", "age-restriction"}],
         "categories": {str(category.id): category.position for category in guild.categories},
         "channels": [{"id": step.channel_id, "name": step.name, "old": step.snapshot}
                      for step in plan if step.kind in {"access", "archive"}],
@@ -398,12 +408,25 @@ def plan_layout(guild, template, mode="existing", name=None):
             kind, channel_name = spec["type"], spec["name"]
             existing = scoped_channel(guild, kind, channel_name, category) if managed else unique_named(channel_items(guild, kind), channel_name)
             access = spec.get("access", "") if managed or (gate and existing is None) else ""
+            topic = spec.get("topic", "")
+            nsfw = spec.get("nsfw", False)
+            if topic and (kind != "text" or not isinstance(topic, str) or len(topic) > 1024):
+                raise ValueError(f"Invalid topic for {channel_name}; text channels only, maximum 1024 characters.")
+            if nsfw and kind != "text":
+                raise ValueError(f"Invalid age restriction for {channel_name}; text channels only.")
             if existing is None:
-                changes.append(Change(kind, channel_name, category, spec.get("private", False), access=access, arrival=gate))
+                changes.append(Change(kind, channel_name, category, spec.get("private", False), access=access,
+                                      arrival=gate, topic=topic, nsfw=nsfw))
             elif access and (getattr(getattr(existing, "category", None), "name", None) != category
                              or not matching_access(guild, existing, access, kind, arrival=gate)):
                 changes.append(Change("access", channel_name, category, access=access, channel_id=existing.id,
                                       snapshot=snapshot_channel(existing), previous=kind, arrival=gate))
+            if existing is not None and topic and not (getattr(existing, "topic", None) or "").strip():
+                changes.append(Change("topic", channel_name, category, channel_id=existing.id,
+                                      snapshot=(getattr(existing, "topic", None),), topic=topic))
+            if existing is not None and nsfw and not getattr(existing, "nsfw", False):
+                changes.append(Change("age-restriction", channel_name, category, channel_id=existing.id,
+                                      snapshot=(False,), nsfw=True))
             if (managed or gate) and spec.get("key") == "welcome" and getattr(guild, "system_channel", None) != existing:
                 changes.append(Change("welcome", channel_name, category, channel_id=existing.id if existing else 0))
             elif (managed or gate) and spec.get("key") == "welcome" and existing is None:
@@ -443,7 +466,7 @@ def missing_permissions(guild, plan):
                 required.add("manage_roles")
         elif step.kind in {"access", "archive"}:
             required.update({"manage_channels", "manage_roles"})
-        elif step.kind in {"intake-first", "campaign-log-position"}:
+        elif step.kind in {"intake-first", "campaign-log-position", "topic", "age-restriction"}:
             required.add("manage_channels")
         elif step.kind in {"rename", "welcome"}:
             required.add("manage_guild")
@@ -494,6 +517,11 @@ async def apply_layout(guild, plan, reason, completed):
                     guild.default_role: discord.PermissionOverwrite(view_channel=False),
                     guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
                 }
+            if step.kind == "text":
+                if step.topic:
+                    kwargs["topic"] = step.topic
+                if step.nsfw:
+                    kwargs["nsfw"] = True
             create = guild.create_text_channel if step.kind == "text" else guild.create_voice_channel
             created[(step.kind, step.name)] = await create(step.name, **kwargs)
         elif step.kind in {"access", "archive"}:
@@ -510,6 +538,23 @@ async def apply_layout(guild, plan, reason, completed):
             updated = await channel.edit(**kwargs)
             if step.kind == "access":
                 created[(step.previous, step.name)] = updated or channel
+        elif step.kind in {"topic", "age-restriction"}:
+            # REST refresh prevents overwriting descriptions changed after preview.
+            channel = await guild.fetch_channel(step.channel_id)
+            if channel.id != step.channel_id or channel.name != step.name or channel.type != discord.ChannelType.text:
+                raise ValueError(f"Channel {step.name} changed after preview; preview again.")
+            if step.kind == "topic":
+                if (channel.topic,) != step.snapshot or (channel.topic or "").strip():
+                    raise ValueError(f"Topic for {step.name} changed after preview; preview again.")
+                updated = await channel.edit(topic=step.topic, reason=reason)
+                if updated.topic != step.topic:
+                    raise ValueError(f"Topic for {step.name} could not be verified; preview again.")
+            else:
+                if (channel.nsfw,) != step.snapshot:
+                    raise ValueError(f"Age restriction for {step.name} changed after preview; preview again.")
+                updated = await channel.edit(nsfw=True, reason=reason)
+                if not updated.nsfw:
+                    raise ValueError(f"Age restriction for {step.name} could not be verified; preview again.")
         elif step.kind == "welcome":
             channel = created.get(("text", step.name)) or guild.get_channel(step.channel_id)
             if channel is None:

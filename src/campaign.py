@@ -80,7 +80,8 @@ def _start_settings(state, args):
     state["progress_goal"] = configured_progress_goal(mode, pacing)
 
 
-TEST_MARK = "TEST MODE — cheat-assisted campaign."
+LEGACY_TEST_MARK = "TEST MODE — cheat-assisted campaign."
+TEST_MARK = "CHEAT MODE — cheat-assisted campaign."
 TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp", "finish"}
 _ANY_CAMPAIGN = object()
 _PRIVATE_TEST_JOURNAL_ENTRY = "The owner made a private test-mode adjustment."
@@ -219,7 +220,7 @@ def _upgrade(state):
     # separate durable owner audit history for those adjustments.
     journal = []
     for line in state.get("journal", []):
-        if line == _PRIVATE_TEST_JOURNAL_ENTRY or TEST_MARK in line:
+        if line == _PRIVATE_TEST_JOURNAL_ENTRY or TEST_MARK in line or LEGACY_TEST_MARK in line:
             continue
         for mode in DIFFICULTIES:
             prefix = f"Test override: {mode.title()} for this encounter only. "
@@ -596,16 +597,16 @@ class CampaignStore:
 
     def _test(self, state, user, operation, value):
         if operation not in TEST_ACTIONS:
-            raise CampaignError("Unknown test action.")
+            raise CampaignError("Unknown cheat action.")
         if operation == "enable":
             if value != "CONFIRM":
-                raise CampaignError("Use the private Curse test command with enable CONFIRM to permanently mark this campaign.")
+                raise CampaignError("Use the private Curse cheat command with enable CONFIRM to permanently mark this campaign.")
             if state.get("cheat_assisted"):
-                raise CampaignError("This save is already permanently marked as test mode.")
+                raise CampaignError("This save is already permanently marked as cheat mode.")
             state["cheat_assisted"] = True
             return TEST_MARK + " This mark cannot be removed in place."
         if not state.get("cheat_assisted"):
-            raise CampaignError("Enable test mode explicitly before using cheats.")
+            raise CampaignError("Enable cheat mode explicitly before using cheats.")
         if operation == "next":
             mode = value.casefold()
             if mode not in (*DIFFICULTIES, "normal"):
@@ -647,23 +648,23 @@ class CampaignStore:
             player["inventory"][item] = 1
             if gear.allowed_class and gear.allowed_class != player["class"].casefold():
                 player.setdefault("test_gear_overrides", []).append(item)
-            return f"Test equipment granted: {gear.label}. Equip via ?cyberequip {item} outside combat."
+            return f"Cheat equipment granted: {gear.label}. Equip via ?cyberequip {item} outside combat."
         if operation == "restore":
             if value:
-                raise CampaignError("Use the private Curse test command with restore and no value.")
+                raise CampaignError("Use the private Curse cheat command with restore and no value.")
             player["hp"] = player["max_hp"]
             for item, gear in GEAR.items():
                 if gear.capacity and player["inventory"].get(item, 0):
                     player.setdefault("charges", {})[item] = gear.capacity
             if state["turn"] not in ready(state):
                 state["turn"] = next(iter(ready(state)), None)
-            return "Test restoration: your HP and rechargeable gear are full; no turn spent."
+            return "Cheat restoration: your HP and rechargeable gear are full; no turn spent."
         cap = 1000 if operation == "credits" else 300
         if not value.isdecimal() or len(value) > 4 or not 1 <= int(value) <= cap:
             raise CampaignError(f"Choose a number from 1 to {cap}.")
         amount = int(value)
         if player[operation] + amount > cap:
-            raise CampaignError(f"Test {operation} cannot exceed {cap} total.")
+            raise CampaignError(f"Cheat {operation} cannot exceed {cap} total.")
         player[operation] += amount
         if operation == "xp":
             old = player["level"]
@@ -671,7 +672,7 @@ class CampaignStore:
             increase = 3 * (player["level"] - old)
             player["max_hp"] += increase
             player["hp"] = min(player["max_hp"], player["hp"] + increase)
-        return f"Test {operation} added: {amount}. Total {player[operation]}."
+        return f"Cheat {operation} added: {amount}. Total {player[operation]}."
 
     def _secret(self, state, user, action, *args):
         chapter = _require_quest(state)

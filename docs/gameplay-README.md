@@ -2,11 +2,11 @@
 
 **A persistent, six-player cooperative cyberpunk tabletop adventure for Goon Squad.** Curse is your cat-shaped dungeon master; Grimm and Bloom are supporting companions. You do not need an OpenAI key, Spotify, voice processing, or a paid game currency to play.
 
-*Verified against the current GrimmBot offline campaign source, including the owner-only test controls. This guide describes implemented rules and command signatures, not proposed mechanics or a new live playtest.*
+*Verified against the current GrimmBot offline campaign source, including the owner-only cheat controls. This guide describes implemented rules and command signatures, not proposed mechanics or a new live playtest.*
 
 ## Quick start — copy these into Discord
 
-Under **Side Quests**, open **#neon-goon-city**. Every campaign command below uses Curse's question-mark prefix `?`; owner test controls are the exception that must be entered in a private DM. **#bot-playground** is for casual bot interactions; **Party Chat** is optional voice for human players. If the campaign channel is missing, ask staff to run the setup preview.
+Under **Side Quests**, open **#neon-goon-city**. Every campaign command below uses Curse's question-mark prefix `?`; owner cheat controls are the exception that must be entered in a private DM. **#bot-playground** is for casual bot interactions; **Party Chat** is optional voice for human players. If the campaign channel is missing, ask staff to run the setup preview.
 
 ```text
 ?cyberstart medium medium
@@ -81,7 +81,7 @@ Square brackets mean optional; angle brackets mean required. Do not type the bra
 | `?cyberchampion disable` | Actual server owner | Disable future title grants; keep already-earned titles. |
 | `?cybercheat [status]` | Actual server owner; Curse DM only | Open the private menu and automatically select a sole active owned campaign. |
 | `?cybercheat targets` / `?cybercheat select 1` | Actual server owner; Curse DM only | List campaigns and select a displayed number if more than one exists. |
-| `?cybercheat enable CONFIRM` | Actual server owner; Curse DM only | Enable and permanently mark the current campaign as test-assisted in the private owner menu/audit without deleting progress. |
+| `?cybercheat enable CONFIRM` | Actual server owner; Curse DM only | Enable and permanently mark the current campaign as cheat-assisted in the private owner menu/audit without deleting progress. |
 | `?cybercheat next <easy/medium/hard/normal>` | Actual server owner; Curse DM only | Set or clear a one-encounter difficulty override before combat. |
 | `?cybercheat gear <item_key>` | Actual server owner; Curse DM only | Give your own campaign character any catalog equipment, even off-class or legendary. |
 | `?cybercheat catalog <class> [1/2]` / `?cybercheat shop` | Actual server owner; Curse DM only | Find item keys privately. |
@@ -89,7 +89,7 @@ Square brackets mean optional; angle brackets mean required. Do not type the bra
 | `?cybercheat finish` | Actual server owner; Curse DM only | Instantly finish an active boss on your own turn, with one of 20 comedic scenes and normal rewards. |
 | `?cybercheat credits <1–1000>` / `?cybercheat xp <1–300>` | Actual server owner; Curse DM only | Add positive credits or XP, subject to bounded cheat totals. |
 
-**Owner testing:** Open a private DM with Curse and type `?cybercheat`. No IDs are needed. If multiple active campaigns are listed, select the displayed number. The older `?cybertest <server_id> <campaign_channel_id> <action> [value]` still works. Public invocations do not run or receive a bot reply. Curse checks current server ownership and the exact configured campaign channel. Gear, XP and credits are added outside combat; restore may be used during battle. The next difficulty override changes only the next fight, including enemy DC, HP and retaliation; normal campaign settings resume afterward. Off-class test gear may be equipped by the owner's character, but normal trade restrictions (including bonded legendaries) remain intact. Test mode is marked only in the private owner menu and local audit; no public test label, override announcement, or private adjustment appears in the journal or AI narrator context. Normal gameplay still shows actual stats, gear and tactical odds; regular loot, trophies and Champion awards operate normally. The controls do not directly mint shared collectibles or Discord roles. The boss finish uses ordinary victory reward logic; see [cinematic boss finish](campaign_boss_finish.md). No API keys are needed.
+**Owner cheat mode:** Open a private DM with Curse and type `?cybercheat`. No IDs are needed. If multiple active campaigns are listed, select the displayed number. The older `?cybertest <server_id> <campaign_channel_id> <action> [value]` still works. Public invocations do not run or receive a bot reply. Curse checks current server ownership and the exact configured campaign channel. Gear, XP and credits are added outside combat; restore may be used during battle. The next difficulty override changes only the next fight, including enemy DC, HP and retaliation; normal campaign settings resume afterward. Off-class test gear may be equipped by the owner's character, but normal trade restrictions (including bonded legendaries) remain intact. Cheat mode is marked only in the private owner menu and local audit; no public cheat label, override announcement, or private adjustment appears in the journal or AI narrator context. Normal gameplay still shows actual stats, gear and tactical odds; regular loot, trophies and Champion awards operate normally. The controls do not directly mint shared collectibles or Discord roles. The boss finish uses ordinary victory reward logic; see [cinematic boss finish](campaign_boss_finish.md). No API keys are needed.
 
 There is no normal player reset command. Existing campaign saves remain intact on a restart. If the group wants to begin again, staff may arrange a differently configured campaign channel or separately authorize an archived reset using installation's admin tools.
 

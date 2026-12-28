@@ -105,3 +105,8 @@ view it. Custom campaign reader restrictions or an existing unverified Hall
 channel block setup rather than widening access. Re-run the usual preview
 and apply after installing the update; the channel is reused without duplicate
 creation, and cleanup preserves its story history.
+
+
+## Channel descriptions
+
+Both fresh and existing-server setup preview the default text-channel topics. New channels get the topic during creation; existing blank topics are filled only after confirmation and a fresh check. Custom topics are never overwritten. Gooning is previewed as age-restricted (18+). Bot Logs is intentionally left without a default topic. Discord voice channels do not have permanent topics, so Yapper's Anonymous, Party Chat and The Baby Yap are described in the relevant general, campaign and Royalty text-channel topics.

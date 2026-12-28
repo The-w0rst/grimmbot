@@ -72,9 +72,12 @@ avoid editing or pinning during the confirmed cleanup itself.
 Each pass selects up to 250 messages per channel and 1,500 across the server,
 including at most 50 older messages per channel and 200 older messages overall.
 The scan checks up to 500 history entries per channel and 5,000 across the server.
-Older posts are explicitly counted and deleted individually, while recent
-messages are deleted in small batches within Discord's age limit. Repeat with a
-new preview if history remains. An incomplete, failed or stale cleanup leaves
+Older posts are explicitly counted, individually re-fetched and deleted. Recent
+messages are checked using fresh history pages of up to 100, with individual
+lookups when approved IDs are missing from a page. Only approved, still-eligible
+IDs are submitted to Discord's bulk deletion endpoint. One live progress message
+in Bot Logs shows the deleted, skipped, failed and remaining counts; a final
+report confirms the outcome. Repeat with a new preview if history remains. An incomplete, failed or stale cleanup leaves
 campaign saves untouched; a new preview is required before any further action.
 Campaign archive/reset also checks the exact save digest and aborts if progress
 changed after preview. A partial text cleanup cannot be undone, and no failed

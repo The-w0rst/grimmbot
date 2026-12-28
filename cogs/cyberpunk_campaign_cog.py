@@ -702,15 +702,15 @@ class CyberpunkCampaignCog(commands.Cog):
             mark + " Only you can see this menu. Ordinary gameplay still shows actual stats and gear.",
             f"{quest(state)[0]} | {'In combat' if combat else 'Outside combat'}",
             "`?cybercheat targets` — list/switch your active campaigns.",
-            "`?cybercheat status` — reopen this menu and see current test settings.",
-            "`?cybercheat enable CONFIRM` — permanently enable private testing on this save.",
+            "`?cybercheat status` — reopen this menu and see current cheat settings.",
+            "`?cybercheat enable CONFIRM` — permanently enable private cheat mode on this save.",
         ]
         if state.get("next_test_difficulty"):
             lines.append(f"Next encounter override: {state['next_test_difficulty'].title()} (one fight).")
         if combat and state["encounter"].get("test_difficulty"):
             lines.append(f"Current encounter override: {state['encounter']['test_difficulty'].title()}.")
         if not state.get("cheat_assisted"):
-            lines.append("Enable testing first to use the following controls.")
+            lines.append("Enable cheat mode first to use the following controls.")
         if not available:
             lines.append("Character-only controls require your own active, unpaused character.")
         if combat:
@@ -845,7 +845,7 @@ class CyberpunkCampaignCog(commands.Cog):
         except CampaignError as exc:
             await self._say(ctx, str(exc))
         except (OSError, sqlite3.Error, ValueError, TypeError):
-            await self._say(ctx, "Campaign storage unavailable; no test change was confirmed.")
+            await self._say(ctx, "Campaign storage unavailable; no cheat change was confirmed.")
 
     @commands.command(name="cybersecret", hidden=True)
     async def cyber_secret(self, ctx, operation: str = "status", *, value: str = ""):
@@ -872,7 +872,7 @@ class CyberpunkCampaignCog(commands.Cog):
         try:
             if operation == "status":
                 state = await asyncio.to_thread(self.store.load, *target[:2])
-                status = TEST_MARK if state and state.get("cheat_assisted") else "Normal campaign; test mode disabled."
+                status = TEST_MARK if state and state.get("cheat_assisted") else "Normal campaign; cheat mode disabled."
                 await self._say(ctx, status +
                                 "\nFor the no-ID private menu, use ?cybercheat.\n" + TEST_USAGE +
                                 "\nActions: enable CONFIRM; next <easy|medium|hard|normal>; gear <item_key>; restore;" +
@@ -889,7 +889,7 @@ class CyberpunkCampaignCog(commands.Cog):
         except CampaignError as exc:
             await self._say(ctx, str(exc))
         except (OSError, sqlite3.Error):
-            await self._say(ctx, "Campaign storage unavailable; no test change was confirmed.")
+            await self._say(ctx, "Campaign storage unavailable; no cheat change was confirmed.")
 
     @commands.command(name="cyberstart")
     async def cyber_start(self, ctx, difficulty: str = "", *, length: str = ""):

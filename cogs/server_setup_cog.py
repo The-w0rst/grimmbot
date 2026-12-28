@@ -83,6 +83,7 @@ class ServerSetupCog(commands.Cog):
             "setupserver preview fresh [server name] for a new server, or "
             "setupserver preview managed [server name] for role-based access. "
             "Use managed-clean to additionally archive unused default voice. "
+            "New text channels get topics; blank existing topics are filled, custom topics preserved. "
             "Nothing changes until you confirm the preview. Owner-only: setupserver grimmstaff preview. "
             "After successful setup, Curse creates a pinned campaign welcome within about a minute; cleanup preserves it."
         )
@@ -133,6 +134,7 @@ class ServerSetupCog(commands.Cog):
                  if gate_plan is not None else "Existing channel and role permissions stay unchanged."),
                 "New roles get no elevated permissions.",
             ])
+        lines.append("Existing custom channel topics are preserved. Voice channel purposes are in related text topics.")
         if missing:
             lines.append("Missing bot permissions: " + ", ".join(missing))
         if gate_plan is not None and gate_plan.blockers:
@@ -182,7 +184,8 @@ class ServerSetupCog(commands.Cog):
                     return
                 repair_changes = (gate_plan is not None and (gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed)))
                 log_move = any(step.kind == "campaign-log-position" and step.channel_id for step in current)
-                if (preview.mode in server_layout.MANAGED_MODES and current) or repair_changes or colour_plan.changes or log_move:
+                topic_changes = any(step.kind in {"topic", "age-restriction"} for step in current)
+                if (preview.mode in server_layout.MANAGED_MODES and current) or repair_changes or colour_plan.changes or log_move or topic_changes:
                     backup = list(current) + (gate_plan.backup_changes() if gate_plan is not None else [])
                     server_layout.backup_access(
                         ctx.guild, backup, role_snapshot=gate_plan.repair.before if gate_plan and gate_plan.repair else None,

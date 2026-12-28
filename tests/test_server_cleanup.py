@@ -25,6 +25,8 @@ class Channel:
         self.bulk = []
         self.deleted = []
         self.history_calls = 0
+        self.history_fail = False
+        self.fetch_calls = []
         self.bulk_fail = False
 
     def permissions_for(self, member):
@@ -45,11 +47,14 @@ class Channel:
 
     async def history(self, *, limit, before):
         self.history_calls += 1
-        for message in sorted(self.messages.values(), key=lambda m: m.id, reverse=True)[:limit]:
-            if message.id < before.id:
-                yield message
+        if self.history_fail:
+            raise http_error()
+        eligible = [message for message in self.messages.values() if message.id < before.id]
+        for message in sorted(eligible, key=lambda m: m.id, reverse=True)[:limit]:
+            yield message
 
     async def fetch_message(self, id_):
+        self.fetch_calls.append(id_)
         if id_ not in self.messages:
             raise http_error(404)
         return self.messages[id_]
@@ -323,3 +328,92 @@ async def test_campaign_only_requires_completed_and_unchanged_mapping(fixture, m
     f.chat.bulk_fail = True
     await apply(f, selected.code)
     assert store.load(1, 12) and "Campaign saves left untouched" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_dense_recent_batches_use_history_and_single_progress_message(fixture):
+    f = fixture
+    approved = {f.chat.add(i).id for i in range(240)}
+    selection = await preview(f)
+    before = f.chat.history_calls
+    f.ctx.send.reset_mock()
+    progress = NS(edit=AsyncMock())
+    f.ctx.send.return_value = progress
+    # A newer message after preview must not be fetched into the deletion set.
+    unselected = f.chat.add(241, age=0)
+    await apply(f, selection.code)
+    assert set(f.chat.deleted) == approved
+    assert unselected.id in f.chat.messages
+    assert not f.chat.fetch_calls
+    assert f.chat.history_calls - before == 3
+    assert list(map(len, f.chat.bulk)) == [100, 100, 40]
+    # A single progress post is edited, followed by the ordinary final report.
+    assert f.ctx.send.await_count == 2
+    assert "0% (0/240)" in f.ctx.send.call_args_list[0].args[0]
+    updates = [call.kwargs["content"] for call in progress.edit.call_args_list]
+    assert any("(100/240)" in content for content in updates)
+    assert "100% (240/240)" in updates[-1]
+    assert "Remaining: 0" in updates[-1]
+    assert "240 deleted, 0 skipped, 0 failed" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_sparse_pages_fallback_only_to_exact_selected_ids(fixture):
+    f = fixture
+    young = f.chat.add(201)
+    sparse = f.chat.add(1)
+    for i in range(2, 201):
+        f.chat.add(i, pinned=True)
+    selection = await preview(f)
+    assert {row.id for plan in selection.channels for row in plan.messages} == {young.id, sparse.id}
+    await apply(f, selection.code)
+    assert set(f.chat.deleted) == {young.id, sparse.id}
+    assert f.chat.fetch_calls == [sparse.id]
+    assert len(f.chat.messages) == 199
+
+
+@pytest.mark.asyncio
+async def test_page_failure_preserves_selection_and_campaign(fixture):
+    f = fixture
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, 22, 55, "create", "solo", "test")
+    recent = f.chat.add(1)
+    selection = await preview(f, "campaign")
+    f.chat.history_fail = True
+    await apply(f, selection.code)
+    assert not f.chat.deleted and recent.id in f.chat.messages
+    assert not f.chat.fetch_calls
+    assert store.load(1, 22) is not None
+    assert "0 deleted, 0 skipped, 1 failed" in f.ctx.send.call_args.args[0]
+    assert "Campaign saves left untouched" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_progress_edit_failure_does_not_compromise_cleanup(fixture):
+    f = fixture
+    msg = f.chat.add(1)
+    selection = await preview(f)
+    f.ctx.send.return_value = NS(edit=AsyncMock(side_effect=http_error()))
+    await apply(f, selection.code)
+    assert f.chat.deleted == [msg.id]
+    assert "1 deleted, 0 skipped, 0 failed" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_new_signup_after_history_fetch_is_excluded(fixture, monkeypatch):
+    f = fixture
+    msg = f.chat.add(1)
+    normal = f.chat.add(2)
+    selection = await preview(f)
+    original = f.cog._recent_page
+
+    async def page(*args):
+        messages = await original(*args)
+        bind_signup(f, msg)
+        return messages
+
+    monkeypatch.setattr(f.cog, "_recent_page", page)
+    await apply(f, selection.code)
+    assert f.chat.deleted == [normal.id]
+    assert msg.id in f.chat.messages
+    assert "1 deleted, 1 skipped, 0 failed" in f.ctx.send.call_args.args[0]

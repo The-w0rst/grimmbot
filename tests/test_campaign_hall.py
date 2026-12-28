@@ -9,7 +9,7 @@ import pytest
 
 from cogs import cyberpunk_campaign_cog as mod
 from src import campaign_hall as hall
-from src.campaign import CampaignStore, TEST_MARK, QUESTS
+from src.campaign import CampaignStore, TEST_MARK, LEGACY_TEST_MARK, QUESTS
 
 
 class HighRoll:
@@ -102,6 +102,14 @@ async def test_hall_fail_closed_for_wrong_audiences_or_writable_channel(tmp_path
     await cog.cyber_create.callback(cog, ctx, "solo", background="")
     dest.send.assert_not_awaited()
     assert store.load(1, 10)["players"]["100"]["active"]
+
+
+@pytest.mark.parametrize("mark", [TEST_MARK, LEGACY_TEST_MARK])
+def test_hall_excludes_both_private_markers(mark):
+    assert hall.clean_public(mark + "\nOrdinary victory") == "Ordinary victory"
+    assert hall.clean_public("Unexpected private marker: " + mark) == ""
+    assert hall.public_action({}, 100, "fight", mark + "\nOrdinary victory", []) == "Ordinary victory"
+    assert hall.clean_public("The owner made a private cheat-mode adjustment.") == ""
 
 
 def test_finale_ranking_real_stats_and_pages(tmp_path):

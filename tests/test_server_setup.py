@@ -126,3 +126,57 @@ async def test_champion_setup_role_is_additive_and_has_no_permissions():
     assert sl.capture_layout(guild, template, created)["roles"] == {"Neon Champion": 15}
     guild.roles.append(created[("role", "Neon Champion")])
     assert sl.plan_layout(guild, template, "existing") == []
+
+
+@pytest.mark.asyncio
+async def test_topic_defaults_on_create_existing_and_rerun():
+    import discord
+    from copy import deepcopy
+
+    template = deepcopy(TEMPLATE)
+    template["categories"]["Gen pop"][0]["topic"] = "General chat"
+    template["categories"]["Gen pop"][0]["nsfw"] = True
+    guild = fake_guild()
+    plan = sl.plan_layout(guild, template, "fresh")
+    guild.create_text_channel.return_value = NS(id=14, name="general", topic="General chat", nsfw=True)
+    created = await sl.apply_layout(guild, plan, "approved", [])
+    assert guild.create_text_channel.call_args.kwargs["topic"] == "General chat"
+    assert guild.create_text_channel.call_args.kwargs["nsfw"] is True
+    assert "topic" not in guild.create_voice_channel.call_args.kwargs
+    guild.name = template["server_name"]
+    guild.roles = [created[("role", "Member")]]
+    guild.categories = [NS(name="Gen pop"), NS(name="Yapping")]
+    guild.voice_channels = [created[("voice", "hangout")]]
+    channel = NS(id=14, name="general", type=discord.ChannelType.text, topic=None, nsfw=False)
+    guild.text_channels = [channel]
+    guild.fetch_channel = AsyncMock(return_value=channel)
+
+    async def edit(**kwargs):
+        for key in ("topic", "nsfw"):
+            if key in kwargs:
+                setattr(channel, key, kwargs[key])
+        return channel
+    channel.edit = AsyncMock(side_effect=edit)
+    plan = sl.plan_layout(guild, template, "existing")
+    assert [step.kind for step in plan] == ["topic", "age-restriction"]
+    assert "General chat" in plan[0].display()
+    await sl.apply_layout(guild, plan, "approved", [])
+    assert channel.topic == "General chat" and channel.nsfw
+    assert sl.plan_layout(guild, template, "existing") == []
+    channel.topic = "My custom topic"
+    assert sl.plan_layout(guild, template, "existing") == []
+    channel.topic = None
+    plan = sl.plan_layout(guild, template, "existing")
+    channel.topic = "New custom topic"
+    channel.edit.reset_mock()
+    with pytest.raises(ValueError, match="changed after preview"):
+        await sl.apply_layout(guild, plan, "approved", [])
+    channel.edit.assert_not_awaited()
+
+
+def test_complete_default_topic_coverage():
+    specs = [spec for channels in sl.read_template()["categories"].values() for spec in channels]
+    assert all(spec.get("topic") for spec in specs if spec["type"] == "text" and spec["key"] != "bot-logs")
+    assert all("topic" not in spec for spec in specs if spec["type"] == "voice" or spec["key"] == "bot-logs")
+    text = " ".join(spec.get("topic", "") for spec in specs)
+    assert all(name in text for name in ("Yapper's Anonymous", "Party Chat", "Baby Yap"))

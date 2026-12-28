@@ -13,7 +13,7 @@ import uuid
 
 import discord
 
-from src.campaign import CLASSES, QUESTS, TEST_MARK
+from src.campaign import CLASSES, QUESTS, LEGACY_TEST_MARK, TEST_MARK
 from src.member_channels import member_readable, ordinary_roles, same_read_audience
 from src.server_layout import configured_text_channel
 
@@ -25,9 +25,13 @@ HISTORY_LIMIT = 250
 MAX_PENDING = 1000
 
 
+def _strip_private_mark(body):
+    return str(body).removeprefix(TEST_MARK + "\n").removeprefix(LEGACY_TEST_MARK + "\n")
+
+
 def clean_public(body):
-    body = str(body).removeprefix(TEST_MARK + "\n")
-    if re.search(r"private test-mode adjustment|test mode|test override:|encounter override:", body, re.I):
+    body = _strip_private_mark(body)
+    if re.search(r"(?:test|cheat)[ -]mode|cheat-assisted campaign|test override:|encounter override:", body, re.I):
         return ""
     return body[:1800]
 
@@ -39,7 +43,7 @@ def public_action(state, actor, action, result, args):
     if action == "start":
         return (f"**Neon Goon City begins** — difficulty {state['difficulty'].title()}, "
                 f"{state['length'].title()} campaign.")
-    body = str(result).removeprefix(TEST_MARK + "\n")
+    body = _strip_private_mark(result)
     if action == "act":
         player = state.get("players", {}).get(str(actor))
         if not player or len(args) != 2:

@@ -7,7 +7,7 @@ import pytest
 import discord
 
 from cogs.cyberpunk_campaign_cog import CyberpunkCampaignCog, private_test_context
-from src.campaign import CampaignError, CampaignStore, TEST_MARK, context_summary, describe, tactics_preview
+from src.campaign import CampaignError, CampaignStore, TEST_MARK, LEGACY_TEST_MARK, context_summary, describe, tactics_preview
 from src.campaign_progression import GEAR, gear_effects
 from src.command_help import catalog
 
@@ -303,6 +303,7 @@ async def test_private_menu_discovers_own_active_campaign_and_hides_public_label
     assert len(menu) < 1900 and "Available grant room" in menu
     await cog.cyber_cheat.callback(cog, ctx, "enable", value="CONFIRM")
     assert TEST_MARK in ctx.send.await_args.args[0]
+    assert TEST_MARK.startswith("CHEAT MODE") and LEGACY_TEST_MARK not in ctx.send.await_args.args[0]
     await cog.cyber_cheat.callback(cog, ctx, "xp", value="60")
     assert db.load(1, 11)["players"]["3"]["xp"] == 60
     await cog.cyber_cheat.callback(cog, ctx, "next", value="easy")
@@ -325,7 +326,8 @@ async def test_private_menu_discovers_own_active_campaign_and_hides_public_label
     await cog.cyber_fight.callback(cog, public, "guarded")
     messages = "\n".join(call.args[0] for call in public.send.await_args_list)
     assert "DC 9" in messages and "guarded" in messages
-    assert TEST_MARK not in messages and "private test-mode adjustment" not in messages and "override:" not in messages
+    assert TEST_MARK not in messages and LEGACY_TEST_MARK not in messages
+    assert "private test-mode adjustment" not in messages and "override:" not in messages
     state = db.load(1, 11)
     assert "cheat-assisted" not in context_summary(state)
     assert state["cheat_assisted"] and state["encounter"]["test_difficulty"] == "easy"
@@ -408,10 +410,13 @@ def test_atomic_campaign_identity_and_legacy_public_journal(tmp_path):
     assert not db.load(1, 2)["cheat_assisted"]
     state = db.load(1, 2)
     state["journal"].extend(["The owner made a private test-mode adjustment.",
-                             "Welcome to Neon Goon City. " + TEST_MARK, "Test override: Easy for this encounter only. Ordinary gameplay"])
+                             "Welcome to Neon Goon City. " + LEGACY_TEST_MARK,
+                             "Welcome to Neon Goon City. " + TEST_MARK,
+                             "Test override: Easy for this encounter only. Ordinary gameplay"])
     with sqlite3.connect(db.path) as conn:
         conn.execute("UPDATE campaigns SET data=?", (json.dumps(state),))
     loaded = db.load(1, 2)
     assert loaded["journal"][-1] == "Ordinary gameplay"
     assert TEST_MARK not in context_summary(loaded)
+    assert LEGACY_TEST_MARK not in context_summary(loaded)
     assert "private test-mode adjustment" not in context_summary(loaded)

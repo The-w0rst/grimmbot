@@ -27,7 +27,7 @@ TOTAL = 1500
 OLD_TOTAL = 200
 SCAN = 501
 TOTAL_SCAN = 5000
-BATCH = 25
+BATCH = 100
 BULK_AGE = timedelta(days=14, minutes=-5)
 SAFE_TYPES = {discord.MessageType.default, discord.MessageType.reply}
 
@@ -188,6 +188,45 @@ class ServerCleanupCog(commands.Cog):
             chunk += ("\n" if chunk else "") + line
         if chunk:
             await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+
+    @staticmethod
+    def _progress_text(selected, deleted, skipped, failed, *, stopped=False):
+        processed = deleted + skipped + failed
+        remaining = selected - processed
+        filled = 20 * processed // selected if selected else 20
+        percent = 100 * processed // selected if selected else 100
+        bar = "\u2588" * filled + "\u2591" * (20 - filled)
+        status = ("Stopped" if stopped else "Message processing finished" if not remaining
+                  else "Checking and cleaning confirmed messages")
+        return (f"**Cleanup progress — {status}**\n"
+                f"`{bar}` {percent}% ({processed}/{selected})\n"
+                f"Deleted: {deleted} | Skipped: {skipped} | Failed: {failed} | Remaining: {remaining}")
+
+    async def _start_progress(self, ctx, selected):
+        try:
+            return await ctx.send(self._progress_text(selected, 0, 0, 0),
+                                  allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            # The progress display is optional; never change deletion eligibility.
+            return None
+
+    async def _update_progress(self, ctx, progress, selected, deleted, skipped, failed, *, stopped=False):
+        if progress is not None and self._owner(ctx):
+            try:
+                await progress.edit(content=self._progress_text(selected, deleted, skipped, failed, stopped=stopped),
+                                    allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                # Keep the final result independent of a failed display edit.
+                pass
+
+    async def _recent_page(self, channel, batch):
+        """Freshly read up to 100 recent messages, anchored to the exact approved IDs."""
+        ids = {row.id for row in batch if not row.old}
+        if not ids:
+            return {}
+        return {message.id: message async for message in
+                channel.history(limit=100, before=discord.Object(id=max(ids) + 1))
+                if message.id in ids}
 
     async def _protections(self, guild):
         picker = await asyncio.to_thread(picker_binding, self.picker_db, guild.id)
@@ -352,6 +391,7 @@ class ServerCleanupCog(commands.Cog):
             selected = sum(len(channel.messages) for channel in preview.channels)
             deleted = skipped = failed = 0
             stopped = False
+            progress = await self._start_progress(ctx, selected)
             for plan in preview.channels:
                 for offset in range(0, len(plan.messages), BATCH):
                     batch = plan.messages[offset:offset + BATCH]
@@ -365,11 +405,24 @@ class ServerCleanupCog(commands.Cog):
                     channel = guild.get_channel(plan.id)
                     if not self._owner(ctx) or channel is None or not channel_allowed(guild, channel, reserved):
                         skipped += len(batch)
+                        await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
                         continue
                     recent, older = [], []
+                    try:
+                        page = await self._recent_page(channel, batch)
+                    except discord.HTTPException:
+                        # Do not delete recent messages on an unverified page failure.
+                        page = None
                     for row in batch:
+                        if page is None and not row.old:
+                            failed += 1
+                            continue
                         try:
-                            message = await channel.fetch_message(row.id)
+                            # Sparse pages may not include every approved ID. Individually
+                            # verify missing IDs and all older messages without expanding scope.
+                            message = page.get(row.id) if page is not None else None
+                            if message is None:
+                                message = await channel.fetch_message(row.id)
                         except discord.NotFound:
                             skipped += 1
                             continue
@@ -397,8 +450,14 @@ class ServerCleanupCog(commands.Cog):
                         break
                     if not self._owner(ctx) or not channel_allowed(guild, channel, reserved):
                         skipped += len(recent) + len(older)
+                        await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
                         continue
-                    recent = [(row, msg) for row, msg in recent if message_allowed(msg, plan.id, preview.cutoff, signup)]
+                    now_boundary = discord.utils.time_snowflake(self.utcnow() - BULK_AGE, high=True)
+                    accepted = [(row, msg) for row, msg in recent
+                                if msg.id == row.id and msg.edited_at == row.edited_at and msg.id > now_boundary
+                                and message_allowed(msg, plan.id, preview.cutoff, signup)]
+                    skipped += len(recent) - len(accepted)
+                    recent = accepted
                     if recent:
                         try:
                             # Discord's bulk endpoint accepts 2–100 recent messages; a
@@ -408,7 +467,8 @@ class ServerCleanupCog(commands.Cog):
                         except discord.HTTPException:
                             # Never blindly retry a failed bulk request or older fallback.
                             failed += len(recent)
-                    for row, message in older:
+                    await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
+                    for index, (row, message) in enumerate(older):
                         try:
                             reserved, signup = await self._protections(guild)
                             if preview.campaign_channel_id is not None and campaign_channel(guild).id != preview.campaign_channel_id:
@@ -431,10 +491,14 @@ class ServerCleanupCog(commands.Cog):
                         except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
                             stopped = True
                             break
+                        finally:
+                            if (index + 1) % 10 == 0:
+                                await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
                     if stopped:
                         break
                 if stopped:
                     break
+            await self._update_progress(ctx, progress, selected, deleted, skipped, failed, stopped=stopped)
             skipped = selected - deleted - failed
             campaign_note = ""
             campaign_count = None

@@ -48,7 +48,8 @@
         "key": "welcome",
         "name": "new-here",
         "type": "text",
-        "access": "welcome"
+        "access": "welcome",
+        "topic": "Welcome to Goon Squad! Choose your role below to unlock the rest of the server."
       }
     ],
     "Gen pop": [
@@ -56,19 +57,23 @@
         "key": "non-gooning",
         "name": "non-gooning",
         "type": "text",
-        "access": "members"
+        "access": "members",
+        "topic": "General chat for everyone: keep it safe for work. For casual voice chat, join Yapper's Anonymous."
       },
       {
         "key": "gooning",
         "name": "gooning",
         "type": "text",
-        "access": "members"
+        "access": "members",
+        "topic": "General chat for everyone, including adult topics. Keep it respectful (18+).",
+        "nsfw": true
       },
       {
         "key": "starboard",
         "name": "starboard",
         "type": "text",
-        "access": "members"
+        "access": "members",
+        "topic": "The best of Goon Squad, voted in by the community. Posts with three star reactions earn a spot."
       }
     ],
     "Yapping": [
@@ -84,19 +89,22 @@
         "key": "campaign-log",
         "name": "neon-hall-of-heroes",
         "type": "text",
-        "access": "campaign-log"
+        "access": "campaign-log",
+        "topic": "Read-only campaign chronicle, victories and final hero rankings."
       },
       {
         "key": "campaign",
         "name": "neon-goon-city",
         "type": "text",
-        "access": "members"
+        "access": "members",
+        "topic": "Neon Goon City's live campaign hub. Begin your adventure, play with friends and follow the story. Party Chat is for campaign voice coordination."
       },
       {
         "key": "bot-playground",
         "name": "bot-playground",
         "type": "text",
-        "access": "members"
+        "access": "members",
+        "topic": "Chat with Grimm, Bloom and Curse, try their commands and explore bot features outside the campaign."
       },
       {
         "key": "party-chat",
@@ -110,7 +118,8 @@
         "key": "royalty-chat",
         "name": "royalty-chat",
         "type": "text",
-        "access": "royalty"
+        "access": "royalty",
+        "topic": "Private lounge for Royalty and Staff. The Baby Yap is your private voice hangout."
       },
       {
         "key": "royalty-voice",

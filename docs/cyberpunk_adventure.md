@@ -446,7 +446,7 @@ titles. Existing saves that already finished before this update are not
 retroactively awarded titles. The title grants no access, powers, currency,
 or game advantage.
 
-### Owner-only campaign testing controls
+### Owner-only campaign cheat controls
 
 These are explicit testing tools for the actual Discord **server owner**, not
 ordinary player commands. Use them **only in a direct message to Curse**, not Goon or any server channel.
@@ -460,8 +460,8 @@ reading or changing the save; stale selections do not redirect to other saves.
 An administrator who is not the actual server owner cannot use these controls.
 The commands are listed in Curse's administrator help, not the member menu.
 
-To activate testing, use `?cybercheat enable CONFIRM`. This preserves campaign
-progress and earned items while permanently marking the save **TEST MODE —
+To activate cheat mode, use `?cybercheat enable CONFIRM`. This preserves campaign
+progress and earned items while permanently marking the save **CHEAT MODE —
 cheat-assisted campaign** in the owner-only DM and local audit, not public
 gameplay messages, tactics, journal or AI context. Ordinary gameplay still
 shows actual modified character stats, gear and encounter odds; it delivers
@@ -472,9 +472,9 @@ trophies or awards Discord roles.
 
 | Owner command (Curse DM only) | Effect |
 | --- | --- |
-| `?cybercheat` or `?cybercheat status` | Display current test status and commands; read-only. |
+| `?cybercheat` or `?cybercheat status` | Display current cheat status and commands; read-only. |
 | `?cybercheat targets` / `?cybercheat select 1` | Choose a campaign from the private numbered list. |
-| `?cybercheat enable CONFIRM` | Permanently mark this campaign and enable test controls. |
+| `?cybercheat enable CONFIRM` | Permanently mark this campaign and enable cheat controls. |
 | `?cybercheat next easy` / `?cybercheat next medium` / `?cybercheat next hard` | Apply the specified difficulty to the next encounter only. |
 | `?cybercheat next normal` | Clear a pending override. |
 | `?cybercheat gear <item_key>` | Grant the owner one specified gear item, including other-class or legendary equipment. |
