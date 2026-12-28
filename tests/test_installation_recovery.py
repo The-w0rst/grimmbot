@@ -1,4 +1,5 @@
 """Real local-file recovery tests; no Discord, credentials, or external network."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -13,14 +14,14 @@ from src.runtime_lock import RESTORE_PENDING, RuntimeLock
 
 
 def make_db(path, value):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS sample (value TEXT)")
         db.execute("DELETE FROM sample")
         db.execute("INSERT INTO sample VALUES (?)", (value,))
 
 
 def read_db(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         return db.execute("SELECT value FROM sample").fetchone()[0]
 
 
@@ -140,6 +141,58 @@ def test_restore_failure_rolls_back_originals(installation, monkeypatch):
         recovery.restore_backup(root, *expected)
     assert read_db(config / "campaigns.sqlite3") == "newer campaign"
     assert read_db(config / "judge_cases.sqlite3") == "later local state"
+    assert not (config / recovery.TRANSACTION).exists()
+
+
+def test_database_handles_closed_before_restore_moves(installation, monkeypatch):
+    root, config = installation
+    opened = set()
+    connect = sqlite3.connect
+    replace = recovery.os.replace
+
+    class TrackedConnection(sqlite3.Connection):
+        def close(self):
+            super().close()
+            opened.discard(self)
+
+    def tracked_connect(*args, **kwargs):
+        db = connect(*args, **kwargs, factory=TrackedConnection)
+        opened.add(db)
+        return db
+
+    def checked_replace(source, target):
+        if Path(source).suffix == ".sqlite3" or Path(target).suffix == ".sqlite3":
+            assert not opened, "Database connections must close before moving recovery files"
+        return replace(source, target)
+
+    monkeypatch.setattr(sqlite3, "connect", tracked_connect)
+    monkeypatch.setattr(recovery.os, "replace", checked_replace)
+    recovery.create_backup(root)
+    make_db(config / "campaigns.sqlite3", "newer campaign")
+    expected = recovery.preview_restore(root)
+    recovery.restore_backup(root, *expected)
+    assert read_db(config / "campaigns.sqlite3") == "old campaign"
+    assert not opened
+
+
+def test_locked_original_rolls_back_prior_moves(installation, monkeypatch):
+    root, config = installation
+    recovery.create_backup(root)
+    make_db(config / "campaigns.sqlite3", "newer campaign")
+    make_db(config / "gift_schedule.sqlite3", "newer collectibles")
+    expected = recovery.preview_restore(root)
+    replace = recovery.os.replace
+
+    def locked_original(source, target):
+        if Path(source).name == "gift_schedule.sqlite3" and Path(target).parent.name == "old":
+            raise PermissionError("simulated Windows file-sharing violation")
+        return replace(source, target)
+
+    monkeypatch.setattr(recovery.os, "replace", locked_original)
+    with pytest.raises(PermissionError):
+        recovery.restore_backup(root, *expected)
+    assert read_db(config / "campaigns.sqlite3") == "newer campaign"
+    assert read_db(config / "gift_schedule.sqlite3") == "newer collectibles"
     assert not (config / recovery.TRANSACTION).exists()
 
 
