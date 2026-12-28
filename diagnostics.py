@@ -8,11 +8,10 @@ import ast
 import re
 import os
 import sys
-import importlib.util
-from importlib import metadata
 from pathlib import Path
 
 from dotenv import load_dotenv
+from install import dependency_gaps
 from src.logger import setup_logging
 from colorama import Fore, Style, init
 
@@ -30,12 +29,6 @@ REQUIRED_FILES = [
     "bloom_bot.py",
     "curse_bot.py",
     "goon_bot.py",
-]
-
-REQUIRED_PACKAGES = [
-    "discord",
-    "openai",
-    "dotenv",
 ]
 
 BASE_PATH = Path(__file__).resolve().parent
@@ -78,21 +71,13 @@ def check_required_files() -> list[str]:
 
 
 def check_required_packages() -> list[str]:
-    logger.info("Checking required packages…")
-    missing: list[str] = []
-    for pkg in REQUIRED_PACKAGES:
-        if importlib.util.find_spec(pkg) is None:
-            missing.append(pkg)
-            continue
-        try:
-            version = metadata.version(pkg)
-            logger.info("%s version %s", pkg, version)
-        except metadata.PackageNotFoundError:
-            logger.info("%s installed", pkg)
+    logger.info("Checking canonical runtime dependencies and imports…")
+    missing = dependency_gaps()
     if missing:
-        logger.error("Missing Python packages: %s", ", ".join(missing))
+        logger.error("Dependency issues: %s", ", ".join(missing))
+        logger.info("Run install.py --repair in the project environment.")
     else:
-        logger.info("All required packages are installed")
+        logger.info("All runtime dependencies and transitive imports verified")
     return missing
 
 

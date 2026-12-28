@@ -26,7 +26,7 @@ does not include Python's venv module, install that module first.
 ## Five steps
 
 1. **Preflight:** Check the Python version.
-2. **Dependencies:** Verify or install the runtime packages.
+2. **Dependencies:** Install the canonical `requirements/base.txt` (also referenced by `requirements.txt`). Verify package versions, voice and Socket.IO client extras, the transitive dependency graph, and genuine imports in the project environment before proceeding. No credentials, bots or paid APIs are needed for this check.
 3. **Configure:** Choose the full squad or one personality. Create separate
    bot applications at [Discord Developer Portal](https://discord.com/developers/applications).
    Enable Message Content Intent. If your bot uses member events, enable
@@ -275,9 +275,9 @@ intent flags are present when Discord exposes them. No actual Discord login
 or API-model test is performed. Missing checks are explicitly reported.
 
 Use these maintenance commands from the checkout:
-- `python install.py --doctor`: dependency, FFmpeg and local configuration checks.
+- `python install.py --doctor`: dependency integrity/imports, FFmpeg/FFprobe and local configuration checks.
 - `python install.py --doctor --online`: optionally verify tokens and Discord intents.
-- `python install.py --repair`: install/repair dependency versions without launching.
+- `python install.py --repair`: install/repair dependency versions and verify transitive dependencies/imports without launching.
 - `python install.py --update`: fast-forward a clean Git checkout and repair dependencies.
   `bash update.sh` invokes this same safe updater, preferring the existing `.venv`.
   This refuses dirty or divergent checkouts instead of overwriting changes.

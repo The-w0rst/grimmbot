@@ -1,7 +1,7 @@
 # Updated dependencies
 discord.py[voice]==2.5.2
 python-dotenv==1.1.1
-python-socketio==5.13.0
+python-socketio[client]==5.13.0
 openai==1.97.1
 
 yt_dlp==2024.3.10

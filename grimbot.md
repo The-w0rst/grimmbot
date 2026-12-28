@@ -15,3 +15,5 @@ Hey, mortals. Get the squad running without handing your keys to the underworld.
 Enjoy the chaos. — Curse
 
 Storage: use `python install.py --storage` for a local read-only size and integrity check. One rolling campaign recovery snapshot per channel replaces the previous one; earned collectibles and relationship progress remain.
+
+Dependencies: the installer automatically verifies the canonical runtime manifest, including Discord voice and Socket.IO client support. Use `python install.py --repair` to repair dependencies without launching bots, or `python install.py --doctor` to check them and optional FFmpeg/FFprobe.

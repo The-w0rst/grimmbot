@@ -22,7 +22,18 @@ ROOT = Path(__file__).resolve().parent
 TEMPLATE_PATH = ROOT / "config" / "env_template.env"
 SETUP_PATH = ROOT / "config" / "setup.env"
 REQUIREMENTS = ROOT / "requirements" / "base.txt"
-VERSION = "2.2"
+# pip extras do not appear as separate distributions. Check their actual
+# dependencies too, so a legacy install with missing voice/dashboard extras
+# cannot be mistaken for a complete install.
+EXTRA_DISTRIBUTIONS = {
+    "PyNaCl": "Discord voice",
+    "websocket-client": "Socket.IO client",
+}
+RUNTIME_IMPORTS = (
+    "discord", "dotenv", "socketio", "openai", "yt_dlp", "lavalink",
+    "colorama", "requests", "bs4", "PIL.Image", "nacl.secret", "websocket",
+)
+VERSION = "2.3"
 PERSONAS = (
     ("GRIMM", "Grimm", "teal", "!"),
     ("BLOOM", "Bloom", "orange", "*"),
@@ -151,10 +162,35 @@ def dependency_gaps():
                 missing.append(line)
         except metadata.PackageNotFoundError:
             missing.append(line)
+    for distribution, feature in EXTRA_DISTRIBUTIONS.items():
+        try:
+            metadata.version(distribution)
+        except metadata.PackageNotFoundError:
+            missing.append(f"{distribution} ({feature})")
+    if missing:
+        return missing
+    # Validate the resolved transitive graph and real imports without
+    # importing a bot, reading credentials, or starting a network client.
     try:
-        metadata.version("PyNaCl")
-    except metadata.PackageNotFoundError:
-        missing.append("PyNaCl (Discord voice)")
+        checked = subprocess.run([sys.executable, "-m", "pip", "check"],
+                                 capture_output=True, text=True, timeout=30)
+        if checked.returncode:
+            missing.append("Inconsistent transitive dependencies (pip check)")
+        script = (
+            "import importlib, sys\n"
+            "for name in sys.argv[1:]:\n"
+            "    try: importlib.import_module(name)\n"
+            "    except Exception: print(name)\n"
+        )
+        imports = subprocess.run([sys.executable, "-c", script, *RUNTIME_IMPORTS],
+                                 capture_output=True, text=True, timeout=30)
+        if imports.returncode:
+            missing.append("Runtime dependency import check failed")
+        else:
+            failed = set(imports.stdout.splitlines()) & set(RUNTIME_IMPORTS)
+            missing.extend(f"Runtime import failed: {name}" for name in sorted(failed))
+    except (OSError, subprocess.TimeoutExpired):
+        missing.append("Dependency verification could not complete")
     return missing
 
 
@@ -162,33 +198,50 @@ def environment_python():
     return ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def continue_setup(python, args, *, skip_deps=False):
+    launch = [str(python), str(ROOT / "install.py")]
+    if skip_deps:
+        launch.append("--skip-deps")
+    if args.configure_only:
+        launch.append("--configure-only")
+    if getattr(args, "repair", False):
+        launch.append("--repair")
+    if args.no_color:
+        launch.append("--no-color")
+    return subprocess.call(launch, cwd=ROOT)
+
+
 def install_requirements(args):
+    # A direct system-Python call must validate/repair the environment that
+    # actually runs the squad, not unrelated globally installed packages.
+    python = environment_python()
+    if sys.prefix == sys.base_prefix and python.exists() and not args.skip_deps:
+        return continue_setup(python, args)
     gaps = dependency_gaps()
     if not gaps:
-        status("All pinned dependencies are installed.")
+        status("All runtime dependencies and transitive imports are verified.")
         return None
     if args.skip_deps:
-        raise SystemExit("Dependencies are missing; run the installer without --skip-deps.")
-    status(f"{len(gaps)} dependencies need installation or updating.", False)
-    if not ask_yes("Install them now?"):
+        raise SystemExit("Dependency verification failed: " + "; ".join(gaps) + ". Run --repair.")
+    status(f"{len(gaps)} dependency checks need installation or repair.", False)
+    for gap in gaps:
+        print(f"  - {gap}")
+    if not ask_yes("Install or repair them now?"):
         raise SystemExit("Setup paused. Run the installer again when you're ready.")
     if sys.prefix == sys.base_prefix:
-        python = environment_python()
         if not python.exists():
             status("Creating an isolated .venv for the bots.")
             venv.EnvBuilder(with_pip=True).create(ROOT / ".venv")
         subprocess.check_call([str(python), "-m", "pip", "install", "-r", str(REQUIREMENTS)])
-        # Continue all remaining steps with the environment we just prepared.
-        launch = [str(python), str(ROOT / "install.py"), "--skip-deps"]
-        if args.configure_only:
-            launch.append("--configure-only")
-        if getattr(args, "repair", False):
-            launch.append("--repair")
-        if args.no_color:
-            launch.append("--no-color")
-        return subprocess.call(launch, cwd=ROOT)
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", str(REQUIREMENTS)])
-    status("Dependencies installed in the current virtual environment.")
+        return continue_setup(python, args, skip_deps=True)
+    command = [sys.executable, "-m", "pip", "install", "-r", str(REQUIREMENTS)]
+    if any(gap.startswith(("Runtime import", "Inconsistent transitive")) for gap in gaps):
+        command.append("--force-reinstall")
+    subprocess.check_call(command)
+    remaining = dependency_gaps()
+    if remaining:
+        raise SystemExit("Dependency repair could not verify: " + "; ".join(remaining))
+    status("Dependencies installed and verified in the current virtual environment.")
     return None
 
 
@@ -452,6 +505,7 @@ def summary(values, profile, required, preview=False):
     lines.extend([
         f"Spotify catalog lookup: {'ON' if spotify else 'OFF'}",
         f"FFmpeg: {'READY' if shutil.which('ffmpeg') else 'NOT FOUND (optional for text bots)'}",
+        f"FFprobe: {'READY' if shutil.which('ffprobe') else 'NOT FOUND (optional for text bots)'}",
         "Credentials are never displayed.",
         "Preview only — no files changed." if preview else "Ready to save config/setup.env.",
     ])
@@ -526,7 +580,8 @@ def local_doctor(online=False):
     check_python()
     gaps = dependency_gaps()
     status("All dependencies ready." if not gaps else f"Missing or mismatched dependencies: {', '.join(gaps)}", not gaps)
-    status("FFmpeg found." if shutil.which("ffmpeg") else "FFmpeg not found; audio features unavailable.", bool(shutil.which("ffmpeg")))
+    media = all(shutil.which(tool) for tool in ("ffmpeg", "ffprobe"))
+    status("FFmpeg and FFprobe found." if media else "FFmpeg or FFprobe not found; optional local audio is limited.", media)
     values = read_existing(SETUP_PATH)
     required = next(
         (fields for label, fields in PROFILES.values() if label == values.get("INSTALL_PROFILE")),
@@ -723,8 +778,9 @@ def preview():
     welcome()
     step(1, "PREFLIGHT", "Check Python and the isolated bot environment.")
     status("Python 3.12 (example)")
-    step(2, "DEPENDENCIES", "Install or verify the pinned packages.")
-    status("Discord, optional voice support and API dependencies (example)")
+    step(2, "DEPENDENCIES", "Install or verify the runtime packages and transitive imports.")
+    status("Discord voice, Socket.IO client, API libraries and local features (example)")
+    print("  FFmpeg and FFprobe are optional external tools for local voice playback.")
     step(3, "CONFIGURE", "Choose your squad and enter only the keys you need.")
     panel("01  CHOOSE YOUR SQUAD", [
         "1  Full squad | 2  Grimm | 3  Bloom | 4  Curse"
@@ -792,6 +848,14 @@ def main():
         return subprocess.call([interpreter, str(ROOT / "usage_monitor.py"), "--watch"], cwd=ROOT)
     os.chdir(ROOT)
     if args.doctor:
+        python = environment_python()
+        if sys.prefix == sys.base_prefix and python.exists():
+            launch = [str(python), str(ROOT / "install.py"), "--doctor"]
+            if args.online:
+                launch.append("--online")
+            if args.no_color:
+                launch.append("--no-color")
+            return subprocess.call(launch, cwd=ROOT)
         return local_doctor(args.online)
     if args.update:
         update_guidance()
@@ -818,7 +882,7 @@ def main():
     try:
         step(1, "PREFLIGHT", "Check your Python environment.")
         check_python()
-        step(2, "DEPENDENCIES", "Prepare the runtime before asking for any secrets.")
+        step(2, "DEPENDENCIES", "Install and verify the runtime before asking for any secrets.")
         result = install_requirements(args)
         if result is not None:
             return result

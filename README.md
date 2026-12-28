@@ -112,9 +112,9 @@ python generate_env.py
 ### Dependencies
 
 Runtime dependencies are listed in `requirements/base.txt` (including the
-Discord voice extra). `install.py` checks and installs them in the local
+Discord voice and Socket.IO client extras). The top-level `requirements.txt` references this same manifest. `install.py` checks package versions, transitive dependencies, and real imports before launching; it checks and installs them in the local
 virtual environment when required. `setup.sh` and `configure.py` use the same
-masked setup wizard; `configure.py` saves without launching. FFmpeg/FFprobe
+masked setup wizard; `configure.py` saves without launching. FFmpeg/FFprobe are external executables and
 are optional for authorized local audio playback; see
 [voice setup](docs/music_setup.md). Developers can install the test/lint
 extras from `requirements/extra-dev.txt`.
