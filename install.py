@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import warnings
 import venv
 from src.invite_permissions import MATRIX, PRESETS, MANAGED_PRESETS, PRESET_NOTES, invite_url
@@ -63,11 +64,18 @@ def color(text, shade="white"):
 
 def panel(title, lines, shade="teal"):
     """Compact ASCII layout works in narrow or non-Unicode terminals."""
-    width = max(40, min(WIDTH, shutil.get_terminal_size((WIDTH, 24)).columns - 2))
+    interactive = sys.stdout.isatty()
+    # A real console wraps long descriptions neatly. Preserve unwrapped
+    # copyable text in redirected previews and logs.
+    width = max(40, min(100 if interactive else WIDTH, shutil.get_terminal_size((WIDTH, 24)).columns - 2))
     print(color("+" + "-" * (width - 2) + "+", shade))
     print(color(f"  {title}", shade))
     for line in lines:
-        print(f"  {line}")
+        if interactive:
+            for part in textwrap.wrap(line, width=width - 4, break_long_words=False, break_on_hyphens=False) or [""]:
+                print(f"  {part}")
+        else:
+            print(f"  {line}")
     print(color("+" + "-" * (width - 2) + "+", shade))
 
 
@@ -252,7 +260,9 @@ def profile_menu():
         "3  |  Bloom only",
         "4  |  Curse only",
     ])
-    choice = prompt_choice("Installation profile", PROFILES, "1")
+    saved = read_existing(SETUP_PATH).get("INSTALL_PROFILE")
+    default = next((key for key, (name, _) in PROFILES.items() if name == saved), "1")
+    choice = prompt_choice("Installation profile", PROFILES, default)
     return PROFILES[choice]
 
 
@@ -275,7 +285,9 @@ def permission_menu():
     print("  Invite requests only; the installer never changes Discord permissions.")
     print("  Setup needs Manage Channels/Manage Roles; server rename and welcome-channel changes need Manage Server.")
     print("  Role hierarchy, channel permissions and separately enabled Discord intents still apply.")
-    choice = prompt_choice("Invite permissions", PERMISSION_CHOICES, "3")
+    saved = read_existing(SETUP_PATH).get("DISCORD_PERMISSION_PRESET")
+    default = next((key for key, preset in PERMISSION_CHOICES.items() if preset == saved), "3")
+    choice = prompt_choice("Invite permissions", PERMISSION_CHOICES, default)
     preset = PERMISSION_CHOICES[choice]
     if preset == "administrator":
         status("Administrator bypasses channel permission overrides and grants full server access.", False)
@@ -372,6 +384,7 @@ def local_features_guidance(required):
 def update_guidance():
     panel("UPGRADE | NO AUTOMATIC DISCORD CHANGES", [
         "A Git update refreshes code/dependencies; it does not change server access or clear chat.",
+        "The updated installer runs its dependency repair before you explicitly restart the bots.",
         "Local credentials, artwork and active campaign data are not reconfigured by this command.",
         "One rolling campaign recovery snapshot per channel; older legacy snapshots are pruned on first use.",
         "Run install.py --storage for a read-only local size and campaign integrity report.",
@@ -420,7 +433,7 @@ def ask_value(label, default="", required=False, secret=False, numeric=False):
         value = "" if answer == "-" and not required else answer or default
         if required and (not value or value == "-"):
             status("This value is required. You can find it in the Discord Developer Portal.", False)
-        elif numeric and value and not value.isdigit():
+        elif numeric and value and not re.fullmatch(r"[0-9]+", value):
             status("Enter a numeric Discord ID, or leave it blank.", False)
         else:
             if secret:
@@ -559,7 +572,7 @@ def prompt_discord_credentials(values, field, base, token_label, app_label, pres
         if preset:
             values[app_field] = ask_value(app_label, values.get(app_field, ""), numeric=True)
         if not verify:
-            return
+            return None
         from src.install_preflight import check_token
         result = check_token(values[field], values.get(app_field, ""),
                              values.get(f"{base}_MEMBERS_INTENT", "false").lower() == "true")
@@ -570,9 +583,9 @@ def prompt_discord_credentials(values, field, base, token_label, app_label, pres
             print("   " + message)
         if accepted:
             values[app_field] = result.application_id
-            return
+            return result.valid
         if not ask_yes("Try this bot's credentials again now?", False):
-            return
+            return False
         default_token = ""
 
 
@@ -647,13 +660,15 @@ def configure_env(required=None, profile="Full squad", preset=None):
     ])
     print("  Existing secrets stay hidden. Type - to clear an optional field.")
     verify_now = shared_setup and ask_yes("Verify each Discord bot as you enter its credentials?", True)
+    preflight_failed = False
     for key, name, shade, prefix in PERSONAS:
         token_key = f"{key}_DISCORD_TOKEN"
         if token_key not in required:
             continue
         panel(f"{name.upper()}   |   {prefix}", ["Discord credentials and optional AI replies"], shade)
-        prompt_discord_credentials(values, token_key, key, "Discord bot token",
-                                   "Public application ID (optional invite link)", preset, verify_now)
+        verified = prompt_discord_credentials(values, token_key, key, "Discord bot token",
+                                              "Public application ID (optional invite link)", preset, verify_now)
+        preflight_failed = preflight_failed or verified is False
         if shared_setup and values["AI_KEY_MODE"] != "legacy":
             enabled = values["AI_KEY_MODE"] == "shared" and bool(values.get("OPENAI_API_KEY"))
             values[f"{key}_GPT_ENABLED"] = str(
@@ -677,8 +692,9 @@ def configure_env(required=None, profile="Full squad", preset=None):
         values[f"{key}_GPT_ENABLED"] = str(enabled).lower()
     if "DISCORD_TOKEN" in required:
         panel("GOON   |   Shared command hub", ["One token for the supervisor, separate from the three personalities."])
-        prompt_discord_credentials(values, "DISCORD_TOKEN", "GOON", "Goon Discord token",
-                                   "Public Goon application ID (optional invite link)", preset, verify_now)
+        verified = prompt_discord_credentials(values, "DISCORD_TOKEN", "GOON", "Goon Discord token",
+                                              "Public Goon application ID (optional invite link)", preset, verify_now)
+        preflight_failed = preflight_failed or verified is False
         if (not shared_setup or values["AI_KEY_MODE"] == "legacy") and ask_yes(
             "Configure the shared OpenAI key?", bool(values.get("OPENAI_API_KEY"))
         ):
@@ -700,9 +716,10 @@ def configure_env(required=None, profile="Full squad", preset=None):
     else:
         values["SPOTIFY_CLIENT_ID"] = ""
         values["SPOTIFY_CLIENT_SECRET"] = ""
+    print("  Admin user ID means your own Discord account ID, not the server ID or a bot application ID.")
     values["ADMIN_USER_ID"] = ask_value("Admin Discord user ID (optional)", values.get("ADMIN_USER_ID", ""), numeric=True)
     if ask_yes("Configure a Socket.IO dashboard?", bool(values.get("SOCKET_SERVER_URL"))):
-        values["SOCKET_SERVER_URL"] = ask_value("Dashboard URL", values.get("SOCKET_SERVER_URL", ""))
+        values["SOCKET_SERVER_URL"] = ask_value("Dashboard URL", values.get("SOCKET_SERVER_URL", ""), secret=True)
     else:
         values["SOCKET_SERVER_URL"] = ""
     # Each personality and the supervisor must have a distinct bot identity.
@@ -711,13 +728,17 @@ def configure_env(required=None, profile="Full squad", preset=None):
         while values[field] in seen:
             status(f"{field} is identical to {seen[values[field]]}; use distinct Discord bot tokens.", False)
             values[field] = ask_value(field, required=True, secret=True)
+            if verify_now:
+                preflight_failed = True  # replacement token has not been verified
         seen[values[field]] = field
-    if shared_setup and ask_yes("Verify bot tokens and privileged intents with Discord before saving?", True):
-        if not run_discord_checks(values, required):
-            status("Discord preflight did not pass. Fix the reported entries before launching.", False)
-            if not ask_yes("Save configuration anyway, without launching?", False):
-                return None
-            values["_PREFLIGHT_FAILED"] = "true"
+    if shared_setup and ask_yes("Verify bot tokens and privileged intents with Discord before saving?",
+                                not verify_now or preflight_failed):
+        preflight_failed = not run_discord_checks(values, required)
+    if preflight_failed:
+        status("Discord preflight did not pass. Fix the reported entries before launching.", False)
+        if not ask_yes("Save configuration anyway, without launching?", False):
+            return None
+        values["_PREFLIGHT_FAILED"] = "true"
     step(4, "REVIEW", "Confirm the configuration before anything is written.")
     summary(values, profile, required)
     if not ask_yes("Save this configuration?"):
@@ -743,9 +764,12 @@ def choose_bot(config=None):
         "3": ("Curse", "curse_bot.py", {"CURSE_DISCORD_TOKEN"}),
         "4": ("Full squad", "goon_bot.py", REQUIRED_VARS),
     }
+    profile = config.get("INSTALL_PROFILE") if config is not None else None
+    selected = next((fields for label, fields in PROFILES.values() if label == profile), None)
     available = {
         key: spec for key, spec in options.items()
-        if config is None or all(config.get(field) for field in spec[2])
+        if (config is None or all(config.get(field) for field in spec[2]))
+        and (selected is None or spec[2] <= selected)
     }
     panel("05  LAUNCH THE BOTS", [
         *[f"{key}  |  {spec[0]}" for key, spec in available.items()],
@@ -868,7 +892,20 @@ def main():
             status("Update stopped: Git could not fast-forward. Check the checkout and remote; no bot restart performed.", False)
             return 1
         status("Source updated. No Discord setup, cleanup, or bot restart was performed.")
-        args.repair = True
+        # This process imported the old installer before the fast-forward.
+        # Re-exec to use the newly downloaded dependency checks and manifest.
+        python = environment_python()
+        interpreter = str(python) if python.exists() else sys.executable
+        launch = [interpreter, str(ROOT / "install.py"), "--repair"]
+        if args.no_color:
+            launch.append("--no-color")
+        if args.skip_deps:
+            launch.append("--skip-deps")
+        try:
+            return subprocess.call(launch, cwd=ROOT)
+        except OSError:
+            status("Source updated, but could not open dependency repair. Run install.py --repair before starting bots.", False)
+            return 1
     if args.repair:
         try:
             result = install_requirements(args)
@@ -896,7 +933,7 @@ def main():
         status("Invite the bots to your Discord test server.")
         onboarding_guidance(required, preset, config)
         local_features_guidance(required)
-        if not config.get("_PREFLIGHT_FAILED"):
+        if not args.configure_only and not config.get("_PREFLIGHT_FAILED"):
             from asset_setup import available, interactive
             if available():
                 print("  Optional visual setup: invite the bots first, then import local stickers, emoji or profile artwork.")

@@ -1,9 +1,10 @@
 import discord
 from discord.ext import commands
 
-from src.server_layout import configured_text_channel
+from src.command_routing import private_logs
+from src import cleanup_receipts
 
-COG_VERSION = "1.5"
+COG_VERSION = "1.6"
 
 
 class LoggingCog(commands.Cog):
@@ -12,9 +13,9 @@ class LoggingCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    async def _log(self, guild: discord.Guild, text: str):
-        channel = configured_text_channel(guild, "bot-logs", "bot-logs")
-        if channel and not channel.permissions_for(guild.default_role).view_channel:
+    async def _log(self, guild: discord.Guild, text: str, source=None):
+        channel = private_logs(guild)
+        if channel is not None and (source is None or source.id != channel.id):
             await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.Cog.listener()
@@ -27,10 +28,11 @@ class LoggingCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
-        if message.guild:
+        if message.guild and not cleanup_receipts.consume(self.bot, message.guild.id, message.channel.id, message.id):
             await self._log(
                 message.guild,
                 f"Message deleted in {message.channel}: {message.author.display_name} (content not retained)",
+                source=message.channel,
             )
 
     @commands.Cog.listener()
@@ -39,6 +41,7 @@ class LoggingCog(commands.Cog):
             await self._log(
                 before.guild,
                 f"Message edited in {before.channel}: {before.author.display_name} (content not retained)",
+                source=before.channel,
             )
 
 

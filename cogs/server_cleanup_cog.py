@@ -13,6 +13,7 @@ import discord
 from discord.ext import commands
 
 from src.activity_logger import audit_action
+from src import cleanup_receipts
 from src.command_routing import private_logs
 from src.campaign import DB_PATH as CAMPAIGN_DB
 from src.reaction_role_store import DB_PATH as SIGNUP_DB
@@ -179,6 +180,10 @@ class ServerCleanupCog(commands.Cog):
         return logs is not None and logs.id == ctx.channel.id
 
     async def _send(self, ctx, text):
+        # Permissions may have changed during a long cleanup. Never announce
+        # the administrative result in a channel that is no longer private.
+        if not self._owner(ctx):
+            return
         lines = text.splitlines()
         chunk = ""
         for line in lines:
@@ -459,12 +464,15 @@ class ServerCleanupCog(commands.Cog):
                     skipped += len(recent) - len(accepted)
                     recent = accepted
                     if recent:
+                        ids = [row.id for row, _ in recent]
+                        cleanup_receipts.mark(self.bot, guild.id, channel.id, ids)
                         try:
                             # Discord's bulk endpoint accepts 2–100 recent messages; a
                             # single eligible recent message uses its ordinary delete.
                             await channel.delete_messages([msg for _, msg in recent])
                             deleted += len(recent)
                         except discord.HTTPException:
+                            cleanup_receipts.clear(self.bot, guild.id, channel.id, ids)
                             # Never blindly retry a failed bulk request or older fallback.
                             failed += len(recent)
                     await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
@@ -482,11 +490,14 @@ class ServerCleanupCog(commands.Cog):
                                     or not message_allowed(message, plan.id, preview.cutoff, signup)):
                                 skipped += 1
                                 continue
+                            cleanup_receipts.mark(self.bot, guild.id, channel.id, [row.id])
                             await message.delete()
                             deleted += 1
                         except discord.NotFound:
+                            cleanup_receipts.clear(self.bot, guild.id, channel.id, [row.id])
                             skipped += 1
                         except discord.HTTPException:
+                            cleanup_receipts.clear(self.bot, guild.id, channel.id, [row.id])
                             failed += 1
                         except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
                             stopped = True

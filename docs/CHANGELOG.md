@@ -1,6 +1,10 @@
 # Changelog
 
-## Current development release
+## Current development release — installer v2.3
+- Unified runtime requirements, including Discord voice and Socket.IO client extras; installer verifies dependency imports and transitive requirements. Windows x64 and Linux x64 CI run the same checks.
+- Retain one rolling campaign recovery snapshot per channel, compact latest-finale metadata, bounded local delivery/audit receipts, and one setup backup per server. Added read-only installer storage reporting.
+- Bot Logs uses the same fail-closed reader permissions for event logging; cleanup uses transient exact-ID receipts to avoid duplicate log messages.
+- Saved installation profiles and permission presets default on reconfiguration; launch choices honor the selected profile. Known failed preflight requires a save-only decision, and updates run the freshly downloaded repair logic.
 - Expanded the optional no-AI character relationship system into three selectable trees per bot, with scripted social scenes, keepsakes and earned branch titles. Existing affinity and badge milestones remain intact.
 - Added optional Neon Goon City side encounters and explicit relationship-linked upgrades to existing companion favors and ordinary health-item trading; normal campaign access and rewards do not depend on social affinity.
 - Rotating daily Bot Playground events now use an expanded API-free catalog and persist the actual event identity across updates.

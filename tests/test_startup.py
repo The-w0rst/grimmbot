@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 SCRIPT = """
 import asyncio
+from contextlib import contextmanager
 import runpy
 import socket
 import socketio
@@ -106,9 +107,25 @@ def fake_run(self, *args, **kwargs):
 def blocked(*args, **kwargs):
     raise RuntimeError("network disabled in startup test")
 
-# Windows asyncio creates a private local wakeup socket when its loop is built.
-# Construct the loop before blocking all subsequent network connections.
-with asyncio.Runner() as runner, patch.object(commands.Bot, "run", fake_run), patch.object(
+# Python 3.10 lacks asyncio.Runner; build and clean up a loop explicitly.
+# Windows creates a local wakeup socket at construction, before network blocking.
+@contextmanager
+def prepared_runner():
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        yield NS(run=loop.run_until_complete)
+    finally:
+        pending = asyncio.all_tasks(loop)
+        for task in pending:
+            task.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.close()
+        asyncio.set_event_loop(None)
+
+with prepared_runner() as runner, patch.object(commands.Bot, "run", fake_run), patch.object(
     socketio.Client, "connect", blocked
 ), patch.object(subprocess, "Popen", safe_popen), patch.object(
     socket.socket, "connect", blocked

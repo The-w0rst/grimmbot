@@ -24,7 +24,8 @@ def test_bond_guide_covers_registered_group_commands():
 
 
 def test_public_local_document_links_resolve():
-    documents = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), ROOT / "config/README.md"]
+    documents = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), ROOT / "config/README.md",
+                 ROOT / "assets/README.md", *ROOT.glob("localtracks/**/README.md")]
     missing = []
     for document in documents:
         text = document.read_text(encoding="utf-8")
@@ -35,3 +36,25 @@ def test_public_local_document_links_resolve():
             if not (document.parent / target).exists():
                 missing.append((str(document.relative_to(ROOT)), target))
     assert not missing
+
+
+def test_all_current_cog_profiles_are_documented_and_version_matches():
+    import install
+    from src.command_routing import GOON_COGS, PERSONA_COGS
+
+    overview = (ROOT / "docs/cogs_overview.md").read_text(encoding="utf-8")
+    for path in (ROOT / "cogs").glob("*_cog.py"):
+        expected = [name.title() for name, modules in PERSONA_COGS.items() if path.stem in modules]
+        if path.stem in GOON_COGS:
+            expected.append("Goon")
+        assert f"| `{path.name}` | {', '.join(expected) or 'Not routed'} |" in overview
+    assert f"Installer v{install.VERSION}" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_config_template_fields_are_covered_by_configuration_guide():
+    template = (ROOT / "config/env_template.env").read_text(encoding="utf-8")
+    guide = (ROOT / "config/README.md").read_text(encoding="utf-8")
+    fields = set(re.findall(r"^([A-Z0-9_]+)=", template, re.MULTILINE))
+    # Intermediate persona keys are documented as a range from _1 to _3.
+    ranged = {"GRIMM_API_KEY_2", "BLOOM_API_KEY_2", "CURSE_API_KEY_2"}
+    assert not {field for field in fields - ranged if f"`{field}`" not in guide}

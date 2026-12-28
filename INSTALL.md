@@ -36,6 +36,8 @@ does not include Python's venv module, install that module first.
    Existing credential modes are retained as the default on reconfiguration;
    enable OpenAI or Spotify catalog lookup only if you want those features.
 4. **Review:** Verify the masked configuration and confirm before saving.
+   A failed online check cannot be silently bypassed to launch from the
+   wizard; you may explicitly save for later or correct the reported problem.
    Keys are never printed, and existing settings are retained until save.
 5. **Launch:** Choose Grimm, Bloom, Curse, or the full squad. GoonBot launches
    the three personality processes automatically. Exit to start later.
@@ -43,7 +45,11 @@ does not include Python's venv module, install that module first.
 Use `--configure-only` to save and exit without launching. Use `--no-color`
 for plain terminal output. The legacy `configure.py` helper now delegates to
 this same masked configuration-only wizard; `setup.sh` opens the same wizard.
-Neither helper bypasses review or automatically launches a bot.
+Neither helper bypasses review or automatically launches a bot. Reopening
+setup defaults to your saved profile and permission preset, not a broader
+preset. Choosing a single persona retains other saved tokens but only
+offers that persona in its launch menu. Configuration-only mode does not
+apply optional artwork; use `asset_setup.py` separately when ready.
 
 ## Local-first play (no paid AI key)
 
@@ -278,7 +284,10 @@ Use these maintenance commands from the checkout:
 - `python install.py --doctor`: dependency integrity/imports, FFmpeg/FFprobe and local configuration checks.
 - `python install.py --doctor --online`: optionally verify tokens and Discord intents.
 - `python install.py --repair`: install/repair dependency versions and verify transitive dependencies/imports without launching.
-- `python install.py --update`: fast-forward a clean Git checkout and repair dependencies.
+- `python install.py --update`: fast-forward a clean Git checkout and run the
+  freshly downloaded installer in dependency-repair mode. When upgrading
+  from an installer older than this version, run `python install.py --repair`
+  explicitly after the pull, before restarting the squad.
   `bash update.sh` invokes this same safe updater, preferring the existing `.venv`.
   This refuses dirty or divergent checkouts instead of overwriting changes.
   Back up local configuration and databases privately while bots are stopped;

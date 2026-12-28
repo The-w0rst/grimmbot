@@ -5,7 +5,7 @@
 
 Hello, puny mortals. **Curse** speaking here. This repository holds me and my fellow goons in all our chaotic glory. Clone it from [GitHub](https://github.com/The-w0rst/grimmbot) if you dare and run whichever of us you want. I'm lightweight and unpredictable, just like the others.
 
-**Installer v2.2 | Local-first play** — AI is optional, not a requirement.
+**Installer v2.3 | Local-first play** — AI is optional, not a requirement.
 
 ## Quickstart
 
@@ -76,13 +76,8 @@ administrative cogs in private Bot Logs using the Admin commands (`load`,
 [`docs/creating_cogs.md`](docs/creating_cogs.md).
 
 ## Installation
-This project requires **Python 3.10 or newer**. The quick way is with the bootstrap script:
-
-```bash
-bash <(curl -L https://raw.githubusercontent.com/The-w0rst/grimmbot/main/bootstrap.sh)
-```
-
-Prefer manual control? Clone the repo and run:
+This project requires **Python 3.10 or newer**. Clone the repository using
+the Quickstart above, review the setup wizard, then run:
 
 ```bash
 python install.py
@@ -126,29 +121,35 @@ checkout with the same virtual environment Python used for installation:
 
 ```bash
 python install.py --update
+python install.py --repair  # also run once when upgrading from older installers
 ```
 
 On Windows use `.venv\Scripts\python.exe install.py --update` if needed; on
 Linux/macOS use `.venv/bin/python install.py --update` or `bash update.sh`.
-The updater only fast-forwards a clean checkout and repairs dependencies. A
+The updater only fast-forwards a clean checkout, then runs the newly downloaded installer in repair mode. A
 dirty or divergent checkout is refused. It never reconfigures credentials,
 changes Discord permissions, runs cleanup, resets progress or restarts the
 bots. Start them explicitly and review an optional setup preview after updating.
 
 ## Running the bots
-Once configured, pick a personality:
+Once configured, choose the selected profile in the installer launch menu.
+For a manual full-squad launch, keep the terminal visible (do not start each
+character separately as well):
 
-```bash
-python grimm_bot.py   # the cranky one
-python bloom_bot.py   # the bubbly one
-python curse_bot.py   # obviously the best one
-python goon_bot.py    # the whole squad
+```powershell
+# Windows, from the repository folder
+.\.venv\Scripts\python.exe goon_bot.py
 ```
+
+On Linux/macOS use `.venv/bin/python goon_bot.py`. Substitute `grimm_bot.py`,
+`bloom_bot.py`, or `curse_bot.py` if intentionally running one character.
+If you used an already active virtual environment instead of `.venv`, use
+that verified interpreter. Ctrl+C stops the visible supervisor.
 
 Each bot now speaks in colorful embeds—Tiffany blue for Grimm, orange for Bloom
 and deep red for Curse—making it easy to tell who's talking at a glance.
 
-Bloom's music features require FFmpeg. Follow [`docs/music_setup.md`](docs/music_setup.md) if the `*play` command complains.
+Bloom's local voice playback requires FFmpeg and FFprobe. Follow [`docs/music_setup.md`](docs/music_setup.md) if the `*play` command complains.
 
 ### Help commands
 Use each bot's prefix followed by `help` for a quick rundown:
@@ -173,8 +174,10 @@ For details on the modules, see [`docs/cogs_overview.md`](docs/cogs_overview.md)
 Install the dev dependencies and run the test suite:
 
 ```bash
-pip install -r requirements/extra-dev.txt
-pytest
+python -m pip install -r requirements.txt -r requirements/extra-dev.txt
+python -m pip check
+python tools/generate_command_reference.py --check
+python -m pytest
 ```
 
 ## Simple logging
@@ -198,10 +201,10 @@ goon_bot.py
 for a modular design. Load or unload cogs on the fly with the Admin commands:
 
 ```
-load
-unload
-reload
-listcogs
+~load <allowed-cog>
+~unload <allowed-cog>
+~reload <allowed-cog>
+~listcogs
 ```
 
 Add your own twisted creations under:
@@ -210,10 +213,12 @@ Add your own twisted creations under:
 cogs/
 ```
 
-and I'll happily cause mayhem with them.
+and add them to the explicit persona or administrator allowlist in
+`src/command_routing.py`; arbitrary files are not auto-loaded.
 
 ### Expanding the personalities
-Each bot keeps its catchphrases in lists inside the Python files. Check:
+Use `personality_editor.py` to keep custom dialogue in an ignored local
+override without editing stock source. See:
 
 ```
 docs/personality_customization.md

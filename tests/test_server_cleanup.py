@@ -146,6 +146,11 @@ async def test_exact_preview_keeps_protected_and_new_messages(fixture):
     assert old.delete.await_count == 1 and young.delete.await_count == 0
     for item in (log, chooser, pin, signup, thread, system, denied, news, new):
         assert item.id in item.channel.messages
+    from src import cleanup_receipts
+    assert cleanup_receipts.consume(f.cog.bot, f.guild.id, f.chat.id, young.id)
+    assert cleanup_receipts.consume(f.cog.bot, f.guild.id, f.chat.id, old.id)
+    assert cleanup_receipts.consume(f.cog.bot, f.guild.id, f.welcome.id, greet.id)
+    assert not cleanup_receipts.consume(f.cog.bot, f.guild.id, f.chat.id, pin.id)
     assert f.audited[0][2]["count"] == 3
     assert all(set(row[2]) == {"actor_id", "count"} for row in f.audited)
     await apply(f, selection.code)

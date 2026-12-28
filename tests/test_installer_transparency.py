@@ -83,16 +83,19 @@ def test_update_entrypoint_only_fast_forwards_and_repairs(monkeypatch, capsys):
     monkeypatch.setattr(install.os, "chdir", Mock())
     status = Mock(return_value="")
     pull = Mock()
-    repair = Mock(return_value=None)
+    repair = Mock(return_value=0)
     monkeypatch.setattr(install.subprocess, "check_output", status)
     monkeypatch.setattr(install.subprocess, "check_call", pull)
-    monkeypatch.setattr(install, "install_requirements", repair)
+    monkeypatch.setattr(install.subprocess, "call", repair)
+    monkeypatch.setattr(install, "install_requirements", Mock(side_effect=AssertionError("must run fresh installer")))
     monkeypatch.setattr(install, "configure_env", Mock(side_effect=AssertionError("reconfiguration was not requested")))
     monkeypatch.setattr(install, "choose_bot", Mock(side_effect=AssertionError("bot launch was not requested")))
     assert install.main() == 0
     status.assert_called_once_with(["git", "status", "--porcelain"], text=True)
     pull.assert_called_once_with(["git", "pull", "--ff-only"])
     repair.assert_called_once()
+    assert repair.call_args.args[0][1:] == [str(install.ROOT / "install.py"), "--repair", "--no-color"]
+    assert repair.call_args.kwargs["cwd"] == install.ROOT
     text = capsys.readouterr().out
     assert "No automatic role reset, message deletion or campaign reset" in text
     assert "Goons/Goonets replace Member for new arrivals" in text

@@ -15,6 +15,8 @@ def test_private_database_and_audio_paths_are_ignored():
     names = (
         "nickname_effects", "judge_cases", "durable_events",
         "moderation_warnings", "gift_schedule", "guild_data", "ai_usage",
+        "campaigns", "campaign_welcome", "campaign_hall", "campaign_whispers",
+        "character_bonds", "local_events", "onboarding_picker", "reaction_roles", "squad_events",
     )
     paths = [f"config/{name}.sqlite3{suffix}" for name in names
              for suffix in ("", "-wal", "-shm", "-journal")]

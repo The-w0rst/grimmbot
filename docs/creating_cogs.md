@@ -1,40 +1,51 @@
-# Creating New Cogs
+# Creating new cogs
 
-So you want to add your own flavor to the Goon Squad? It's easy. Each cog is a
-standard `discord.py` extension stored in the `cogs/` folder.
+Extend the squad with a normal `discord.py` extension. Keep each public
+character separate from Goon's private administration.
 
-1. Create `cogs/my_cog.py` and define a subclass of `commands.Cog` with your
-   commands.
-2. Add an `async def setup(bot)` function that adds the cog:
+1. Create `cogs/my_cog.py`, for example:
 
 ```python
+from discord.ext import commands
+
+COG_VERSION = "1.0"
+
+
 class MyCog(commands.Cog):
-    def __init__(self, bot: commands.Bot):
+    def __init__(self, bot):
         self.bot = bot
 
     @commands.command()
     async def hello(self, ctx):
         await ctx.send("Hello world!")
 
+
 async def setup(bot):
     await bot.add_cog(MyCog(bot))
 ```
 
-3. When running `goon_bot.py`, it will automatically load any file ending with
-   `_cog.py`. To load it manually, use the admin commands:
+2. Add the extension's bare module name to the intended persona in
+   `PERSONA_COGS` in `src/command_routing.py`. Add a private administrator
+   extension to `GOON_COGS` only if it belongs in Bot Logs. Goon does not
+   automatically load files merely because they end in `_cog.py`.
+3. Review scopes, cooldowns, permissions and persistence. Do not publish
+   tokens, private server data, or user-provided personal content.
+4. Update the relevant guide and regenerate the offline command reference:
 
+```bash
+python tools/generate_command_reference.py
+python tools/generate_command_reference.py --check
+python -m pytest
 ```
-!load my_cog
-```
 
-That's all there is to it. Keep your cogs small and focused, and bump the
-`COG_VERSION` constant if you make updates.
+The startup tests load all four profiles with fake credentials and blocked
+network access. The prefix comes from the owning bot. Owner-only Goon cog
+management belongs in private Bot Logs: `~listcogs`, `~reload moderation_cog`,
+`~load <allowed-cog>` and `~unload <cog>` accept allowed bare or full names.
+They never bypass the allowlist; deploy a reviewed routing change through
+GitHub and restart for newly added persona extensions.
 
-### Logging from your cog
-Import `log_message` and sprinkle it around to see colored logs in the console:
+### Logging
 
-```python
-from src.logger import log_message
-
-log_message("MyCog loaded")
-```
+Use `from src.logger import log_message` for non-sensitive diagnostic
+messages. Do not log credentials, private DMs, or raw user input.

@@ -138,3 +138,73 @@ def test_local_feature_panel_respects_profile(capsys):
     install.local_features_guidance({"CURSE_DISCORD_TOKEN"})
     text = capsys.readouterr().out
     assert "?cybercheat" in text and "~health" not in text
+
+
+def test_retained_profiles_and_permission_defaults(monkeypatch, tmp_path):
+    config = tmp_path / "setup.env"
+    config.write_text("INSTALL_PROFILE=Curse only\nDISCORD_PERMISSION_PRESET=managed_text\n")
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert install.profile_menu() == ("Curse only", {"CURSE_DISCORD_TOKEN"})
+    assert install.permission_menu() == "managed_text"
+
+
+def test_selected_single_profile_limits_launch_even_with_retained_full_squad_tokens(monkeypatch, capsys):
+    config = {key: "example-token" for key in install.REQUIRED_VARS}
+    config["INSTALL_PROFILE"] = "Curse only"
+    calls = MagicMock()
+    monkeypatch.setattr(install.subprocess, "call", calls)
+    monkeypatch.setattr("builtins.input", lambda _: "3")
+    install.choose_bot(config)
+    output = capsys.readouterr().out
+    assert "3  |  Curse" in output
+    assert "Full squad" not in output and "Grimm" not in output and "Bloom" not in output
+    assert calls.call_args.args[0][-1] == "curse_bot.py"
+
+
+def test_failed_immediate_preflight_cannot_be_ignored_by_skipping_final_check(monkeypatch, tmp_path, capsys):
+    from src import install_preflight
+    config = tmp_path / "setup.env"
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    monkeypatch.setattr(install, "prompt_choice", lambda _prompt, _choices, default: default)
+    monkeypatch.setattr(install, "ask_value", lambda label, default="", **kw:
+                        "synthetic-token" if kw.get("required") else default)
+    monkeypatch.setattr(install_preflight, "check_token", lambda *_:
+                        install_preflight.Check(False, "Curse", "42", ("Missing Message Content Intent.",)))
+    approved = {"Verify each Discord bot as you enter its credentials?",
+                "Save configuration anyway, without launching?", "Save this configuration?"}
+    monkeypatch.setattr(install, "ask_yes", lambda prompt, default=True: prompt in approved)
+    result = install.configure_env({"CURSE_DISCORD_TOKEN"}, "Curse only", "basic")
+    assert result["_PREFLIGHT_FAILED"] == "true"
+    assert "_PREFLIGHT_FAILED" not in install.read_existing(config)
+    assert "preflight did not pass" in capsys.readouterr().out
+    # Declining a save-only path preserves the existing file exactly.
+    before = config.read_bytes()
+    approved.remove("Save configuration anyway, without launching?")
+    assert install.configure_env({"CURSE_DISCORD_TOKEN"}, "Curse only", "basic") is None
+    assert config.read_bytes() == before
+
+
+def test_successful_final_preflight_clears_prior_failure(monkeypatch, tmp_path):
+    config = tmp_path / "setup.env"
+    monkeypatch.setattr(install, "SETUP_PATH", config)
+    monkeypatch.setattr(install, "prompt_choice", lambda _prompt, _choices, default: default)
+    monkeypatch.setattr(install, "prompt_discord_credentials", lambda values, field, *_:
+                        values.update({field: "synthetic-token"}) or False)
+    monkeypatch.setattr(install, "ask_value", lambda _, default="", **kw: default)
+    approved = {"Verify each Discord bot as you enter its credentials?",
+                "Verify bot tokens and privileged intents with Discord before saving?", "Save this configuration?"}
+    monkeypatch.setattr(install, "ask_yes", lambda prompt, default=True: prompt in approved)
+    monkeypatch.setattr(install, "run_discord_checks", lambda *_: True)
+    result = install.configure_env({"CURSE_DISCORD_TOKEN"}, "Curse only", "basic")
+    assert result and "_PREFLIGHT_FAILED" not in result
+
+
+def test_interactive_panel_wraps_long_readable_text(monkeypatch, capsys):
+    monkeypatch.setattr(install.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(install.shutil, "get_terminal_size", lambda _: os.terminal_size((64, 24)))
+    monkeypatch.setattr(install, "USE_COLOR", False)
+    install.panel("TEST", ["Long descriptions should remain readable in the interactive terminal without clipping or overflowing."])
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) > 4 and all(len(line) <= 62 for line in lines)
+    assert "overflowing." in " ".join(lines)

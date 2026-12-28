@@ -90,7 +90,13 @@ messages are checked using fresh history pages of up to 100, with individual
 lookups when approved IDs are missing from a page. Only approved, still-eligible
 IDs are submitted to Discord's bulk deletion endpoint. One live progress message
 in Bot Logs shows the deleted, skipped, failed and remaining counts; a final
-report confirms the outcome. Repeat with a new preview if history remains. An incomplete, failed or stale cleanup leaves
+report confirms the outcome. Goon suppresses duplicate message-delete log
+events for the exact IDs submitted by cleanup and ignores edits within Bot
+Logs itself, so the progress bar does not produce a second flood of messages.
+Logging requires the same verified private Bot Logs audience as admin
+commands; if access becomes unsafe, no administrative output is sent there.
+The local numeric cleanup audit remains independent of Discord delivery.
+Repeat with a new preview if history remains. An incomplete, failed or stale cleanup leaves
 campaign saves untouched; a new preview is required before any further action.
 Campaign archive/reset also checks the exact save digest and aborts if progress
 changed after preview. A partial text cleanup cannot be undone, and no failed
