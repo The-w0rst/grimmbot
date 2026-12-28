@@ -50,3 +50,61 @@ def test_missing_database_is_not_created(tmp_path):
     assert snapshot_campaigns(path, 1) == ()
     assert archive_campaigns(path, 1, ()) == 0
     assert not path.exists()
+
+
+def _complete(db, guild, channel):
+    from src.campaign import QUESTS
+    import json
+    db.apply(guild, channel, 100, "create", "solo", "test")
+    with sqlite3.connect(db.path) as conn:
+        row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
+                           (str(guild), str(channel))).fetchone()
+        state = json.loads(row[0])
+        state["chapter"] = len(QUESTS)
+        state["ending"] = "Test victory"
+        conn.execute("UPDATE campaigns SET data=? WHERE guild=? AND channel=?",
+                     (json.dumps(state), str(guild), str(channel)))
+
+
+def test_completed_campaign_only_exact_archive_scope_and_durable_reset_id(tmp_path):
+    from src.campaign_archive import snapshot_completed_campaign, archive_completed_campaign
+    db = CampaignStore(tmp_path / "campaigns.sqlite3")
+    _complete(db, 1, 2)
+    _complete(db, 1, 3)
+    _complete(db, 9, 2)
+    original = db.load(1, 2)
+    snap = snapshot_completed_campaign(db.path, 1, 2)
+    assert len(snap) == 1 and snap[0][0] == "2"
+    # Changes to other campaigns do not invalidate this exact scope.
+    db.apply(1, 3, 101, "start")
+    reset_id = archive_completed_campaign(db.path, 1, 2, snap)
+    assert db.load(1, 2) is None and db.load(1, 3) and db.load(9, 2)
+    with sqlite3.connect(db.path) as conn:
+        row = conn.execute("SELECT reset_id,guild,channel,data FROM campaign_reset_archive").fetchone()
+    import json
+    assert row[:3] == (reset_id, "1", "2") and json.loads(row[3]) == original
+    with pytest.raises(ValueError, match="No saved"):
+        archive_completed_campaign(db.path, 1, 2, snap)
+
+
+def test_completed_only_refuses_unfinished_pending_rewards_and_stale_save(tmp_path):
+    from src.campaign_archive import snapshot_completed_campaign, archive_completed_campaign
+    import json
+    db = CampaignStore(tmp_path / "campaigns.sqlite3")
+    db.apply(1, 2, 100, "start")
+    with pytest.raises(ValueError, match="completed"):
+        snapshot_completed_campaign(db.path, 1, 2)
+    _complete(db, 1, 3)
+    snap = snapshot_completed_campaign(db.path, 1, 3)
+    with sqlite3.connect(db.path) as conn:
+        state = json.loads(conn.execute("SELECT data FROM campaigns WHERE guild='1' AND channel='3'").fetchone()[0])
+        state["reward_outbox"] = [{"delivered": False}]
+        conn.execute("UPDATE campaigns SET data=? WHERE guild='1' AND channel='3'", (json.dumps(state),))
+    with pytest.raises(ValueError, match="pending"):
+        archive_completed_campaign(db.path, 1, 3, snap)
+    state["reward_outbox"] = [{"delivered": True}]
+    with sqlite3.connect(db.path) as conn:
+        conn.execute("UPDATE campaigns SET data=? WHERE guild='1' AND channel='3'", (json.dumps(state),))
+    with pytest.raises(ValueError, match="changed"):
+        archive_completed_campaign(db.path, 1, 3, snap)
+    assert db.load(1, 2) and db.load(1, 3)

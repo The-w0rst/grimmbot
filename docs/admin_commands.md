@@ -79,3 +79,8 @@ campaign saves untouched; a new preview is required before any further action.
 Campaign archive/reset also checks the exact save digest and aborts if progress
 changed after preview. A partial text cleanup cannot be undone, and no failed
 deletion is blindly retried. Audit logs contain numeric counts, not message text.
+
+
+### Completed campaign-only cleanup
+
+In private Bot Logs use `~cleanupserver preview campaign-only` to preview clearing only eligible chat in the configured Neon Goon City channel and archiving the exact completed save. The actual owner must separately apply the returned one-use code. No other channel, save, role, member, or shared collectible is cleared. Neon Hall of Heroes is excluded in every cleanup mode; pending campaign collectibles must be delivered before campaign-only reset.

@@ -404,8 +404,8 @@ def _recovery_options(state, actor_id):
     encounter = state.get("encounter")
     if encounter and (player["hp"] == 0 or state.get("turn") != str(actor_id)):
         return "Wait for a valid recovery opportunity; combat turn rules still apply."
-    if player.get("inventory", {}).get("medkit", 0):
-        return "A saved medkit is a possible recovery option."
+    if any(player.get("inventory", {}).get(key, 0) for key in ("repair_patch", "medkit", "trauma_kit")):
+        return "A saved healing consumable is a possible recovery option."
     if not encounter and not state.get("rested"):
         return "The party has not used its chapter rest yet."
     return "No unused recovery option is indicated on your sheet right now."

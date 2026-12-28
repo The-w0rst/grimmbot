@@ -12,115 +12,132 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 #### Character & utilities
 
-- `!ask <question>` — Ask Grimm a question via ChatGPT.
-- `!health` — Report bot health statistics.
-- `!help` — Show every member command currently loaded.
-- `!menu` — Show the complete member command menu.
-- `!status` — Show live connection status; Goon reports the full squad.
+- `!ask <question>` - Ask Grimm a question via ChatGPT.
+- `!health` - Report bot health statistics.
+- `!help` - Show every member command currently loaded.
+- `!menu` - Show the complete member command menu.
+- `!status` - Show live connection status; Goon reports the full squad.
+
 #### Character Bond
 
-- `!bond` — Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
-- `!bond achievements` — Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `!bond badges`
-- `!bond join` — Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
-- `!bond leave` — Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
-- `!bond privacy` — Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
-- `!bond status` — Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
-- `!bond talk` — Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `!bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
+- `!bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `!bond badges`
+- `!bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `!bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
+- `!bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `!bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
+- `!bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+
 #### Collection
 
-- `!collection [persona=all] [page=1]` — View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
-- `!giftaccept <token>` — Accept a collectible trade offered to you.
-- `!giftcancel <token>` — Cancel your pending collectible trade.
-- `!giftdecline <token>` — Decline a collectible trade offered to you.
-- `!gifttrade <member> <offered> <requested>` — Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+- `!collection [persona=all] [page=1]` - View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
+- `!giftaccept <token>` - Accept a collectible trade offered to you.
+- `!giftcancel <token>` - Cancel your pending collectible trade.
+- `!giftdecline <token>` - Decline a collectible trade offered to you.
+- `!gifttrade <member> <offered> <requested>` - Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+
 #### Fun
 
-- `!8ball [question]` — Ask the magic 8-ball a question.
-- `!coinflip` — Flip a coin.
-- `!quote` — Share a random motivational quote.
-- `!roll [sides=6]` — Roll a dice with the given number of sides. Cooldown: 1 use per 5s.
+- `!8ball [question]` - Ask the magic 8-ball a question.
+- `!coinflip` - Flip a coin.
+- `!quote` - Share a random motivational quote.
+- `!roll [sides=6]` - Roll a dice with the given number of sides. Cooldown: 1 use per 5s.
+
 #### GPT
 
-- `!chat <prompt>` — Chat with the bot using ChatGPT.
+- `!chat <prompt>` - Chat with the bot using ChatGPT.
+
 #### Grimm
 
-- `!bone` — Ask for a bone.
-- `!brood` — Watch Grimm brood.
-- `!doom` — Announce an ominous countdown to doom.
-- `!flip [member]` — Goon-flip a member.
-- `!goon` — Summon the Goon Squad.
-- `!grimm_bloom` — Talk about Bloom.; aliases: `!bloom`
-- `!grimm_curse` — Talk about Curse.; aliases: `!curse`
-- `!guard [member]` — Grimm stands guard for the specified member.
-- `!haunt [member]` — Playfully haunt a user.
-- `!nickname [member]` — Take a 24h Grimm nickname; only admins may select someone else.
-- `!ominous` — Hear a gloomy warning.
-- `!protectbloom` — Grimm stands guard for Bloom.
-- `!roast [member]` — Roast a member. Requires Roasters role or server admin/owner. Cooldown: 1 use per 10s.
-- `!scythe` — Swing Grimm's scythe.
-- `!shadow` — Summon a spooky shadow.
-- `!shield [member]` — Stand guard for a member.
-- `!unnickname [member]` — Undo your Grimm nickname; admins may undo another member's.
+- `!bone` - Ask for a bone.
+- `!brood` - Watch Grimm brood.
+- `!doom` - Announce an ominous countdown to doom.
+- `!flip [member]` - Goon-flip a member.
+- `!goon` - Summon the Goon Squad.
+- `!grimm_bloom` - Talk about Bloom.; aliases: `!bloom`
+- `!grimm_curse` - Talk about Curse.; aliases: `!curse`
+- `!guard [member]` - Grimm stands guard for the specified member.
+- `!haunt [member]` - Playfully haunt a user.
+- `!nickname [member]` - Take a 24h Grimm nickname; only admins may select someone else.
+- `!ominous` - Hear a gloomy warning.
+- `!protectbloom` - Grimm stands guard for Bloom.
+- `!roast [member]` - Roast a member. Requires Roasters role or server admin/owner. Cooldown: 1 use per 10s.
+- `!scythe` - Swing Grimm's scythe.
+- `!shadow` - Summon a spooky shadow.
+- `!shield [member]` - Stand guard for a member.
+- `!unnickname [member]` - Undo your Grimm nickname; admins may undo another member's.
+
 #### Grimm Extra
 
-- `!bonk [member]` — Bonk a member with Grimm's trusty femur.
-- `!gloom` — Check Grimm's current gloom level. Cooldown: 1 use per 5s.
-- `!inventory` — Display a random item from Grimm's stash.
-- `!lament` — Share one of Grimm's gloomy laments.
+- `!bonk [member]` - Bonk a member with Grimm's trusty femur.
+- `!gloom` - Check Grimm's current gloom level. Cooldown: 1 use per 5s.
+- `!inventory` - Display a random item from Grimm's stash.
+- `!lament` - Share one of Grimm's gloomy laments.
+
 #### Help
 
-- `!bloomhelp` — Show help for BloomBot.
-- `!cursehelp` — Show help for CurseBot.
-- `!grimmhelp` — Show help for GrimmBot.
-- `!helpall` — Show help for all bots at once.
+- `!bloomhelp` - Show help for BloomBot.
+- `!cursehelp` - Show help for CurseBot.
+- `!grimmhelp` - Show help for GrimmBot.
+- `!helpall` - Show help for all bots at once.
+
 #### Image
 
-- `!caption <url> <text>` — Caption an image. Cooldown: 2 uses per 60s.
-- `!invert <url>` — Invert an image. Cooldown: 2 uses per 60s.
+- `!caption <url> <text>` - Caption an image. Cooldown: 2 uses per 60s.
+- `!invert <url>` - Invert an image. Cooldown: 2 uses per 60s.
+
 #### Judge
 
-- `!appeal [case_id] [legacy_issue]` — DM to request one appeal of a decided case, with fresh statements from both participants.
-- `!judge [users] [issue]` — Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
-- `!judgecancel [case_id]` — DM to cancel your pending judgement case. Either participant may cancel.
-- `!judgereply [case_id] [statement]` — DM the named case code and your statement. Pending cases never time out.
-- `!judgestatus [case_id]` — DM to list your own case codes, or view the saved status/verdict of one case.
+- `!appeal [case_id] [legacy_issue]` - DM to request one appeal of a decided case, with fresh statements from both participants.
+- `!judge [users] [issue]` - Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
+- `!judgecancel [case_id]` - DM to cancel your pending judgement case. Either participant may cancel.
+- `!judgereply [case_id] [statement]` - DM the named case code and your statement. Pending cases never time out.
+- `!judgestatus [case_id]` - DM to list your own case codes, or view the saved status/verdict of one case.
+
 #### Local Events
 
-- `!event` — View the current daily challenge. Play only in #bot-playground. Cooldown: 1 use per 5s.; aliases: `!events`
-- `!event join [choice]` — Opt in once to the active challenge by selecting A, B, or C. Cooldown: 1 use per 5s.
-- `!event score` — See only your own local event fun points for this server. Cooldown: 1 use per 5s.
+- `!event` - View the current daily challenge. Play only in #bot-playground. Cooldown: 1 use per 5s.; aliases: `!events`
+- `!event join [choice]` - Opt in once to the active challenge by selecting A, B, or C. Cooldown: 1 use per 5s.
+- `!event score` - See only your own local event fun points for this server. Cooldown: 1 use per 5s.
+
 #### Squad Scene
 
-- `!squadchat` — Queue one safe, scripted three-persona conversation, then stop. Cooldown: 1 use per 60s.
+- `!squadchat` - Queue one safe, scripted three-persona conversation, then stop. Cooldown: 1 use per 60s.
+
 #### Trivia
 
-- `!trivia` — Ask a random trivia question and wait for an answer.
+- `!trivia` - Ask a random trivia question and wait for an answer.
+
 #### Utility
 
-- `!avatar [member]` — Show a user's avatar URL.
-- `!serverinfo` — Display server statistics.
-- `!userinfo [member]` — Display information about a member.
+- `!avatar [member]` - Show a user's avatar URL.
+- `!serverinfo` - Display server statistics.
+- `!userinfo [member]` - Display information about a member.
+
 #### XP
 
-- `!leaderboard` — Show the top five XP scores for this server.
-- `!rank [member]` — Show XP and level in the current server.
+- `!leaderboard` - Show the top five XP scores for this server.
+- `!rank [member]` - Show XP and level in the current server.
 
 ### Administrator / restricted commands
 
 #### Character & utilities
 
-- `!help-admin` — Show the administrator-only command menu.; requires: administrator
+- `!help-admin` - Show the administrator-only command menu.; requires: administrator
+
 #### Grimm
 
-- `!giftpreview` — Preview a scheduled gift without changing the schedule or roles.; requires: administrator
+- `!giftpreview` - Preview a scheduled gift without changing the schedule or roles.; requires: administrator
+
 #### Local Events
 
-- `!event disable` — Disable this server's scheduled local events and close its current event.; requires: administrator
-- `!event enable` — Opt this server into at most one local challenge per 24 hours.; requires: administrator
-- `!event preview` — Preview the next scheduled challenge in #bot-playground without starting it. Cooldown: 1 use per 10s.; requires: administrator
+- `!event disable` - Disable this server's scheduled local events and close its current event.; requires: administrator
+- `!event enable` - Opt this server into at most one local challenge per 24 hours.; requires: administrator
+- `!event preview` - Preview the next scheduled challenge in #bot-playground without starting it. Cooldown: 1 use per 10s.; requires: administrator
+
 #### Trivia
 
-- `!addtrivia <qa>` — Add a new trivia question. Use `question | ans1 ; ans2` format.; requires: bot owner only
+- `!addtrivia <qa>` - Add a new trivia question. Use `question | ans1 ; ans2` format.; requires: bot owner only
 
 ## Bloom
 
@@ -128,109 +145,123 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 #### Announcement
 
-- `*serverlayout` — Display configured server roles and categories.
+- `*serverlayout` - Display configured server roles and categories.
+
 #### Bloom
 
-- `*bloom` — Talk about Bloom.
-- `*boba` — Take a bubble tea break.
-- `*boy` — Share a playful boy-themed line.
-- `*cheer` — Offer encouragement.
-- `*comfort` — Offer supportive words.
-- `*compliment` — Send a random compliment.
-- `*curse_cat` — Talk about Curse without conflicting command names.; aliases: `*curse`
-- `*dance` — Start a random dance party.
-- `*drama [song]` — EPIC text sing-along; use list, available, missing, or a song title.
-- `*flower` — Share a virtual flower.
-- `*goodnight` — Say goodnight with flair.
-- `*grimm` — Talk about Grimm.
-- `*hug` — Send a hug.
-- `*improv` — Start a playful improv.
-- `*karaoke [song]` — Start a mini karaoke moment.
-- `*mood` — Show Bloom's current mood.
-- `*nickname [member]` — Take a 24h Bloom nickname; only admins may select someone else.
-- `*queen` — Share a playful yas queen-style line.
-- `*sing` — Sing a line.
-- `*sparkle` — Throw glitter and confetti.
-- `*squad` — Introduce the squad.
-- `*story` — Tell a short whimsical story.
-- `*sunshine` — Shower the chat with sunshine.
-- `*unnickname [member]` — Undo your Bloom nickname; admins may undo another member's.
+- `*bloom` - Talk about Bloom.
+- `*boba` - Take a bubble tea break.
+- `*boy` - Share a playful boy-themed line.
+- `*cheer` - Offer encouragement.
+- `*comfort` - Offer supportive words.
+- `*compliment` - Send a random compliment.
+- `*curse_cat` - Talk about Curse without conflicting command names.; aliases: `*curse`
+- `*dance` - Start a random dance party.
+- `*drama [song]` - EPIC text sing-along; use list, available, missing, or a song title.
+- `*flower` - Share a virtual flower.
+- `*goodnight` - Say goodnight with flair.
+- `*grimm` - Talk about Grimm.
+- `*hug` - Send a hug.
+- `*improv` - Start a playful improv.
+- `*karaoke [song]` - Start a mini karaoke moment.
+- `*mood` - Show Bloom's current mood.
+- `*nickname [member]` - Take a 24h Bloom nickname; only admins may select someone else.
+- `*queen` - Share a playful yas queen-style line.
+- `*sing` - Sing a line.
+- `*sparkle` - Throw glitter and confetti.
+- `*squad` - Introduce the squad.
+- `*story` - Tell a short whimsical story.
+- `*sunshine` - Shower the chat with sunshine.
+- `*unnickname [member]` - Undo your Bloom nickname; admins may undo another member's.
+
 #### Character & utilities
 
-- `*ask <question>` — Ask Bloom a question via ChatGPT.
-- `*health` — Report bot health statistics.
-- `*help` — Show every member command currently loaded.
-- `*helpall` — Show the member commands for all three characters.
-- `*menu` — Show the complete member command menu.
-- `*status` — Show live connection status; Goon reports the full squad.
+- `*ask <question>` - Ask Bloom a question via ChatGPT.
+- `*health` - Report bot health statistics.
+- `*help` - Show every member command currently loaded.
+- `*helpall` - Show the member commands for all three characters.
+- `*menu` - Show the complete member command menu.
+- `*status` - Show live connection status; Goon reports the full squad.
+
 #### Character Bond
 
-- `*bond` — Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
-- `*bond achievements` — Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `*bond badges`
-- `*bond join` — Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
-- `*bond leave` — Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
-- `*bond privacy` — Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
-- `*bond status` — Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
-- `*bond talk` — Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `*bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
+- `*bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `*bond badges`
+- `*bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `*bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
+- `*bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `*bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
+- `*bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+
 #### Collection
 
-- `*collection [persona=all] [page=1]` — View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
-- `*giftaccept <token>` — Accept a collectible trade offered to you.
-- `*giftcancel <token>` — Cancel your pending collectible trade.
-- `*giftdecline <token>` — Decline a collectible trade offered to you.
-- `*gifttrade <member> <offered> <requested>` — Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+- `*collection [persona=all] [page=1]` - View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
+- `*giftaccept <token>` - Accept a collectible trade offered to you.
+- `*giftcancel <token>` - Cancel your pending collectible trade.
+- `*giftdecline <token>` - Decline a collectible trade offered to you.
+- `*gifttrade <member> <offered> <requested>` - Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+
 #### DJ
 
-- `*dj` — Show DJ controls.
-- `*dj dislike` — Dislike the current track.
-- `*dj history` — Show recent DJ tracks.
-- `*dj like` — Like the current track.
+- `*dj` - Show DJ controls.
+- `*dj dislike` - Dislike the current track.
+- `*dj history` - Show recent DJ tracks.
+- `*dj like` - Like the current track.
+
 #### GPT
 
-- `*chat <prompt>` — Chat with the bot using ChatGPT.
+- `*chat <prompt>` - Chat with the bot using ChatGPT.
+
 #### Judge
 
-- `*appeal [case_id] [legacy_issue]` — DM to request one appeal of a decided case, with fresh statements from both participants.
-- `*judge [users] [issue]` — Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
-- `*judgecancel [case_id]` — DM to cancel your pending judgement case. Either participant may cancel.
-- `*judgereply [case_id] [statement]` — DM the named case code and your statement. Pending cases never time out.
-- `*judgestatus [case_id]` — DM to list your own case codes, or view the saved status/verdict of one case.
+- `*appeal [case_id] [legacy_issue]` - DM to request one appeal of a decided case, with fresh statements from both participants.
+- `*judge [users] [issue]` - Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
+- `*judgecancel [case_id]` - DM to cancel your pending judgement case. Either participant may cancel.
+- `*judgereply [case_id] [statement]` - DM the named case code and your statement. Pending cases never time out.
+- `*judgestatus [case_id]` - DM to list your own case codes, or view the saved status/verdict of one case.
+
 #### Music
 
-- `*listenalong` — Explain Spotify's official Discord Listen Along feature.
-- `*next` — Skip to the next song in the queue.
-- `*play <query>` — Queue an authorized local audio file by title or library-relative path. Cooldown: 3 uses per 60s.
-- `*queue` — Display the upcoming songs.
-- `*spotify [query]` — Find a Spotify track or playlist; no downloads or voice relay. Cooldown: 5 uses per 60s.
-- `*stop` — Stop playback and disconnect.
+- `*listenalong` - Explain Spotify's official Discord Listen Along feature.
+- `*next` - Skip to the next song in the queue.
+- `*play <query>` - Queue an authorized local audio file by title or library-relative path. Cooldown: 3 uses per 60s.
+- `*queue` - Display the upcoming songs.
+- `*spotify [query]` - Find a Spotify track or playlist; no downloads or voice relay. Cooldown: 5 uses per 60s.
+- `*stop` - Stop playback and disconnect.
+
 #### Polls
 
-- `*poll <question>` — Start a yes/no poll.
+- `*poll <question>` - Start a yes/no poll.
+
 #### Reminder
 
-- `*cancelreminder <ident>` — Cancel your own reminder from the current server by ID.
-- `*reminders` — Show only your own reminder IDs and schedule from this server via DM.
-- `*remindme <seconds> <text>` — Schedule a private DM after 1 second to 30 days (enable server DMs).
+- `*cancelreminder <ident>` - Cancel your own reminder from the current server by ID.
+- `*reminders` - Show only your own reminder IDs and schedule from this server via DM.
+- `*remindme <seconds> <text>` - Schedule a private DM after 1 second to 30 days (enable server DMs).
+
 #### Sentiment
 
-- `*vibecheck <text>` — Check the mood.
+- `*vibecheck <text>` - Check the mood.
 
 ### Administrator / restricted commands
 
 #### Api Integration
 
-- `*apiget <url>` — Fetch JSON only from configured host allowlists. Cooldown: 2 uses per 60s.; requires: bot owner only
+- `*apiget <url>` - Fetch JSON only from configured host allowlists. Cooldown: 2 uses per 60s.; requires: bot owner only
+
 #### Bloom
 
-- `*giftpreview` — Preview a scheduled gift without changing the schedule or roles.; requires: administrator
+- `*giftpreview` - Preview a scheduled gift without changing the schedule or roles.; requires: administrator
+
 #### Character & utilities
 
-- `*help-admin` — Show the administrator-only command menu.; requires: administrator
+- `*help-admin` - Show the administrator-only command menu.; requires: administrator
+
 #### DJ
 
-- `*dj skip` — Skip the current track.; requires: manage guild
-- `*dj start [persona=rotate]` — Start the local DJ session.; requires: manage guild
-- `*dj stop` — Stop the DJ session.; requires: manage guild
+- `*dj skip` - Skip the current track.; requires: manage guild
+- `*dj start [persona=rotate]` - Start the local DJ session.; requires: manage guild
+- `*dj stop` - Stop the DJ session.; requires: manage guild
 
 ## Curse
 
@@ -238,126 +269,142 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 #### Character & utilities
 
-- `?ask <question>` — Ask Curse a question via ChatGPT.
-- `?health` — Report bot health statistics.
-- `?help` — Show every member command currently loaded.
-- `?helpall` — Show the member commands for all three characters.
-- `?menu` — Show the complete member command menu.
-- `?status` — Show live connection status; Goon reports the full squad.
+- `?ask <question>` - Ask Curse a question via ChatGPT.
+- `?health` - Report bot health statistics.
+- `?help` - Show every member command currently loaded.
+- `?helpall` - Show the member commands for all three characters.
+- `?menu` - Show the complete member command menu.
+- `?status` - Show live connection status; Goon reports the full squad.
+
 #### Character Bond
 
-- `?bond` — Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
-- `?bond achievements` — Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `?bond badges`
-- `?bond join` — Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
-- `?bond leave` — Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
-- `?bond privacy` — Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
-- `?bond status` — Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
-- `?bond talk` — Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+- `?bond` - Show the opt-in, API-free character relationship commands. Cooldown: 1 use per 3s.
+- `?bond achievements` - Show your own earned character badges. Cooldown: 1 use per 3s.; aliases: `?bond badges`
+- `?bond join` - Explicitly opt in for this character in this server. Cooldown: 1 use per 5s.
+- `?bond leave` - Opt out and delete your own profile for this character and server. Cooldown: 1 use per 5s.
+- `?bond privacy` - Explain precisely what relationship progress stores. Cooldown: 1 use per 3s.
+- `?bond status` - Show only your own affinity and credited activity categories. Cooldown: 1 use per 3s.
+- `?bond talk` - Enjoy a personalized scripted reply; durable one-minute cooldown. Cooldown: 1 use per 5s.
+
 #### Collection
 
-- `?collection [persona=all] [page=1]` — View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
-- `?giftaccept <token>` — Accept a collectible trade offered to you.
-- `?giftcancel <token>` — Cancel your pending collectible trade.
-- `?giftdecline <token>` — Decline a collectible trade offered to you.
-- `?gifttrade <member> <offered> <requested>` — Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+- `?collection [persona=all] [page=1]` - View your daily gift collection, optionally filter by character and page. Cooldown: 4 uses per 30s.
+- `?giftaccept <token>` - Accept a collectible trade offered to you.
+- `?giftcancel <token>` - Cancel your pending collectible trade.
+- `?giftdecline <token>` - Decline a collectible trade offered to you.
+- `?gifttrade <member> <offered> <requested>` - Offer a one-for-one collectible trade using codes shared by both members. Cooldown: 2 uses per 60s.
+
 #### Curse
 
-- `?curse_me` — Opt in to a random cosmetic nickname curse.
-- `?flick` — Watch Curse flick his tail.
-- `?hairball` — Share a lovely hairball.
-- `?hiss` — Ask Curse to hiss.
-- `?insult` — Receive a randomized insult, without consecutive repeats.
-- `?list_curses` — List available admin curses.
-- `?nap` — Announce that Curse is taking a nap.
-- `?pet` — Attempt to pet Curse.
-- `?pounce [member]` — Pounce on someone.
-- `?scratch [member]` — Playfully scratch someone.
-- `?sushi` — Demand sushi from the sacred tuna guardian.
-- `?uncurse_me` — Remove your own nickname curse and restore your old nickname.
-- `?whois_cursed` — List the active named curses in this server.
+- `?curse_me` - Opt in to a random cosmetic nickname curse.
+- `?flick` - Watch Curse flick his tail.
+- `?hairball` - Share a lovely hairball.
+- `?hiss` - Ask Curse to hiss.
+- `?insult` - Receive a randomized insult, without consecutive repeats.
+- `?list_curses` - List available admin curses.
+- `?nap` - Announce that Curse is taking a nap.
+- `?pet` - Attempt to pet Curse.
+- `?pounce [member]` - Pounce on someone.
+- `?scratch [member]` - Playfully scratch someone.
+- `?sushi` - Demand sushi from the sacred tuna guardian.
+- `?uncurse_me` - Remove your own nickname curse and restore your old nickname.
+- `?whois_cursed` - List the active named curses in this server.
+
 #### Custom Commands
 
-- `?listcmds` — List all custom commands.
+- `?listcmds` - List all custom commands.
+
 #### Cyberpunk Campaign
 
-- `?cyberaccept <token>` — Run cyberaccept. In #neon-goon-city.
-- `?cyberact <skill> <action>` — Take a campaign action. In #neon-goon-city.
-- `?cyberbuy <item>` — Spend credits on gear or a medkit outside combat. In #neon-goon-city.
-- `?cybercancel <token>` — Run cybercancel. In #neon-goon-city.
-- `?cybercatalog [chapter]` — Browse the 30 campaign-only member collectibles and their real unlock conditions. In #neon-goon-city.
-- `?cyberchampion [mode=status]` — Check the cosmetic title or configure it as server owner. In #neon-goon-city.
-- `?cybercharge [item=pulse_shield]` — Recharge owned powered armor outside combat. In #neon-goon-city.
-- `?cyberchat <prompt>` — Talk to the dungeon master. In #neon-goon-city.
-- `?cyberchoose <route>` — Lock the party's chapter route; current player chooses before the first roll. In #neon-goon-city.
-- `?cybercreate <char_class> [background]` — Create and join with a character. In #neon-goon-city.; aliases: `?cyberjoin <char_class> [background]`
-- `?cyberdecline <token>` — Run cyberdecline. In #neon-goon-city.
-- `?cyberequip <item>` — Equip an owned item outside combat. In #neon-goon-city.
-- `?cyberexplore` — Explore an encounter. In #neon-goon-city.
-- `?cyberfavor [companion]` — Request or inspect a once-per-party, per-chapter companion favor. In #neon-goon-city.
-- `?cyberfight [mode=standard]` — Take one turn using a fictional attack style; standard retains the original rules. In #neon-goon-city.
-- `?cybergear <role> [page=1]` — View class gear and legendary implant catalog. In #neon-goon-city.
-- `?cyberheal` — Use a medkit. In #neon-goon-city.
-- `?cyberhelp` — Show the campaign's command guide. In #neon-goon-city.
-- `?cyberinventory` — Show inventory. In #neon-goon-city.
-- `?cyberjournal` — Show the campaign journal. In #neon-goon-city.
-- `?cyberleave` — Leave the party. In #neon-goon-city.
-- `?cyberparty` — Show the party. In #neon-goon-city.
-- `?cyberpause` — Pause your own character without ending the encounter or losing progress. In #neon-goon-city.
-- `?cyberquest` — Show quest progress. In #neon-goon-city.; aliases: `?cyberquests`
-- `?cyberrest` — Rest the party. In #neon-goon-city.
-- `?cyberresume` — Resume your paused character and rejoin the turn order. In #neon-goon-city.
-- `?cybershop` — List gear, prices and equipment effects. In #neon-goon-city.
-- `?cyberstart [difficulty] [length]` — Start or resume; choose easy/medium/hard and short/medium/long before characters join. In #neon-goon-city.
-- `?cyberstatus` — Show the current campaign. In #neon-goon-city.
-- `?cybertactics` — Preview the next enemy pattern, your odds, damage and protection without spending a turn. In #neon-goon-city.
-- `?cybertalk <character> <prompt>` — Talk to a campaign character. In #neon-goon-city.
-- `?cybertrade <member> <offered> <requested>` — Offer an unequipped campaign item for another member's eligible gear. Cooldown: 3 uses per 60s. In #neon-goon-city.
-- `?cybertrades` — Show your own pending campaign gear exchanges. In #neon-goon-city.
-- `?cyberunequip <slot>` — Remove gear from a weapon, armor or tool slot outside combat. In #neon-goon-city.
-- `?cybervillains` — See recurring rivals and their saved encounter history. In #neon-goon-city.
-- `?cyberwhispers [mode=status]` — Manage personal opt-in private story hints (one attempt per chapter). In #neon-goon-city.
+- `?cyberaccept <token>` - Run cyberaccept. In #neon-goon-city.
+- `?cyberact <skill> <action>` - Take a campaign action. In #neon-goon-city.
+- `?cyberbuy <item>` - Spend credits on gear or a medkit outside combat. In #neon-goon-city.
+- `?cybercancel <token>` - Run cybercancel. In #neon-goon-city.
+- `?cybercatalog [chapter]` - Browse the 30 campaign-only member collectibles and their real unlock conditions. In #neon-goon-city.
+- `?cyberchampion [mode=status]` - Check the cosmetic title or configure it as server owner. In #neon-goon-city.
+- `?cybercharge [item=pulse_shield]` - Recharge owned powered armor outside combat. In #neon-goon-city.
+- `?cyberchat <prompt>` - Talk to the dungeon master. In #neon-goon-city.
+- `?cyberchoose <route>` - Lock the party's chapter route; current player chooses before the first roll. In #neon-goon-city.
+- `?cybercreate <char_class> [background]` - Create and join with a character. In #neon-goon-city.; aliases: `?cyberjoin <char_class> [background]`
+- `?cyberdecline <token>` - Run cyberdecline. In #neon-goon-city.
+- `?cyberequip <item>` - Equip an owned item outside combat. In #neon-goon-city.
+- `?cyberexplore` - Explore an encounter. In #neon-goon-city.
+- `?cyberfavor [companion]` - Request or inspect a once-per-party, per-chapter companion favor. In #neon-goon-city.
+- `?cyberfight [mode=standard]` - Take one turn using a fictional attack style; standard retains the original rules. In #neon-goon-city.
+- `?cybergear <role> [page=1]` - View class gear and legendary implant catalog. In #neon-goon-city.
+- `?cyberheal [item=medkit]` - Use a purchased repair patch, medkit or trauma kit. In #neon-goon-city.
+- `?cyberhelp` - Show the campaign's command guide. In #neon-goon-city.
+- `?cyberinventory` - Show inventory. In #neon-goon-city.
+- `?cyberjournal` - Show the campaign journal. In #neon-goon-city.
+- `?cyberleave` - Leave the party. In #neon-goon-city.
+- `?cyberparty` - Show the party. In #neon-goon-city.
+- `?cyberpause` - Pause your own character without ending the encounter or losing progress. In #neon-goon-city.
+- `?cyberquest` - Show quest progress. In #neon-goon-city.; aliases: `?cyberquests`
+- `?cyberrest` - Rest the party. In #neon-goon-city.
+- `?cyberresume` - Resume your paused character and rejoin the turn order. In #neon-goon-city.
+- `?cybershop` - Visit Bloom's Neon Bazaar for gear, prices and equipment effects. In #neon-goon-city.
+- `?cyberstart [difficulty] [length]` - Start or resume; choose easy/medium/hard and short/medium/long before characters join. In #neon-goon-city.
+- `?cyberstatus` - Show the current campaign. In #neon-goon-city.
+- `?cybertactics` - Preview the next enemy pattern, your odds, damage and protection without spending a turn. In #neon-goon-city.
+- `?cybertalk <character> <prompt>` - Talk to a campaign character. In #neon-goon-city.
+- `?cybertrade <member> <offered> <requested>` - Offer an unequipped campaign item for another member's eligible gear. Cooldown: 3 uses per 60s. In #neon-goon-city.
+- `?cybertrades` - Show your own pending campaign gear exchanges. In #neon-goon-city.
+- `?cyberunequip <slot>` - Remove gear from a weapon, armor or tool slot outside combat. In #neon-goon-city.
+- `?cyberuse <item>` - Use an owned novelty item outside combat. In #neon-goon-city.
+- `?cybervillains` - See recurring rivals and their saved encounter history. In #neon-goon-city.
+- `?cyberwhispers [mode=status]` - Manage personal opt-in private story hints (one attempt per chapter). In #neon-goon-city.
+
 #### Goon
 
-- `?goonsay <text>` — Echo a message with squad flair.
-- `?greetall` — Greet from the entire goon squad.
+- `?goonsay <text>` - Echo a message with squad flair.
+- `?greetall` - Greet from the entire goon squad.
+
 #### GPT
 
-- `?chat <prompt>` — Chat with the bot using ChatGPT.
+- `?chat <prompt>` - Chat with the bot using ChatGPT.
+
 #### Judge
 
-- `?appeal [case_id] [legacy_issue]` — DM to request one appeal of a decided case, with fresh statements from both participants.
-- `?judge [users] [issue]` — Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
-- `?judgecancel [case_id]` — DM to cancel your pending judgement case. Either participant may cancel.
-- `?judgereply [case_id] [statement]` — DM the named case code and your statement. Pending cases never time out.
-- `?judgestatus [case_id]` — DM to list your own case codes, or view the saved status/verdict of one case.
+- `?appeal [case_id] [legacy_issue]` - DM to request one appeal of a decided case, with fresh statements from both participants.
+- `?judge [users] [issue]` - Open a private case: mention one other member and provide a brief, non-sensitive subject. Cooldown: 1 use per 60s.
+- `?judgecancel [case_id]` - DM to cancel your pending judgement case. Either participant may cancel.
+- `?judgereply [case_id] [statement]` - DM the named case code and your statement. Pending cases never time out.
+- `?judgestatus [case_id]` - DM to list your own case codes, or view the saved status/verdict of one case.
+
 #### Tag
 
-- `?tag [name]` — Retrieve a tag in this server or show usage.
-- `?tag list` — List available tags in this server.
+- `?tag [name]` - Retrieve a tag in this server or show usage.
+- `?tag list` - List available tags in this server.
 
 ### Administrator / restricted commands
 
 #### Character & utilities
 
-- `?help-admin` — Show the administrator-only command menu.; requires: administrator
+- `?help-admin` - Show the administrator-only command menu.; requires: administrator
+
 #### Curse
 
-- `?curse <member>` — Admin: give a member a random harmless 24h nickname curse.; aliases: `?admin_curse <member>`; requires: administrator
-- `?giftpreview` — Preview the daily gift and curse without changing any saved effects.; requires: administrator
-- `?uncurse <member>` — Admin: undo a member's nickname curse.; requires: administrator
+- `?curse <member>` - Admin: give a member a random harmless 24h nickname curse.; aliases: `?admin_curse <member>`; requires: administrator
+- `?giftpreview` - Preview the daily gift and curse without changing any saved effects.; requires: administrator
+- `?uncurse <member>` - Admin: undo a member's nickname curse.; requires: administrator
+
 #### Custom Commands
 
-- `?addcmd <name> <response>` — Add a custom command.; requires: manage guild
-- `?delcmd <name>` — Delete a custom command.; requires: manage guild
+- `?addcmd <name> <response>` - Add a custom command.; requires: manage guild
+- `?delcmd <name>` - Delete a custom command.; requires: manage guild
+
 #### Cyberpunk Campaign
 
-- `?cyberpauseplayer <member>` — Manager: pause an absent player to keep the encounter moving. In #neon-goon-city.; requires: manage guild
-- `?cyberresumeplayer <member>` — Manager: resume a paused player without changing their saved sheet. In #neon-goon-city.; requires: manage guild
-- `?cybertest [guild_id] [channel_id] [operation=status] [value]` — Owner-only DM to Curse: use server ID, campaign channel ID and test action. DM Curse; explicit server and campaign channel IDs.; requires: server owner only
+- `?cybercheat [operation=status] [value]` - Owner-only DM to Curse: open the private cheat menu without numeric IDs. DM Curse; select your owned campaign without numeric IDs.; requires: server owner only
+- `?cybernew [difficulty=medium] [length=medium] [confirmation]` - Manager: archive a finished campaign and open a fresh save; never deletes chat. In #neon-goon-city.; requires: manage guild
+- `?cyberpauseplayer <member>` - Manager: pause an absent player to keep the encounter moving. In #neon-goon-city.; requires: manage guild
+- `?cyberresumeplayer <member>` - Manager: resume a paused player without changing their saved sheet. In #neon-goon-city.; requires: manage guild
+- `?cybertest [guild_id] [channel_id] [operation=status] [value]` - Owner-only DM to Curse: use server ID, campaign channel ID and test action. DM Curse; explicit server and campaign channel IDs.; requires: server owner only
+
 #### Tag
 
-- `?tag delete <name>` — Delete a tag from this server.; requires: manage guild
-- `?tag save <name> <content>` — Save or replace a tag in this server.; requires: manage guild
+- `?tag delete <name>` - Delete a tag from this server.; requires: manage guild
+- `?tag save <name> <content>` - Save or replace a tag in this server.; requires: manage guild
 
 ## Goon
 
@@ -365,75 +412,92 @@ Detailed setup: INSTALL.md and docs/onboarding_picker.md. Gameplay, including ow
 
 #### Admin
 
-- `~ping` — Check if the bot is responsive.
+- `~ping` - Check if the bot is responsive.
+
 #### Character & utilities
 
-- `~health` — Report bot health statistics.
-- `~help` — Show Goon's private status and diagnostic commands.; aliases: `~menu`
-- `~helpall` — Show squad member commands and Goon's private diagnostics.
+- `~health` - Report bot health statistics.
+- `~help` - Show Goon's private status and diagnostic commands.; aliases: `~menu`
+- `~helpall` - Show squad member commands and Goon's private diagnostics.
+
 #### Health
 
-- `~allhealth` — Show observed squad process status.
+- `~allhealth` - Show observed squad process status.
+
 #### Permissions
 
-- `~permissions` — Report real bot permissions and explain what may be unavailable.
+- `~permissions` - Report real bot permissions and explain what may be unavailable.
 
 ### Administrator / restricted commands
 
 #### Admin
 
-- `~listcogs` — List loaded cogs; use either displayed full names or bare names.; requires: bot owner only, server administrator
-- `~load <cog>` — Load a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
-- `~reload <cog>` — Reload a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
-- `~unload <cog>` — Unload a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
+- `~listcogs` - List loaded cogs; use either displayed full names or bare names.; requires: bot owner only, server administrator
+- `~load <cog>` - Load a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
+- `~reload <cog>` - Reload a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
+- `~unload <cog>` - Unload a cog by bare name or full module name from listcogs.; requires: bot owner only, server administrator
+
 #### AIUsage
 
-- `~aipause` — Pause AI requests.; requires: bot owner only, server administrator
-- `~airesume` — Resume AI requests.; requires: bot owner only, server administrator
-- `~aiusage` — Report AI quota and usage.; requires: manage guild, server administrator
+- `~aipause` - Pause AI requests.; requires: bot owner only, server administrator
+- `~airesume` - Resume AI requests.; requires: bot owner only, server administrator
+- `~aiusage` - Report AI quota and usage.; requires: manage guild, server administrator
+
 #### Audit
 
-- `~audit [lines=10]` — Show recent actions from this server's audit log only.; requires: administrator, server administrator
+- `~audit [lines=10]` - Show recent actions from this server's audit log only.; requires: administrator, server administrator
+
 #### Character & utilities
 
-- `~help-admin` — Show Goon's private administrative controls.; requires: administrator, server administrator
+- `~help-admin` - Show Goon's private administrative controls.; requires: administrator, server administrator
+
 #### Moderation
 
-- `~ban <member> [reason]` — Ban a member from the server.; requires: ban members, server administrator
-- `~clear <amount> <#channel>` — Clear recent messages from an explicitly selected server channel, never Bot Logs.; requires: manage messages, server administrator
-- `~clearwarnings <member> <reason>` — Clear all active warnings for a member, with a required reason and retained history.; aliases: `~clearwarns <member> <reason>`; requires: moderate members, server administrator
-- `~kick <member> [reason]` — Kick a member from the server.; requires: kick members, server administrator
-- `~mute <member> <seconds> [reason]` — Temporarily mute a member (1 second to 28 days).; requires: moderate members, server administrator
-- `~warn <member> <reason>` — Record a persistent warning for a member. A reason is required; no DM is sent.; requires: moderate members, server administrator
-- `~warnings <member> [limit=10]` — List up to 20 active warning reasons for a member in this server.; requires: moderate members, server administrator
+- `~ban <member> [reason]` - Ban a member from the server.; requires: ban members, server administrator
+- `~clear <amount> <#channel>` - Clear recent messages from an explicitly selected server channel, never Bot Logs.; requires: manage messages, server administrator
+- `~clearwarnings <member> <reason>` - Clear all active warnings for a member, with a required reason and retained history.; aliases: `~clearwarns <member> <reason>`; requires: moderate members, server administrator
+- `~kick <member> [reason]` - Kick a member from the server.; requires: kick members, server administrator
+- `~mute <member> <seconds> [reason]` - Temporarily mute a member (1 second to 28 days).; requires: moderate members, server administrator
+- `~warn <member> <reason>` - Record a persistent warning for a member. A reason is required; no DM is sent.; requires: moderate members, server administrator
+- `~warnings <member> [limit=10]` - List up to 20 active warning reasons for a member in this server.; requires: moderate members, server administrator
+
 #### Owner Gift
 
-- `~giftgrant <member> <common|rare|legendary> <item name>` — Server owner only: award a custom collectible without changing roles or daily gifts. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
-- `~ownercollection <member> [all|grimm|bloom|curse|cyber|owner] [page]` — Server owner only: privately inspect a member's collectible inventory. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
+- `~giftgrant <member> <common|rare|legendary> <item name>` - Server owner only: award a custom collectible without changing roles or daily gifts. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
+- `~ownercollection <member> [all|grimm|bloom|curse|cyber|owner] [page]` - Server owner only: privately inspect a member's collectible inventory. Cooldown: 5 uses per 60s.; requires: server administrator, server owner only
+
 #### Reaction Roles
 
-- `~reactrole <channel> <role> <text>` — Post a safe role signup in a member-visible text channel.; requires: administrator, server administrator
+- `~reactrole <channel> <role> <text>` - Post a safe role signup in a member-visible text channel.; requires: administrator, server administrator
+
 #### Role Management
 
-- `~createrole <name> [color]` — Create a role (quote multi-word names).; requires: manage roles, server administrator
-- `~deleterole <role>` — Delete a role below your and Goon's role hierarchy.; requires: manage roles, server administrator
-- `~giverole <member> <role>` — Give a member a role if the role and member hierarchy permits it.; requires: manage roles, server administrator
-- `~removerole <member> <role>` — Remove a member's role if the role and member hierarchy permits it.; requires: manage roles, server administrator
+- `~createrole <name> [color]` - Create a role (quote multi-word names).; requires: manage roles, server administrator
+- `~deleterole <role>` - Delete a role below your and Goon's role hierarchy.; requires: manage roles, server administrator
+- `~giverole <member> <role>` - Give a member a role if the role and member hierarchy permits it.; requires: manage roles, server administrator
+- `~removerole <member> <role>` - Remove a member's role if the role and member hierarchy permits it.; requires: manage roles, server administrator
+
 #### Server Cleanup
 
-- `~cleanupserver` — Owner only: irreversible text-message cleanup, exact preview required.; requires: administrator, server administrator
-- `~cleanupserver apply <code>` — Delete only exact confirmed IDs; recheck protections and permissions first.; requires: administrator, server administrator
-- `~cleanupserver preview [mode=text]` — Show exact bounded cleanup selection in private Bot Logs, with no deletions.; requires: administrator, server administrator
+- `~cleanupserver` - Owner only: irreversible text-message cleanup, exact preview required.; requires: administrator, server administrator
+- `~cleanupserver apply <code>` - Delete only exact confirmed IDs; recheck protections and permissions first.; requires: administrator, server administrator
+- `~cleanupserver preview [mode=text]` - Show exact bounded cleanup selection in private Bot Logs, with no deletions.; requires: administrator, server administrator
+
 #### Server Setup
 
-- `~setupserver` — Show setup modes.; requires: administrator, server administrator
-- `~setupserver apply <token>` — Apply a confirmed preview using its token.; requires: administrator, server administrator
-- `~setupserver preview [mode=existing] [name]` — Preview server changes.; requires: administrator, server administrator
+- `~setupserver` - Show setup modes.; requires: administrator, server administrator
+- `~setupserver apply <token>` - Apply a confirmed preview using its token.; requires: administrator, server administrator
+- `~setupserver grimmstaff [action=preview] [token]` - Owner-only explicit opt-in; normal setup never grants Staff.; requires: administrator, server administrator
+- `~setupserver preview [mode=existing] [name]` - Preview server changes.; requires: administrator, server administrator
 
 ## Owner campaign test commands
 
-DM Curse `?cybertest` for instructions. Use `?cybertest <server_id> <campaign_channel_id> status`, replacing `status` with `enable CONFIRM`, `next <easy|medium|hard|normal>`, `gear <item_key>`, `restore`, `credits <1–1000>` or `xp <1–300>`. Actual server owner only. Public invocations do not execute. See the campaign guide for examples.
+DM Curse `?cybercheat` for private owner-only help. Select a campaign from the numbered list if more than one is active. Use `?cybercheat enable CONFIRM`, `?cybercheat restore`, `?cybercheat next <easy|medium|hard|normal>`, `?cybercheat gear <item_key>`, `?cybercheat credits <1–1000>`, or `?cybercheat xp <1–300>`. The legacy ID-targeted `?cybertest` remains supported. Public invocations do not execute or announce anything. The test marker and audit are private; actual gameplay stats and rewards remain visible.
 
 ## Private story whispers
 
 `?cyberwhispers on`, `off`, `status` or `request` in the campaign channel. Only opted-in active players may receive one private clue attempt per chapter; closed DMs never expose a clue publicly. See docs/campaign_whispers.md.
+
+## Completed campaigns and private interactions
+
+Use `?cybernew medium medium CONFIRM` after completion (server manager), or owner-only `~cleanupserver preview campaign-only` in Bot Logs for a reviewed clean slate. Neon Hall of Heroes preserves records. DM Curse `?cybersecret` for optional private gameplay interactions; opt-in and item limits apply.

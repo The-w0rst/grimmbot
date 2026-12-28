@@ -111,3 +111,9 @@ config/onboarding_picker.sqlite3*
 
 # Private per-campaign story whisper preferences (no message bodies).
 config/campaign_whispers.sqlite3*
+
+# Private per-server campaign welcome-card bindings.
+config/campaign_welcome.sqlite3*
+
+# Private pending public campaign chronicle and finale delivery state.
+config/campaign_hall.sqlite3*

@@ -93,6 +93,7 @@ async def test_apply_requires_same_admin_and_matching_preview(monkeypatch):
 
     guild = fake_guild()
     guild.id = 123
+    guild.fetch_roles = AsyncMock(side_effect=lambda: guild.roles)
     cog = ServerSetupCog(None)
     monkeypatch.setattr(sl, "read_template", lambda: TEMPLATE)
     monkeypatch.setattr(sl, "save_state", lambda *args: None)

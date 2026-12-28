@@ -1,0 +1,35 @@
+# Neon Hall of Heroes
+
+Managed server setup provides **Side Quests → #neon-hall-of-heroes** as
+a member-readable, read-only chronicle. Curse mirrors committed public
+gameplay milestones (joins, routes, scenes, skill checks, fights, healing,
+rests, favors and party changes) and authored public story narration from
+Neon Goon City. No extra game command or API key is required.
+
+The Hall records the public mechanic's outcome, not the player's raw
+skill-check intention, background, private test adjustment, inventory
+lookup, dialogue prompt or story whisper. AI-generated text can repeat
+private prompt or journal material, so it is not independently copied
+into the Hall; authored offline narration and offline fallback narration
+are included. Test labels and private owner actions are excluded. No
+mentions ping members.
+
+The completed-campaign leaderboard includes actual saved character class,
+level, XP, credits and distinct chapters contributed (not invented kills),
+and clearly states difficulty, length, victories and retreats. All saved
+characters are listed, including departed or paused characters. Ranking
+uses XP, chapter count, level and credits. A finale is posted once per
+campaign; multiple pages are used for long lists.
+
+Delivery requires matching source/Hall read audiences, regular member
+read access, a read-only Hall for ordinary roles, and Curse's send/history
+access. If unavailable or unsafe, no output is copied; gameplay continues.
+A local outbox holds sanitized pending public text, retries on subsequent
+gameplay interactions and deduplicates through a stable nonce, record
+marker and persisted delivery state. Confirmed bodies are erased locally;
+a missing acknowledgement is recovered by checking Curse's Hall messages.
+An inconclusive recovery search is not resent. Recent completed archives
+can recover a missed finale after channel access is repaired. Keep
+`config/campaign_hall.sqlite3` private and include it in local state backups.
+This file is ignored by Git. Removing a server clears that server's records
+when the bot observes the guild-removal event.

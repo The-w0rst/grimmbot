@@ -8,7 +8,7 @@ import time
 import discord
 from discord.ext import commands
 
-from src import server_layout, arrival_gate
+from src import server_layout, arrival_gate, setup_role_style
 from src.onboarding_picker import PickerError, PickerPlan, PickerService
 
 COG_VERSION = "1.0"
@@ -25,6 +25,7 @@ class Preview:
     plan: list
     picker_plan: PickerPlan | None = None
     gate_plan: arrival_gate.GatePlan | None = None
+    colour_plan: setup_role_style.ColourPlan | None = None
 
 
 async def send_lines(ctx, lines):
@@ -55,6 +56,7 @@ class ServerSetupCog(commands.Cog):
     def __init__(self, bot, picker=None):
         self.bot = bot
         self.pending = {}
+        self.staff_pending = {}
         self.locks = {}
         self.picker = picker if picker is not None else PickerService(bot)
 
@@ -81,7 +83,8 @@ class ServerSetupCog(commands.Cog):
             "setupserver preview fresh [server name] for a new server, or "
             "setupserver preview managed [server name] for role-based access. "
             "Use managed-clean to additionally archive unused default voice. "
-            "Nothing changes until you confirm the preview."
+            "Nothing changes until you confirm the preview. Owner-only: setupserver grimmstaff preview. "
+            "After successful setup, Curse creates a pinned campaign welcome within about a minute; cleanup preserves it."
         )
 
     @setup_server.command(name="preview")
@@ -95,6 +98,7 @@ class ServerSetupCog(commands.Cog):
             picker_plan = await self.picker.plan(ctx.guild, template, mode)
             gate_plan = await arrival_gate.plan(ctx.guild, template, plan, mode)
             gate_plan = check_repair_actor(ctx.guild, ctx.author, gate_plan)
+            colour_plan = await setup_role_style.plan(ctx.guild, ctx.author)
             if gate_plan and (gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed)):
                 missing = sorted(set(missing) | {flag for flag in ("manage_roles", "manage_channels")
                                                  if not getattr(ctx.guild.me.guild_permissions, flag, False)})
@@ -103,7 +107,7 @@ class ServerSetupCog(commands.Cog):
             return
         token = secrets.token_hex(4)
         self.pending[ctx.guild.id] = Preview(
-            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan, picker_plan, gate_plan
+            ctx.author.id, token, time.monotonic() + 300, mode, name, template, plan, picker_plan, gate_plan, colour_plan
         )
         lines = [f"**Server setup preview ({mode}):**"]
         lines.extend(f"• {step.display()}" for step in plan)
@@ -113,10 +117,12 @@ class ServerSetupCog(commands.Cog):
             lines.append(picker_plan.display())
         if gate_plan is not None:
             lines.extend(gate_plan.display())
+        lines.extend(colour_plan.display())
+        lines.append("After successful campaign-channel setup, Curse creates a pinned welcome within about a minute; cleanup preserves it.")
         if mode in server_layout.MANAGED_MODES:
             lines.extend([
                 "Managed mode replaces overrides only on listed template channels and moves them as shown.",
-                "Staff is a moderation role; assign it manually only to trusted staff. No roles are assigned by setup.",
+                "Staff is a moderation role; assign it only to trusted staff. Normal setup never assigns Staff.",
                 "No channels are deleted; unrelated channels and permissions are unchanged except the listed baseline repairs.",
                 "Previous channel overrides and role/category positions are backed up locally before applying.",
             ])
@@ -158,8 +164,9 @@ class ServerSetupCog(commands.Cog):
                 picker_plan = await self.picker.plan(ctx.guild, template, preview.mode)
                 gate_plan = await arrival_gate.plan(ctx.guild, template, current, preview.mode)
                 gate_plan = check_repair_actor(ctx.guild, ctx.author, gate_plan)
+                colour_plan = await setup_role_style.plan(ctx.guild, ctx.author)
                 if (template != preview.template or current != preview.plan or picker_plan != preview.picker_plan
-                        or gate_plan != preview.gate_plan):
+                        or gate_plan != preview.gate_plan or colour_plan != preview.colour_plan):
                     await ctx.send("The server or template changed. Preview again before applying.")
                     return
                 missing = server_layout.missing_permissions(ctx.guild, current)
@@ -174,9 +181,14 @@ class ServerSetupCog(commands.Cog):
                     await ctx.send("Missing bot permissions: " + ", ".join(missing))
                     return
                 repair_changes = (gate_plan is not None and (gate_plan.steps or (gate_plan.repair and gate_plan.repair.changed)))
-                if (preview.mode in server_layout.MANAGED_MODES and current) or repair_changes:
+                log_move = any(step.kind == "campaign-log-position" and step.channel_id for step in current)
+                if (preview.mode in server_layout.MANAGED_MODES and current) or repair_changes or colour_plan.changes or log_move:
                     backup = list(current) + (gate_plan.backup_changes() if gate_plan is not None else [])
-                    server_layout.backup_access(ctx.guild, backup, role_snapshot=gate_plan.repair.before if gate_plan and gate_plan.repair else None)
+                    server_layout.backup_access(
+                        ctx.guild, backup, role_snapshot=gate_plan.repair.before if gate_plan and gate_plan.repair else None,
+                        colour_snapshot=[(step.role_id, step.old) for step in colour_plan.changes]
+                    )
+                await setup_role_style.apply(ctx.guild, ctx.author, colour_plan, completed)
                 if gate_plan is not None:
                     await arrival_gate.apply_repair(ctx.guild, gate_plan.repair, f"Arrival gate approved by {ctx.author.id}",
                                                     completed, ctx.author.id)
@@ -200,6 +212,41 @@ class ServerSetupCog(commands.Cog):
                 except PickerError as exc:
                     completed.append(f"Welcome role menu not configured: {exc} Preview again to continue.")
             await send_lines(ctx, ["Setup complete:", *(completed or ["Everything already exists."])])
+
+    @setup_server.command(name="grimmstaff")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def grimm_staff(self, ctx, action: str = "preview", token: str = ""):
+        """Owner-only explicit opt-in; normal setup never grants Staff."""
+        if ctx.author.id != ctx.guild.owner_id:
+            await ctx.send("Only the server owner can opt Grimm into Staff.")
+            return
+        async with self.locks.setdefault(ctx.guild.id, asyncio.Lock()):
+            try:
+                if action == "preview":
+                    plan = await setup_role_style.plan_staff(ctx.guild, ctx.author)
+                    if plan.already:
+                        await ctx.send("Grimm already has Staff; nothing changed.")
+                        return
+                    code = secrets.token_hex(4)
+                    self.staff_pending[ctx.guild.id] = (ctx.author.id, time.monotonic() + 300, code, plan)
+                    await ctx.send(
+                        f"Opt-in preview: grant configured Staff (ID {plan.staff_id}) only to Grimm (ID {plan.grimm_id}). "
+                        "This grants Staff channel access and its configured moderation capabilities. No other role changes. "
+                        f"Confirm within five minutes: `{ctx.prefix}setupserver grimmstaff apply {code}`"
+                    )
+                elif action == "apply":
+                    pending = self.staff_pending.get(ctx.guild.id)
+                    if (pending is None or pending[0] != ctx.author.id or pending[1] < time.monotonic()
+                            or not secrets.compare_digest(pending[2], token)):
+                        await ctx.send("No matching Grimm Staff preview; preview again.")
+                        return
+                    self.staff_pending.pop(ctx.guild.id, None)
+                    await ctx.send(await setup_role_style.grant_staff(ctx.guild, ctx.author, pending[3]))
+                else:
+                    await ctx.send("Use setupserver grimmstaff preview or setupserver grimmstaff apply TOKEN.")
+            except (ValueError, KeyError, OSError, discord.HTTPException) as exc:
+                await ctx.send(f"Grimm Staff setup stopped: {exc}")
 
 
 async def setup(bot):

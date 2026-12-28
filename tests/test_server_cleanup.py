@@ -259,3 +259,67 @@ async def test_campaign_reset_not_performed_on_partial_text_failure(fixture):
     await apply(f, selected.code)
     assert store.load(1, 33) is not None
     assert "Campaign saves left untouched" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_campaign_only_scope_and_hall_protection(fixture, monkeypatch):
+    from test_campaign_archive import _complete
+    f = fixture
+    f.chat.name = "neon-goon-city"
+    hall = Channel(f.guild, 15, "neon-hall-of-heroes")
+    other = Channel(f.guild, 16, "unrelated")
+    renamed_hall = Channel(f.guild, 17, "renamed-history")
+    f.guild.text_channels += [hall, other, renamed_hall]
+    mapping = {"1": {"channels": {"bot-logs": 10, "welcome": 11, "campaign": 12, "campaign-log": 17}}}
+    monkeypatch.setattr(mod, "read_state", lambda: mapping)
+    store = CampaignStore(f.cog.campaign_db)
+    _complete(store, 1, 12)
+    _complete(store, 1, 16)
+    _complete(store, 2, 12)
+    play = f.chat.add(1)
+    pin = f.chat.add(2, pinned=True)
+    h = hall.add(3)
+    rh = renamed_hall.add(4)
+    unrelated = other.add(5)
+    selected = await preview(f, "campaign-only")
+    assert selected.campaign_channel_id == 12 and len(selected.campaign) == 1
+    assert [plan.id for plan in selected.channels] == [12]
+    assert hall.history_calls == other.history_calls == renamed_hall.history_calls == 0
+    assert not f.chat.deleted and "Campaign-only" in f.ctx.send.call_args.args[0]
+    await apply(f, selected.code)
+    assert f.chat.deleted == [play.id] and pin.id in f.chat.messages
+    assert all(m.id in m.channel.messages for m in (h, rh, unrelated))
+    assert store.load(1, 12) is None and store.load(1, 16) and store.load(2, 12)
+    # Normal whole-server text cleanup still preserves both mapped and named Hall.
+    selected = await preview(f)
+    assert not any(plan.id in {hall.id, renamed_hall.id} for plan in selected.channels)
+    await apply(f, selected.code)
+    assert h.id in hall.messages and rh.id in renamed_hall.messages
+
+
+@pytest.mark.asyncio
+async def test_campaign_only_requires_completed_and_unchanged_mapping(fixture, monkeypatch):
+    from test_campaign_archive import _complete
+    f = fixture
+    f.chat.name = "neon-goon-city"
+    mapping = {"1": {"channels": {"bot-logs": 10, "welcome": 11, "campaign": 12}}}
+    monkeypatch.setattr(mod, "read_state", lambda: mapping)
+    f.chat.add(1)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, 12, 100, "start")
+    selected = await preview(f, "campaign-only")
+    assert selected is None and "must be completed" in f.ctx.send.call_args.args[0]
+    store.apply(1, 12, 100, "create", "solo", "test")
+    import sqlite3
+    with sqlite3.connect(store.path) as conn:
+        conn.execute("DELETE FROM campaigns WHERE guild='1' AND channel='12'")
+    _complete(store, 1, 12)
+    selected = await preview(f, "campaign-only")
+    mapping["1"]["channels"]["campaign"] = 13
+    await apply(f, selected.code)
+    assert not f.chat.deleted and store.load(1, 12) and "Nothing deleted" in f.ctx.send.call_args.args[0]
+    mapping["1"]["channels"]["campaign"] = 12
+    selected = await preview(f, "campaign-only")
+    f.chat.bulk_fail = True
+    await apply(f, selected.code)
+    assert store.load(1, 12) and "Campaign saves left untouched" in f.ctx.send.call_args.args[0]

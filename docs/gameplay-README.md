@@ -19,7 +19,13 @@ Under **Side Quests**, open **#neon-goon-city**. Every campaign command below us
 ?cyberstatus
 ```
 
-The example uses a Netrunner's strongest skill, Tech, and the broker route's +2 Tech bonus. After the first successful progress point on the default pace, the next progress-point fight is a boss. Use `?cybertactics` to see odds before committing; try `?cyberfight aimed` on your turn. Read `?cyberinventory` for actual loot and exact item keys. On returning later, type **`?cyberstart` alone** to see your existing campaign. There is no automatic reset.
+The example uses a Netrunner's strongest skill, Tech, and the broker route's +2 Tech bonus. After the first successful progress point on the default pace, the next progress-point fight is a boss. Use `?cybertactics` to see odds before committing; try `?cyberfight aimed` on your turn. Read `?cyberinventory` for actual loot and exact item keys. On returning later, type **`?cyberstart` alone** to see your existing campaign. There is no automatic reset. After the finale, a server manager can use `?cybernew medium medium CONFIRM` to archive the completed campaign and start fresh without deleting chat. Choose a different difficulty or length if desired.
+
+After actions, Curse shows a short list of relevant, copyable next commands. In combat, the footer lists attack styles, tactics, and healing only when applicable; out of combat it offers route, exploration, skill, and inventory actions. The actual rules still validate every turn.
+
+Bloom runs the campaign's Neon Bazaar; visit with `?cybershop` and purchase with `?cyberbuy <item>`. Curse still processes transactions rules-authoritatively; Bloom never changes prices or rewards through dialogue.
+
+The read-only **Neon Hall of Heroes** channel archives public game milestones and the final ranking by actual player XP, chapter contributions, level, and credits. The owner can preview a campaign-only clean slate in private Bot Logs after completion; the Hall is preserved. See [Hall of Heroes](campaign_hall.md) and [campaign welcome](campaign-welcome.md).
 
 ## Complete command reference
 
@@ -38,12 +44,13 @@ Square brackets mean optional; angle brackets mean required. Do not type the bra
 | `?cyberact <skill> <action>` | Resolves one actual d20 skill check (combat, tech, stealth, talk, medicine). | `?cyberact stealth Slip past the proxy` |
 | `?cyberfight [style]` | Starts battle or performs one exchange on your turn; default standard. | `?cyberfight guarded` |
 | `?cybertactics` | Preview next pattern, odds, damage and protection. Does not spend turn. | `?cybertactics` |
-| `?cyberheal` | Self-use one medkit, healing up to 6 HP. Uses turn in combat. | `?cyberheal` |
+| `?cyberheal [item]` | Use a medkit (default), repair patch or trauma kit. Uses turn in combat. | `?cyberheal trauma_kit` |
+| `?cyberuse <item>` | Use a harmless novelty item outside combat. | `?cyberuse rubber_duck` |
 | `?cyberrest` | Party safehouse recovery once per chapter, outside combat. | `?cyberrest` |
 | `?cyberfavor [companion]` | Show availability or request limited self-only aid from Curse, Bloom or Grimm. | `?cyberfavor bloom` |
 | `?cybervillains` | Lists recurring rivals and battle history. | `?cybervillains` |
 | `?cyberinventory` | Your usable item keys, medkits, credits, equipped slots, charges. | `?cyberinventory` |
-| `?cybershop` | Shows all 17 universal gear pieces and medkit prices. | `?cybershop` |
+| `?cybershop` | Visit Bloom's Neon Bazaar: universal equipment, health and novelty supplies. | `?cybershop` |
 | `?cyberbuy <item>` | Spend earned campaign credits on universal gear or medkit, outside combat. | `?cyberbuy medkit` |
 | `?cybergear <class> [page]` | Catalog of earned class-specific gear; page 1 or 2. | `?cybergear solo 2` |
 | `?cyberequip <item>` | Equip an owned eligible item outside combat. | `?cyberequip pulse_shield` |
@@ -72,20 +79,47 @@ Square brackets mean optional; angle brackets mean required. Do not type the bra
 | `?cyberresumeplayer @member` | Manage Server | Resume a paused player. |
 | `?cyberchampion enable` | Actual server owner | Verify/create the safe cosmetic champion role and enable awards. |
 | `?cyberchampion disable` | Actual server owner | Disable future title grants; keep already-earned titles. |
-| `?cybertest <server_id> <campaign_channel_id> status` | Actual server owner; Curse DM only | Read the current test-mode status and usage. |
-| `?cybertest <server_id> <campaign_channel_id> enable CONFIRM` | Actual server owner; Curse DM only | Enable and permanently mark the current campaign as test-assisted without deleting progress. |
-| `?cybertest <server_id> <campaign_channel_id> next <easy/medium/hard/normal>` | Actual server owner; Curse DM only | Set or clear a one-encounter difficulty override before combat. |
-| `?cybertest <server_id> <campaign_channel_id> gear <item_key>` | Actual server owner; Curse DM only | Give your own campaign character any catalog equipment, even off-class or legendary. |
-| `?cybertest <server_id> <campaign_channel_id> restore` | Actual server owner; Curse DM only | Restore your own HP and shield charges, including in combat. |
-| `?cybertest <server_id> <campaign_channel_id> credits <1–1000>` / `xp <1–300>` | Actual server owner; Curse DM only | Add positive credits or XP, subject to bounded cheat totals. |
+| `?cybercheat [status]` | Actual server owner; Curse DM only | Open the private menu and automatically select a sole active owned campaign. |
+| `?cybercheat targets` / `?cybercheat select 1` | Actual server owner; Curse DM only | List campaigns and select a displayed number if more than one exists. |
+| `?cybercheat enable CONFIRM` | Actual server owner; Curse DM only | Enable and permanently mark the current campaign as test-assisted in the private owner menu/audit without deleting progress. |
+| `?cybercheat next <easy/medium/hard/normal>` | Actual server owner; Curse DM only | Set or clear a one-encounter difficulty override before combat. |
+| `?cybercheat gear <item_key>` | Actual server owner; Curse DM only | Give your own campaign character any catalog equipment, even off-class or legendary. |
+| `?cybercheat catalog <class> [1/2]` / `?cybercheat shop` | Actual server owner; Curse DM only | Find item keys privately. |
+| `?cybercheat restore` | Actual server owner; Curse DM only | Restore your own HP and shield charges, including in combat. |
+| `?cybercheat finish` | Actual server owner; Curse DM only | Instantly finish an active boss on your own turn, with one of 20 comedic scenes and normal rewards. |
+| `?cybercheat credits <1–1000>` / `?cybercheat xp <1–300>` | Actual server owner; Curse DM only | Add positive credits or XP, subject to bounded cheat totals. |
 
-**Owner testing:** Open a private DM with Curse and type `?cybertest` for ID-copying instructions. Discord Developer Mode lets you copy server and channel IDs. Replace the placeholders with those exact numeric IDs. Public invocations do not run or receive a bot reply. Curse checks current server ownership and the exact configured campaign channel. Gear, XP and credits are added outside combat; restore may be used during battle. The next difficulty override changes only the next fight, including enemy DC, HP and retaliation; normal campaign settings resume afterward. Off-class test gear may be equipped by the owner's character, but normal trade restrictions (including bonded legendaries) remain intact. Test mode is labeled and audited; regular loot, trophies and Champion awards still operate normally during regular gameplay. Exact private command contents and replies are not posted to the campaign or journal. Gameplay may reveal modified gear/difficulty and test status. The controls do not directly mint shared collectibles or Discord roles. No API keys are needed.
+**Owner testing:** Open a private DM with Curse and type `?cybercheat`. No IDs are needed. If multiple active campaigns are listed, select the displayed number. The older `?cybertest <server_id> <campaign_channel_id> <action> [value]` still works. Public invocations do not run or receive a bot reply. Curse checks current server ownership and the exact configured campaign channel. Gear, XP and credits are added outside combat; restore may be used during battle. The next difficulty override changes only the next fight, including enemy DC, HP and retaliation; normal campaign settings resume afterward. Off-class test gear may be equipped by the owner's character, but normal trade restrictions (including bonded legendaries) remain intact. Test mode is marked only in the private owner menu and local audit; no public test label, override announcement, or private adjustment appears in the journal or AI narrator context. Normal gameplay still shows actual stats, gear and tactical odds; regular loot, trophies and Champion awards operate normally. The controls do not directly mint shared collectibles or Discord roles. The boss finish uses ordinary victory reward logic; see [cinematic boss finish](campaign_boss_finish.md). No API keys are needed.
 
 There is no normal player reset command. Existing campaign saves remain intact on a restart. If the group wants to begin again, staff may arrange a differently configured campaign channel or separately authorize an archived reset using installation's admin tools.
 
 ## Private story messages
 
 Use `?cyberwhispers on` to opt in for the current campaign. Once you've explored or chosen a route, Curse may privately DM you a chapter-specific clue attributed to Grimm, Bloom or Curse. `?cyberwhispers request` tries the same clue pool; `?cyberwhispers status` checks your setting, and `?cyberwhispers off` stops future notes. Only living, active, unpaused characters outside combat are eligible. There is one delivery attempt per player per chapter, including after restarts and toggles. If Discord DMs are closed, no clue or delivery result is posted publicly. Clues do not change your HP, equipment, XP, favors, rewards or mechanics. A new campaign requires a new opt-in. Let your party know only if you choose to share a clue.
+
+## Health, consumables and optional private interactions
+
+Buy fictional health items with `?cyberbuy repair_patch` (3 credits, heals 3 HP,
+cap 5), `?cyberbuy medkit` (6 credits, heals 6 HP, cap 5) or
+`?cyberbuy trauma_kit` (10 credits, heals 10 HP, cap 3).
+Use `?cyberheal <item_key>`; bare `?cyberheal` still uses a medkit.
+Combat healing consumes a valid turn and cannot exceed maximum HP.
+Purely cosmetic `rubber_duck` and `neon_confetti` cost one credit each,
+cap 3. Use `?cyberuse <item_key>` outside combat; no stats or rewards change.
+
+DM Curse `?cybersecret` for optional private in-world interactions. Curse
+automatically identifies a sole eligible campaign, or asks you to select from
+a numbered campaign list. Both attacker and participating target must explicitly
+opt in via `?cybersecret pvp on`; either may opt out at any time. The private
+menu identifies valid actions, prices and consenting eligible targets.
+Effects are fictional, limited and nonlethal; one attempt per chapter, one
+targeted player effect per chapter, no stacking, and no public actor identity.
+The Glitch Brick stalls one exchange or causes one harmless exploration detour
+and requires unanimous party opt-in in multiplayer. Solo players may use it
+on their own. NPC actions are an in-world skill check against the current
+chapter's fictional foe and consume a turn. Actions and private purchases are
+not announced or journaled; public gameplay can show a generic disruption
+and the actual resulting stats, never the actor's identity.
 
 ## Classes and starting resources
 

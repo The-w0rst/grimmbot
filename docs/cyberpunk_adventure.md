@@ -450,50 +450,55 @@ or game advantage.
 
 These are explicit testing tools for the actual Discord **server owner**, not
 ordinary player commands. Use them **only in a direct message to Curse**, not Goon or any server channel.
-Public invocation receives no bot reply and does not execute. Every request requires both the server ID
-and the configured Neon Goon City channel ID; enable Discord Developer Mode and copy those IDs.
-Curse checks current Discord ownership and the exact campaign target before reading or changing the save.
+Public invocation receives no bot reply and does not execute. In your DM with
+Curse, type `?cybercheat`. Curse locates your unfinished configured campaign
+on servers you currently own. If more than one is active, Curse lists them
+by name; use `?cybercheat select 1` (or the displayed number). Reopen the list
+anytime with `?cybercheat targets`. No copied Discord IDs are needed. Curse
+rechecks current Discord ownership and the exact campaign target before
+reading or changing the save; stale selections do not redirect to other saves.
 An administrator who is not the actual server owner cannot use these controls.
-They are listed in Curse's administrator help, not the member menu.
+The commands are listed in Curse's administrator help, not the member menu.
 
-Start with `?cybertest <server_id> <campaign_channel_id> status`. To activate them on the selected campaign,
-including an ongoing campaign, use `?cybertest <server_id> <campaign_channel_id> enable CONFIRM`. This preserves
-the campaign, existing progress and earned items; it permanently marks this
-saved campaign **TEST MODE — cheat-assisted campaign**. It does not change
-other channels or campaigns. The mark is shown in public gameplay status, tactics and game action results; the private commands
-and responses are not posted there, nor do these private commands deliver any pending rewards.
-Ordinary gameplay later resumes its usual reward delivery. The mark, modified gear and difficulty
-may be visible in regular gameplay; once enabled, it cannot be removed from the existing save.
-The separate owner-confirmed archive/reset is the way to start another normal
-campaign. Normal trophy, collectible, and Champion deliveries still work on
-a marked save so the owner can test those features through actual gameplay.
-There is no direct collectible or Discord-role minting cheat.
+To activate testing, use `?cybercheat enable CONFIRM`. This preserves campaign
+progress and earned items while permanently marking the save **TEST MODE —
+cheat-assisted campaign** in the owner-only DM and local audit, not public
+gameplay messages, tactics, journal or AI context. Ordinary gameplay still
+shows actual modified character stats, gear and encounter odds; it delivers
+regular rewards and Champion titles normally. The mark cannot be removed in
+place. The separate owner-confirmed archive/reset can start a normal save.
+No private command directly delivers pending rewards, mints shared collectible
+trophies or awards Discord roles.
 
-| Owner command | Effect |
+| Owner command (Curse DM only) | Effect |
 | --- | --- |
-| `?cybertest <server_id> <campaign_channel_id> status` | Display the test mode and command help; read-only. |
-| `?cybertest <server_id> <campaign_channel_id> enable CONFIRM` | Permanently mark this campaign and enable test controls. |
-| `?cybertest <server_id> <campaign_channel_id> next easy` | Apply Easy to the next encounter's DC, HP and retaliation. |
-| `?cybertest <server_id> <campaign_channel_id> next medium` | Apply Medium to the next encounter. |
-| `?cybertest <server_id> <campaign_channel_id> next hard` | Apply Hard to the next encounter. |
-| `?cybertest <server_id> <campaign_channel_id> next normal` | Clear a pending override. |
-| `?cybertest <server_id> <campaign_channel_id> gear <item_key>` | Grant the owner one specified gear item, including other-class or legendary equipment. |
-| `?cybertest <server_id> <campaign_channel_id> restore` | Restore the owner's character HP and rechargeable gear to full. |
-| `?cybertest <server_id> <campaign_channel_id> credits <amount>` | Add positive campaign credits (maximum 1,000 total by cheat). |
-| `?cybertest <server_id> <campaign_channel_id> xp <amount>` | Add positive XP (maximum 300 total by cheat); normal level and HP progression. |
+| `?cybercheat` or `?cybercheat status` | Display current test status and commands; read-only. |
+| `?cybercheat targets` / `?cybercheat select 1` | Choose a campaign from the private numbered list. |
+| `?cybercheat enable CONFIRM` | Permanently mark this campaign and enable test controls. |
+| `?cybercheat next easy` / `?cybercheat next medium` / `?cybercheat next hard` | Apply the specified difficulty to the next encounter only. |
+| `?cybercheat next normal` | Clear a pending override. |
+| `?cybercheat gear <item_key>` | Grant the owner one specified gear item, including other-class or legendary equipment. |
+| `?cybercheat catalog solo 2` / `?cybercheat shop` | Read class gear keys (class and page 1 or 2) or universal gear. |
+| `?cybercheat restore` | Restore the owner's character HP and rechargeable gear to full. |
+| `?cybercheat credits <amount>` | Add positive campaign credits (maximum 1,000 total by cheat). |
+| `?cybercheat xp <amount>` | Add positive XP (maximum 300 total by cheat); normal level and HP progression. |
+
+The legacy `?cybertest <server_id> <campaign_channel_id> <action> [value]`
+command remains available for explicit ID-targeted testing with the same
+owner and DM checks. Use `?cybertest` for its full syntax.
 
 Configure the next encounter before combat starts. The override is consumed
 at encounter creation, saved for that entire encounter and expires when it
 ends (win or retreat), without changing the campaign's selected difficulty,
 chapter length, route, or subsequent skill-check targets. Preview the new
-difficulty with `?cybertactics` or `?cyberstatus`. The regular RNG remains in
+effective odds with `?cybertactics` and private override setting with `?cybercheat status`. The regular RNG remains in
 charge; these tools do not force rolls, victories, or a loot outcome.
 
 The owner must have an active unpaused character to grant gear or resources
 or restore health. Gear, XP and credits are granted outside combat; restore
 can be used during combat without spending a turn. Use exact equipment
 keys from `?cybershop` or `?cybergear <class> [1|2]`, for example
-`?cybertest <server_id> <campaign_channel_id> gear netrunner_paradox_needle` and then
+`?cybercheat gear netrunner_paradox_needle` and then
 `?cyberequip netrunner_paradox_needle`. Explicitly issued other-class gear can
 be equipped by that character for testing, with real equipment effects.
 Normal class restrictions remain for other equipment and other players.
@@ -507,6 +512,31 @@ All successful test mutations are recorded in the local campaign database's
 validated value and revision; no message content or credential is recorded.
 The default ordinary campaign is unaffected unless the server owner
 explicitly enables testing.
+
+## Health and fictional private interactions
+
+`repair_patch` (+3 HP, 3 credits, cap five), `medkit` (+6 HP, 6 credits, cap
+five) and `trauma_kit` (+10 HP, 10 credits, cap three) are purchased via
+`?cyberbuy`, then used via `?cyberheal <item>`. The existing bare heal command
+uses a medkit. HP and turn rules are unchanged. `rubber_duck` and
+`neon_confetti` are harmless one-credit consumable jokes, capped at three,
+used via `?cyberuse` outside combat, without stats, progression or rewards.
+
+The optional `?cybersecret` menu is DM-only and verifies fresh Discord
+membership, campaign channel access and the actual active campaign identity.
+Its private purchasing and action commands work only in the campaign game.
+The exact command, purchase, and initiator are never sent to the campaign
+journal/Hall or public narrator. Nonconsenting targets are rejected; opting
+out cancels pending party effects. No actual poison, substance, physical
+action, or real-world hazard is involved. Glitch Chip affects one eligible
+attack/check by -2 accuracy; Flame Patch gives one fictional nonlethal flare
+of up to 2 HP. Both expire at chapter end, cannot stack, and only one attempt
+per member and one party-target effect per victim are allowed per chapter.
+The current fictional NPC can be targeted outside combat with a stealth
+check, consuming the actor's turn and one item; success weakens only the
+next eligible encounter. Glitch Brick disrupts one exchange/detour, deals
+no damage, advances turn order and requires unanimous consent in multiplayer.
+Players retain control and see generic in-world effects without named causes.
 
 ## Private story whispers
 

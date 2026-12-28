@@ -1,6 +1,7 @@
 """Original, data-driven Neon Goon City routes, gear and recurring rivals."""
 from dataclasses import dataclass
 from src.campaign_loot import class_gear
+from src.campaign_consumables import CONSUMABLES, consumable_price_lines
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ GEAR = {
 GEAR.update(class_gear(Gear))
 SLOTS = ("weapon", "armor", "tool", "cyberware")
 DEFAULT_LOOT = ("arc_baton", "coil_glove", "holo_badge", "padded_vest", "signal_core")
-MEDKIT_PRICE = 6
+MEDKIT_PRICE = CONSUMABLES["medkit"].price
 RECHARGE_PRICE = 4
 
 
@@ -92,10 +93,14 @@ def gear_summary(gear):
 
 
 def shop_summary():
-    return "Gear shop (credits)\n" + "\n".join(
+    return "Gear shop (credits)\n**Equipment**\n" + "\n".join(
         f"{item} — {gear.label}, {gear.slot}, {gear.price} credits; {gear_summary(gear)}"
         for item, gear in GEAR.items() if not gear.allowed_class
-    ) + f"\nmedkit — {MEDKIT_PRICE} credits; heals 6 HP, maximum five.\nBuy with ?cyberbuy <item>; equip with ?cyberequip <item>."
+    ) + "\n**Health supplies**\n" + "\n".join(consumable_price_lines("health")) + (
+        "\n**Novelty items**\n" + "\n".join(consumable_price_lines("novelty"))
+    ) + (
+        "\nBuy with ?cyberbuy <item>; equip with ?cyberequip <item>."
+    )
 
 
 def class_catalog(role, page=1):

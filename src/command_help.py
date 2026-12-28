@@ -135,6 +135,8 @@ def catalog(bot, persona, admin=False):
             description += " " + access
         if command.cog and command.cog.qualified_name == "CyberpunkCampaignCog":
             description += (" DM Curse; explicit server and campaign channel IDs." if command.name == "cybertest"
+                            else " DM Curse; select your owned campaign without numeric IDs." if command.name == "cybercheat"
+                            else " Private DM to Curse only." if command.name == "cybersecret"
                             else " In #neon-goon-city.")
         aliases = [
             prefix + (command.full_parent_name + " " if command.parent else "") + alias + (" " + signature if signature else "")

@@ -9,10 +9,12 @@ import random
 import sqlite3
 import uuid
 from src.campaign_loot import award_chapter_gear
+from src.campaign_boss_finish import boss_defeat
 from src.campaign_trade import offer_equipment_trade, resolve_equipment_trade
+from src.campaign_consumables import CONSUMABLES, SABOTAGE_ITEMS, sabotage_state
 
 from src.campaign_progression import (
-    GEAR, SLOTS, DEFAULT_LOOT, MEDKIT_PRICE, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
+    GEAR, SLOTS, DEFAULT_LOOT, ROUTES, VILLAINS, BOSSES, CHAPTER_COLLECTIBLES,
     new_equipment, gear_effects, new_villains, selected_route, villain_id, ending_for, equipment_summary,
     charge_remaining, charge_summary, RECHARGE_PRICE, gear_allowed,
 )
@@ -79,7 +81,9 @@ def _start_settings(state, args):
 
 
 TEST_MARK = "TEST MODE — cheat-assisted campaign."
-TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp"}
+TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp", "finish"}
+_ANY_CAMPAIGN = object()
+_PRIVATE_TEST_JOURNAL_ENTRY = "The owner made a private test-mode adjustment."
 
 
 def difficulty_modifiers(state, override=None):
@@ -211,6 +215,19 @@ def _upgrade(state):
     state.setdefault("champion_role_id", None)
     state.setdefault("champion_awards", {})
     state.setdefault("cheat_assisted", False)
+    # Old releases publicly journaled private adjustments; retain only the
+    # separate durable owner audit history for those adjustments.
+    journal = []
+    for line in state.get("journal", []):
+        if line == _PRIVATE_TEST_JOURNAL_ENTRY or TEST_MARK in line:
+            continue
+        for mode in DIFFICULTIES:
+            prefix = f"Test override: {mode.title()} for this encounter only. "
+            if line.startswith(prefix):
+                line = line.removeprefix(prefix)
+                break
+        journal.append(line)
+    state["journal"] = journal
     for player in state["players"].values():
         player.setdefault("equipment", new_equipment())
         player["equipment"].setdefault("cyberware", None)
@@ -256,7 +273,7 @@ def _player(state, user, allow_paused=False):
 def _require_quest(state):
     chapter = quest(state)
     if not chapter:
-        raise CampaignError("The campaign is complete! Check ?cyberjournal or start a new campaign in another channel.")
+        raise CampaignError("The campaign is complete! Check ?cyberjournal; a manager can start anew with ?cybernew medium medium CONFIRM.")
     return chapter
 
 
@@ -409,12 +426,7 @@ def describe(state):
         combat += f" | Next: {telegraph.label}"
     if enemy and enemy.get("villain") in VILLAINS:
         combat += f" ({VILLAINS[enemy['villain']][0]} returns)"
-    test = TEST_MARK + "\n" if state.get("cheat_assisted") else ""
-    if state.get("next_test_difficulty"):
-        test += f"Next encounter override: {state['next_test_difficulty'].title()} (one fight).\n"
-    if enemy and enemy.get("test_difficulty"):
-        test += f"Current encounter override: {enemy['test_difficulty'].title()}.\n"
-    return (test + f"Difficulty: {state.get('difficulty', 'medium').title()} | {length_summary(state)} | {objective}\nParty: {party}{combat}\n"
+    return (f"Difficulty: {state.get('difficulty', 'medium').title()} | {length_summary(state)} | {objective}\nParty: {party}{combat}\n"
             f"Victories: {state['wins']} | Retreats: {state['losses']}")
 
 
@@ -444,22 +456,20 @@ def tactics_preview(state, user):
     chapter = _require_quest(state)
     foe = state["encounter"]
     boss = foe.get("boss", False) if foe else is_final_progress_point(state)
-    delta, _, next_retaliation, override = next_encounter_modifiers(state)
+    delta, _, next_retaliation, _ = next_encounter_modifiers(state)
     dc = foe.get("dc", chapter[4]) if foe else (
         chapter[4] + min(2, state["villains"][villain_id(state)]["defeats"]) + int(boss) + delta
     )
+    if not foe and state.get("private_sabotage", {}).get("npc") == {"chapter": state["chapter"], "item": "glitch_chip"}:
+        dc -= 1
     retaliation = (foe.get("test_retaliation", difficulty_modifiers(state)[2]) if foe else next_retaliation)
-    effective = foe.get("test_difficulty") if foe else override
     skill_bonus, damage, guard = gear_effects(player, "combat")
     route = selected_route(state)
     bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
              + (2 if route and route.favored == "combat" else 0))
     relic = finale_bonus(state, player, boss)
     stage = ("Current encounter: " if foe else "Next fight: ") + ("chapter boss" if boss else "ordinary proxy")
-    test = TEST_MARK + "\n" if state.get("cheat_assisted") else ""
-    if effective:
-        test += f"{'Current' if foe else 'Next'} encounter override: {effective.title()} (one fight).\n"
-    return (test + f"{length_summary(state)} | Chapter progress: {progress_summary(state)} | {stage}\n"
+    return (f"{length_summary(state)} | Chapter progress: {progress_summary(state)} | {stage}\n"
             + tactics_lines(state["chapter"], boss, foe.get("exchange", 0) if foe else 0,
                             dc, bonus + relic, damage + relic, guard, retaliation=retaliation,
                             reflex_guard=int(attributes(player)["reflex"] >= 4)) + "\n" + charge_summary(player))
@@ -500,13 +510,18 @@ class CampaignStore:
                      "ON CONFLICT(guild,channel) DO UPDATE SET data=excluded.data",
                      (str(guild), str(channel), json.dumps(state, ensure_ascii=False)))
 
-    def apply(self, guild, channel, user, action, *args):
+    def apply(self, guild, channel, user, action, *args, expected_campaign_id=_ANY_CAMPAIGN, expected_revision=None):
         """Read, validate and save the whole turn atomically under a write lock."""
         with closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
                                (str(guild), str(channel))).fetchone()
             state = _upgrade(json.loads(row[0])) if row else None
+            if expected_campaign_id is not _ANY_CAMPAIGN:
+                if state is None or state["campaign_id"] != expected_campaign_id or quest(state) is None:
+                    raise CampaignError("That campaign is no longer active. Reopen the private campaign menu.")
+            if expected_revision is not None and (state is None or state["revision"] != expected_revision):
+                raise CampaignError("The campaign changed; reopen your private menu and retry.")
             if state is None:
                 if action not in {"start", "create", "test"}:
                     raise CampaignError("Start with ?cyberstart and create your character.")
@@ -515,9 +530,10 @@ class CampaignStore:
                 state["campaign_id"] = uuid.uuid4().hex
             result = self._action(state, str(user), action, *args)
             state["revision"] += 1
-            # The exact private owner operation belongs only in the audit
-            # table, never in the player-facing journal or narrator context.
-            _log(state, "The owner made a private test-mode adjustment." if action == "test" else result)
+            # No public breadcrumb for owner-only adjustments. The audit below
+            # still records the exact validated action atomically with the save.
+            if action not in {"test", "secretbuy", "secretpvp", "secretsabotage"} or (action == "test" and args[0] == "finish"):
+                _log(state, result)
             self._save(conn, guild, channel, state)
             if action == "test":
                 conn.execute("""CREATE TABLE IF NOT EXISTS campaign_test_audit (
@@ -600,6 +616,24 @@ class CampaignStore:
             state["next_test_difficulty"] = None if mode == "normal" else mode
             return ("Next encounter returns to campaign difficulty." if mode == "normal"
                     else f"Next encounter uses {mode.title()} difficulty; one encounter only.")
+        if operation == "finish":
+            # A DM selection is bound to the exact saved revision, not merely
+            # the campaign ID; never finish a different encounter after a race.
+            if value != str(state["revision"]):
+                raise CampaignError("The encounter changed. Reopen the private cheat menu and try again.")
+            _require_quest(state)
+            foe = state["encounter"]
+            if (not foe or not foe.get("boss") or foe["hp"] <= 0
+                    or not is_final_progress_point(state) or foe["name"] != BOSSES[state["chapter"]][0]):
+                raise CampaignError("Finish requires a current active boss encounter.")
+            if state["turn"] != user:
+                raise CampaignError("Finish can only be used on your current turn.")
+            _require_turn(state, user)
+            _contribute(foe, user)
+            foe["hp"] = 0
+            result = boss_defeat(self.rng) + " " + self._victory(state, foe, user)
+            _advance(state, user)
+            return result
         player = _player(state, user)
         if state["encounter"] and operation != "restore":
             raise CampaignError("Grant gear, credits or XP outside combat.")
@@ -639,9 +673,123 @@ class CampaignStore:
             player["hp"] = min(player["max_hp"], player["hp"] + increase)
         return f"Test {operation} added: {amount}. Total {player[operation]}."
 
+    def _secret(self, state, user, action, *args):
+        chapter = _require_quest(state)
+        flags = sabotage_state(state)
+        if action == "secretpvp":
+            option = args[0]
+            if option not in {"on", "off"}:
+                raise CampaignError("Choose ?cybersecret pvp on or off.")
+            player = _player(state, user, allow_paused=option == "off")
+            if option == "on" and player["hp"] <= 0:
+                raise CampaignError("Recover HP before opting in.")
+            flags["consent"][user] = option == "on"
+            if option == "off":
+                flags["pending"].pop(user, None)
+                for target, pending in list(flags["pending"].items()):
+                    if pending.get("source") == user:
+                        flags["pending"].pop(target)
+            return f"Fictional party sabotage consent {'enabled' if option == 'on' else 'disabled'} for this campaign."
+        player = _player(state, user)
+        if player["hp"] <= 0:
+            raise CampaignError("Only conscious campaign characters can use private actions.")
+        if state["encounter"] and not (action == "secretsabotage" and args[0] == "glitch_brick"):
+            raise CampaignError("Private purchases and targeted sabotage are available outside combat.")
+        if action == "secretbuy":
+            key = args[0]
+            if key not in SABOTAGE_ITEMS:
+                raise CampaignError("Choose glitch_chip, flame_patch or glitch_brick.")
+            return self._action(state, user, "buy", key, True)
+        item, target = args
+        if item not in SABOTAGE_ITEMS:
+            raise CampaignError("Choose glitch_chip, flame_patch or glitch_brick.")
+        if player["inventory"].get(item, 0) < 1:
+            raise CampaignError("You do not have that item. Use ?cybersecret buy <item>.")
+        phase = state["chapter"]
+        if flags["used"].get(user) == phase:
+            raise CampaignError("You have already attempted one secret action this chapter.")
+        if item == "glitch_brick":
+            if target != "party":
+                raise CampaignError("Use glitch_brick with party as the target.")
+            _require_turn(state, user)
+            roster = active(state)
+            if len(roster) > 1 and not all(flags["consent"].get(member) for member in roster):
+                raise CampaignError("Every party character must opt in before a Glitch Brick can affect the group.")
+            if flags.get("brick", {}).get("chapter") == phase:
+                raise CampaignError("The party has already had a Glitch Brick disruption this chapter.")
+            flags["brick"] = {"chapter": phase, "pending": True}
+            result = "A one-move fictional group disruption is queued."
+        elif target == "npc":
+            _require_turn(state, user)
+            if flags["npc"].get("chapter") == phase:
+                raise CampaignError("This chapter's NPC has already been targeted.")
+            if phase not in state["route_locks"]:
+                state["route_locks"].append(phase)
+            roll = self.rng.randint(1, 20)
+            route = selected_route(state)
+            bonus = (CLASSES[player["class"].casefold()]["stealth"] + player["level"] - 1
+                     + gear_effects(player, "stealth")[0] + (2 if route and route.favored == "stealth" else 0))
+            success = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
+            flags["npc"] = {"chapter": phase, "item": item if success else None}
+            result = f"Secret fictional NPC check: d20 {roll}+{bonus} vs DC {chapter[4]}: " + ("success." if success else "setback.")
+            _advance(state, user)
+        else:
+            target_player = _player(state, target)
+            if target == user or target_player["hp"] <= 0:
+                raise CampaignError("Choose a different conscious party character.")
+            if not flags["consent"].get(user) or not flags["consent"].get(target):
+                raise CampaignError("Both party characters must opt into fictional sabotage privately.")
+            if flags["targeted"].get(target) == phase:
+                raise CampaignError("That character has already been targeted this chapter.")
+            flags["targeted"][target] = phase
+            flags["pending"][target] = {"chapter": phase, "item": item, "source": user}
+            result = "Secret fictional party effect queued for their next attack or skill check."
+        player["inventory"][item] -= 1
+        flags["used"][user] = phase
+        return result + " One item consumed."
+
+    @staticmethod
+    def _trigger_brick(state):
+        flags = state.get("private_sabotage", {})
+        brick = flags.get("brick", {})
+        if brick.get("chapter") != state["chapter"] or not brick.get("pending"):
+            return False
+        brick["pending"] = False
+        roster = active(state)
+        return len(roster) == 1 or all(flags["consent"].get(member) for member in roster)
+
+    @staticmethod
+    def _trigger_sabotage(state, user, player):
+        flags = state.get("private_sabotage", {})
+        pending = flags.get("pending", {}).pop(user, None)
+        if (not pending or pending["chapter"] != state["chapter"] or not flags["consent"].get(user)
+                or not flags["consent"].get(pending.get("source"))):
+            return 0, ""
+        if pending["item"] == "glitch_chip":
+            return -2, "Something went wrong: your aim faltered (-2 accuracy). "
+        if pending["item"] == "flame_patch":
+            damage = min(2, max(0, player["hp"] - 1))
+            player["hp"] -= damage
+            return 0, f"Something went wrong: a fictional flare singed your gear ({damage} HP lost). "
+        return 0, ""
+
+    def _victory(self, state, foe, user):
+        """The single normal encounter-victory path, including all earned rewards."""
+        state["wins"] += 1
+        if foe.get("villain") in VILLAINS:
+            state["villains"][foe["villain"]]["defeats"] += 1
+        state["encounter"] = None
+        _reward(state, 10, 5)
+        _record_chapter_contributors(state, foe["contributors"])
+        collection = _queue_chapter_collectible(state, "combat", foe["contributors"])
+        collection += _queue_boss_rewards(state, foe, user)
+        return "Victory! +10 XP and +5 credits each. " + _progress(state, self.loot_rng) + collection
+
     def _action(self, state, user, action, *args):
         if action == "test":
             return self._test(state, user, *args)
+        if action in {"secretbuy", "secretpvp", "secretsabotage"}:
+            return self._secret(state, user, action, *args)
         if action == "championconfig":
             # Only the owner-authorized Discord command calls this with validated role ID.
             state["champion_role_id"] = int(args[0]) if args and args[0] is not None else 0
@@ -737,10 +885,13 @@ class CampaignStore:
                 return f"{gear.label} recharged to {gear.capacity}/{gear.capacity} for {RECHARGE_PRICE} credits."
             if action == "buy":
                 gear = GEAR.get(item)
-                if item == "medkit":
-                    if player["inventory"].get(item, 0) >= 5:
-                        raise CampaignError("You already carry the maximum five medkits.")
-                    price = MEDKIT_PRICE
+                consumable = CONSUMABLES.get(item)
+                if consumable:
+                    if consumable.category == "sabotage" and not (len(args) == 2 and args[1] is True):
+                        raise CampaignError("That item is only available through private interactions.")
+                    if player["inventory"].get(item, 0) >= consumable.cap:
+                        raise CampaignError(f"You already carry the maximum {consumable.cap} {consumable.label}(s).")
+                    price = consumable.price
                 elif gear:
                     if gear.allowed_class:
                         raise CampaignError("Class gear is earned through campaign loot, not sold.")
@@ -753,7 +904,7 @@ class CampaignStore:
                     raise CampaignError("Not enough credits.")
                 player["credits"] -= price
                 player["inventory"][item] = player["inventory"].get(item, 0) + 1
-                return f"Purchased {gear.label if gear else item} for {price} credits. Balance: {player['credits']}."
+                return f"Purchased {gear.label if gear else consumable.label} for {price} credits. Balance: {player['credits']}."
             if action == "equip":
                 gear = GEAR.get(item)
                 if gear is None or not player["inventory"].get(item):
@@ -817,6 +968,12 @@ class CampaignStore:
         if action == "explore":
             if state["encounter"]:
                 raise CampaignError("An encounter is underway. Use ?cyberfight.")
+            brick = state.get("private_sabotage", {}).get("brick", {})
+            if brick.get("chapter") == state["chapter"] and brick.get("pending") and state["turn"] == user:
+                if self._trigger_brick(state):
+                    _advance(state, user)
+                    return "Something went wrong: the party took a harmless detour. This turn is spent."
+
             if not state["scene"]:
                 state["scene"] = _clean(args[0] if args else chapter[2], 350)
             collection = _queue_chapter_collectible(state, "scout", [user]) if player["hp"] > 0 else ""
@@ -843,16 +1000,28 @@ class CampaignStore:
         if action == "heal":
             if state["encounter"]:
                 _require_turn(state, user)
-            if player["inventory"].get("medkit", 0) < 1:
-                raise CampaignError("No medkits left. Complete a quest or rest.")
+            key = str(args[0]).casefold() if args else "medkit"
+            item = CONSUMABLES.get(key)
+            if not item or not item.heal:
+                raise CampaignError("Choose ?cyberheal <repair_patch|medkit|trauma_kit>.")
+            if player["inventory"].get(key, 0) < 1:
+                raise CampaignError(f"No {item.label}s left. Check ?cybershop or rest.")
             if player["hp"] == player["max_hp"]:
                 raise CampaignError("You're already at full health.")
-            player["inventory"]["medkit"] -= 1
-            player["hp"] = min(player["max_hp"], player["hp"] + 6)
+            player["inventory"][key] -= 1
+            player["hp"] = min(player["max_hp"], player["hp"] + item.heal)
             if state["encounter"]:
                 _contribute(state["encounter"], user)
                 _advance(state, user)
-            return f"{player['class']} used a medkit; HP {player['hp']}/{player['max_hp']}."
+            return f"{player['class']} used a {item.label}; HP {player['hp']}/{player['max_hp']}."
+        if action == "novelty":
+            item = CONSUMABLES.get(args[0])
+            if state["encounter"] or not item or item.category != "novelty" or not player["inventory"].get(args[0], 0):
+                raise CampaignError("Choose an owned rubber_duck or neon_confetti outside combat.")
+            player["inventory"][args[0]] -= 1
+            if args[0] == "rubber_duck":
+                return "The rubber duck squeaks with immense conviction. Curse judges it silently. No gameplay bonus."
+            return "A ridiculous holographic cloud bursts into neon confetti. No gameplay bonus."
         player = _require_turn(state, user)
         if action == "act":
             if state["encounter"]:
@@ -860,6 +1029,9 @@ class CampaignStore:
             skill, intention = str(args[0]).casefold(), _clean(args[1], 180)
             if skill not in SKILLS or not intention:
                 raise CampaignError("Use ?cyberact <combat|tech|stealth|talk|medicine> <action>.")
+            if self._trigger_brick(state):
+                _advance(state, user)
+                return "Something went wrong: the party took a harmless detour. This turn is spent."
             if state["chapter"] not in state["route_locks"]:
                 state["route_locks"].append(state["chapter"])
             roll = self.rng.randint(1, 20)
@@ -867,8 +1039,10 @@ class CampaignStore:
             bonus = (CLASSES[player["class"].casefold()][skill] + player["level"] - 1 + gear_effects(player, skill)[0]
                      + (2 if route and route.favored == skill else 0)
                      + (max(0, attributes(player)["intelligence"] - 2) // 2 if skill == "tech" else 0))
+            penalty, surprise = self._trigger_sabotage(state, user, player)
+            bonus += penalty
             success = roll == 20 or (roll != 1 and roll + bonus >= chapter[4])
-            result = f"{player['class']} attempts {intention}. d20 {roll}+{bonus} vs DC {chapter[4]}: "
+            result = surprise + f"{player['class']} attempts {intention}. d20 {roll}+{bonus} vs DC {chapter[4]}: "
             if success:
                 _record_chapter_contributors(state, [user])
                 collection = _queue_chapter_collectible(state, "objective", [user])
@@ -884,6 +1058,9 @@ class CampaignStore:
                 raise CampaignError("Choose standard, aimed, guarded, or burst with ?cyberfight. See ?cybertactics.")
             if state["chapter"] not in state["route_locks"]:
                 state["route_locks"].append(state["chapter"])
+            if self._trigger_brick(state):
+                _advance(state, user)
+                return "Something went wrong: everyone stalled for this exchange. No damage dealt."
             intro = ""
             if not state["encounter"]:
                 rival = villain_id(state)
@@ -894,6 +1071,14 @@ class CampaignStore:
                 delta, hp_mod, retaliation, override = next_encounter_modifiers(state)
                 hp = max(3, 7 + 2 * state["chapter"] + 3 * (len(ready(state)) - 1)
                          + hp_boost + (3 if boss else 0) + hp_mod)
+                npc = state.get("private_sabotage", {}).get("npc", {})
+                if npc.get("chapter") == state["chapter"] and npc.get("item"):
+                    item = npc.pop("item")
+                    if item == "glitch_chip":
+                        delta -= 1
+                    elif item == "flame_patch":
+                        hp = max(3, hp - 2)
+                    intro = "Something went wrong: the foe's defenses flickered. "
                 name = BOSSES[state["chapter"]][0] if boss else chapter[3]
                 state["encounter"] = {"name": name, "hp": hp, "max_hp": hp, "villain": rival,
                                       "dc": chapter[4] + dc_boost + (1 if boss else 0) + delta, "boss": boss, "contributors": [], "exchange": 0}
@@ -901,7 +1086,6 @@ class CampaignStore:
                     state["encounter"]["test_difficulty"] = override
                     state["encounter"]["test_retaliation"] = retaliation
                     state["next_test_difficulty"] = None
-                    intro = f"Test override: {override.title()} for this encounter only. "
                 defenses = f" with improved defenses (+{hp_boost} HP, +{dc_boost} DC)" if hp_boost else ""
                 intro += f"{VILLAINS[rival][0]} deploys {'a boss' if boss else 'a proxy'}{defenses}. "
                 history["encounters"] += 1
@@ -923,12 +1107,13 @@ class CampaignStore:
             bonus = (CLASSES[player["class"].casefold()]["combat"] + player["level"] - 1 + skill_bonus
                      + (2 if route and route.favored == "combat" else 0))
             relic = finale_bonus(state, player, foe.get("boss", False))
-            bonus += style.accuracy + relic
+            penalty, surprise = self._trigger_sabotage(state, user, player)
+            bonus += style.accuracy + relic + penalty
             damage_bonus += relic
             # Existing in-flight version-one encounters retain the old DC and HP.
             dc = foe.get("dc", chapter[4])
             hit = roll == 20 or (roll != 1 and roll + bonus >= dc)
-            result = intro + f"{player['class']} attacks {foe['name']} ({mode}; {pattern.label}). d20 {roll}+{bonus} vs DC {dc}: "
+            result = intro + surprise + f"{player['class']} attacks {foe['name']} ({mode}; {pattern.label}). d20 {roll}+{bonus} vs DC {dc}: "
             if hit:
                 damage = max(1, self.rng.randint(2, 6) + (2 if roll == 20 else 0) + damage_bonus + style.damage)
                 foe["hp"] = max(0, foe["hp"] - damage)
@@ -936,15 +1121,7 @@ class CampaignStore:
             else:
                 result += "miss. "
             if foe["hp"] == 0:
-                state["wins"] += 1
-                if foe.get("villain") in VILLAINS:
-                    state["villains"][foe["villain"]]["defeats"] += 1
-                state["encounter"] = None
-                _reward(state, 10, 5)
-                _record_chapter_contributors(state, foe["contributors"])
-                collection = _queue_chapter_collectible(state, "combat", foe["contributors"])
-                collection += _queue_boss_rewards(state, foe, user)
-                result += "Victory! +10 XP and +5 credits each. " + _progress(state, self.loot_rng) + collection
+                result += self._victory(state, foe, user)
             else:
                 raw = (self.rng.randint(1, 3) + state["chapter"] // 2 - guard - style.protection
                        + foe.get("test_retaliation", difficulty_modifiers(state)[2])

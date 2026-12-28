@@ -222,6 +222,7 @@ async def test_ai_narrates_committed_state_without_mutation(tmp_path, monkeypatc
 def test_side_quests_template_and_command_ownership():
     specs = server_layout.read_template()["categories"]["Side Quests"]
     assert [(s["name"], s["type"], s["access"]) for s in specs] == [
+        ("neon-hall-of-heroes", "text", "campaign-log"),
         ("neon-goon-city", "text", "members"), ("bot-playground", "text", "members"),
         ("party-chat", "voice", "members")]
     assert command_routing.owner_for("?", "cyberstart") == "curse"

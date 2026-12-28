@@ -36,18 +36,21 @@ class Change:
             return f"Archive unused default voice {self.name} (ID {self.channel_id}) in {self.category}; staff only, no deletion"
         if self.kind == "welcome":
             return f"Set server system/welcome channel to #{self.name}"
+        if self.kind == "campaign-log-position":
+            return "Place #neon-hall-of-heroes directly above #neon-goon-city; keep all channel access and other relative ordering."
         if self.kind == "intake-first":
             return f"Move {self.name} category to top of channel list"
         if self.kind == "staff-position":
             return "Position Staff above ordinary template roles (below Goon)"
         if self.kind == "staff-role":
-            return f"Create {self.name} role: message moderation, timeout, kick, ban and audit log (not Administrator)"
+            return f"Create {self.name} role (gold #F1C40F): message moderation, timeout, kick, ban and audit log (not Administrator)"
         where = f" in {self.category}" if self.category else ""
         private = " (private)" if self.private else ""
         access = f" — {access_label(self.access)}" if self.access else ""
         if self.arrival and self.access:
             access += " (Newcomer read-only; @everyone read-only)" if self.access == "welcome" else " (Newcomer and @everyone View Channel denied)"
-        return f"Create {self.kind}: {self.name}{where}{private}{access}"
+        colour = " (gold #F1C40F)" if self.kind == "role" and self.name in DEFAULT_GOLD_ROLE_NAMES else ""
+        return f"Create {self.kind}: {self.name}{where}{private}{access}{colour}"
 
 
 def read_template():
@@ -75,7 +78,7 @@ def save_state(guild_id, state):
     os.replace(tmp, STATE_PATH)
 
 
-def backup_access(guild, plan, role_snapshot=None):
+def backup_access(guild, plan, role_snapshot=None, colour_snapshot=None):
     """Save the pre-change channel permissions, category IDs, and role positions locally."""
     records = json.loads(ACCESS_BACKUP_PATH.read_text(encoding="utf-8")) if ACCESS_BACKUP_PATH.exists() else {}
     key = str(guild.id)
@@ -86,6 +89,9 @@ def backup_access(guild, plan, role_snapshot=None):
         "system_channel_id": getattr(getattr(guild, "system_channel", None), "id", None),
         "roles": {str(role.id): role.position for role in guild.roles},
         "role_snapshot": role_snapshot,
+        "role_colours": colour_snapshot,
+        "campaign_log_positions": [{"id": step.channel_id, "other_channel_order": step.snapshot}
+                                   for step in plan if step.kind == "campaign-log-position"],
         "categories": {str(category.id): category.position for category in guild.categories},
         "channels": [{"id": step.channel_id, "name": step.name, "old": step.snapshot}
                      for step in plan if step.kind in {"access", "archive"}],
@@ -125,6 +131,7 @@ def channel_items(guild, kind):
 
 MANAGED_MODES = {"managed", "managed-clean"}
 STAFF_PERMS = ("manage_messages", "moderate_members", "kick_members", "ban_members", "view_audit_log")
+DEFAULT_GOLD_ROLE_NAMES = {"Staff", "Royalty", "Server booster"}
 COSMETIC_ROLE_COLOURS = {
     "Neon Champion": discord.Colour.gold(),
     "Cursed": discord.Colour.purple(),
@@ -140,6 +147,7 @@ COSMETIC_ROLE_COLOURS.update({
 ACCESS_LABELS = {
     "welcome": "everyone can read; staff and squad can post",
     "members": "Goons / Goonets / legacy Member / Staff / squad access",
+    "campaign-log": "Goons / Goonets / legacy Member / Staff read-only; squad bots and owner post (administrator bypass)",
     "royalty": "Royalty / Staff / squad access",
     "staff": "Staff / squad access (administrators bypass Discord restrictions)",
 }
@@ -191,17 +199,27 @@ def access_overwrites(guild, access, kind, created=None, arrival=False):
         allowed = discord.PermissionOverwrite(view_channel=True, connect=True, speak=True)
     else:
         allowed = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
-    overwrites = {guild.default_role: everyone, role("Staff"): allowed}
-    if access in {"members", "royalty"}:
-        overwrites[role("Member" if access == "members" else "Royalty")] = allowed
+    if access == "campaign-log":
+        read_only = discord.PermissionOverwrite(view_channel=True, read_message_history=True,
+                                                send_messages=False, send_messages_in_threads=False,
+                                                create_public_threads=False, create_private_threads=False,
+                                                add_reactions=False, use_application_commands=False)
+        everyone.update(send_messages=False, send_messages_in_threads=False, create_public_threads=False,
+                        create_private_threads=False, add_reactions=False, use_application_commands=False)
+        overwrites = {guild.default_role: everyone, role("Staff"): read_only, role("Member"): read_only}
+    else:
+        read_only = None
+        overwrites = {guild.default_role: everyone, role("Staff"): allowed}
+        if access in {"members", "royalty"}:
+            overwrites[role("Member" if access == "members" else "Royalty")] = allowed
     for bot in trusted_bots(guild):
         overwrites[bot] = allowed
     if arrival:
         from src.arrival_gate import arrival_overwrite
         overwrites[role("Newcomer")] = arrival_overwrite(access == "welcome")
-        if access == "members":
+        if access in {"members", "campaign-log"}:
             for name in ("Goons", "Goonets"):
-                overwrites[role(name)] = allowed
+                overwrites[role(name)] = read_only or allowed
     return overwrites
 
 
@@ -229,6 +247,102 @@ def default_voice(guild):
     return matches[0] if len(matches) == 1 else None
 
 
+CAMPAIGN_LOG = "neon-hall-of-heroes"
+CAMPAIGN_CHANNEL = "neon-goon-city"
+CAMPAIGN_CATEGORY = "Side Quests"
+
+
+def _in_campaign_category(channel):
+    return getattr(getattr(channel, "category", None), "name", None) == CAMPAIGN_CATEGORY
+
+
+def _safe_campaign_source(guild, channel):
+    if not _in_campaign_category(channel):
+        raise ValueError("Campaign channel is outside Side Quests; review its access before adding the Hall of Heroes.")
+    # The mirror is only for the ordinary campaign audience. Any custom
+    # individual/role visibility restriction could exclude a current Member;
+    # never create a broader audience by guessing its intended semantics.
+    ordinary_names = {"Member", "Staff", "Goons", "Goonets", "Newcomer"}
+    ordinary = {role.id: role.name for role in guild.roles if role.name in ordinary_names}
+    bot_ids = {member.id for member in trusted_bots(guild)}
+    for target, overwrite in channel.overwrites.items():
+        if target.id in bot_ids or target.id == guild.default_role.id:
+            continue
+        name = ordinary.get(target.id)
+        if name == "Newcomer":
+            if overwrite.view_channel is True or overwrite.read_message_history is True:
+                raise ValueError("Campaign arrival access is not restricted; review permissions.")
+        elif name in {"Member", "Staff", "Goons", "Goonets"}:
+            if overwrite.view_channel is False or overwrite.read_message_history is False:
+                raise ValueError("Campaign has custom access restrictions; Hall of Heroes setup would expose a broader audience.")
+        elif overwrite.view_channel is not None or overwrite.read_message_history is not None:
+            raise ValueError("Campaign has custom role/member visibility; review before creating the Hall of Heroes.")
+    for name in ("Member", "Staff"):
+        role = unique_named(guild.roles, name)
+        if role is None or channel.overwrites_for(role).view_channel is not True or channel.overwrites_for(role).read_message_history is not True:
+            raise ValueError(f"Campaign does not explicitly grant {name} view/history; Hall of Heroes access cannot be verified.")
+    if bool(getattr(channel, "is_nsfw", lambda: False)()):
+        raise ValueError("Campaign is age-restricted; a non-age-restricted Hall of Heroes would expose a broader audience.")
+
+
+def _text_siblings(channels, category_id):
+    return sorted((channel for channel in channels if getattr(channel, "category_id", None) == category_id
+                   and getattr(channel, "type", None) in (discord.ChannelType.text, discord.ChannelType.news)),
+                  key=lambda channel: (channel.position, channel.id))
+
+
+def plan_campaign_log(guild, template, arrival):
+    specs = {item["key"]: (category, item) for category, items in template["categories"].items() for item in items}
+    if not arrival:
+        raise ValueError("Hall of Heroes requires the arrival-gated server template.")
+    if ("campaign" not in specs or specs["campaign"][0] != CAMPAIGN_CATEGORY
+            or specs["campaign"][1]["name"] != CAMPAIGN_CHANNEL
+            or specs["campaign-log"][0] != CAMPAIGN_CATEGORY
+            or specs["campaign-log"][1]["name"] != CAMPAIGN_LOG):
+        raise ValueError("Hall of Heroes and campaign must be in the designated Side Quests channels.")
+    campaign = unique_named(guild.text_channels, CAMPAIGN_CHANNEL)
+    log = unique_named(guild.text_channels, CAMPAIGN_LOG)
+    if campaign is not None:
+        _safe_campaign_source(guild, campaign)
+    if log is not None:
+        if (not _in_campaign_category(log) or bool(getattr(log, "is_nsfw", lambda: False)())
+                or dict(log.overwrites) != access_overwrites(guild, "campaign-log", "text", arrival=True)):
+            raise ValueError("Existing Hall of Heroes has unverified access; leave it unchanged and review manually.")
+    if campaign is not None and log is not None:
+        siblings = _text_siblings(guild.text_channels, campaign.category_id)
+        ids = [item.id for item in siblings]
+        if ids.index(log.id) + 1 == ids.index(campaign.id):
+            return []
+    snapshot = tuple(item.id for item in _text_siblings(guild.text_channels, campaign.category_id)
+                     if log is None or item.id != log.id) if campaign is not None else ()
+    return [Change("campaign-log-position", CAMPAIGN_LOG, CAMPAIGN_CATEGORY,
+                   channel_id=log.id if log else 0, snapshot=snapshot)]
+
+
+async def place_campaign_log(guild, step, created, reason):
+    channels = await guild.fetch_channels()
+    log = unique_named(channels, CAMPAIGN_LOG)
+    campaign = unique_named(channels, CAMPAIGN_CHANNEL)
+    category = unique_named([channel for channel in channels if channel.type == discord.ChannelType.category], CAMPAIGN_CATEGORY)
+    if log is None or campaign is None or category is None or log.category_id != category.id or campaign.category_id != category.id:
+        raise ValueError("Hall of Heroes or campaign channel missing; preview again.")
+    expected_log = created.get(("text", CAMPAIGN_LOG))
+    if (step.channel_id and log.id != step.channel_id) or (expected_log and log.id != expected_log.id):
+        raise ValueError("Hall of Heroes changed during setup; preview again.")
+    siblings = _text_siblings(channels, campaign.category_id)
+    ids = [item.id for item in siblings]
+    if ids.index(log.id) + 1 != ids.index(campaign.id):
+        previous = [item for item in ids if item in step.snapshot]
+        if previous != list(step.snapshot):
+            raise ValueError("Side Quests channel order changed after preview; preview again.")
+        await log.move(before=campaign, reason=reason)
+        final = _text_siblings(await guild.fetch_channels(), campaign.category_id)
+        final_ids = [item.id for item in final]
+        if final_ids.index(log.id) + 1 != final_ids.index(campaign.id) or [item for item in final_ids if item != log.id] != [
+                item for item in ids if item != log.id]:
+            raise ValueError("Hall of Heroes position could not be verified; preview again.")
+
+
 def plan_layout(guild, template, mode="existing", name=None):
     """Default modes remain additive; managed modes explicitly preview access changes."""
     if mode not in {"existing", "fresh", *MANAGED_MODES}:
@@ -242,8 +356,8 @@ def plan_layout(guild, template, mode="existing", name=None):
                 access = spec.get("access")
                 if (gate and not access) or (access and access not in ACCESS_LABELS):
                     raise ValueError(f"Unknown or missing access policy: {access}")
-                if access in {"members", "royalty"}:
-                    required_roles.add("Member" if access == "members" else "Royalty")
+                if access in {"members", "royalty", "campaign-log"}:
+                    required_roles.add("Royalty" if access == "royalty" else "Member")
         if not required_roles.issubset(template["roles"]):
             raise ValueError("Managed template is missing Staff, Member or Royalty roles required by its access policies.")
         for role_name in required_roles:
@@ -294,6 +408,9 @@ def plan_layout(guild, template, mode="existing", name=None):
                 changes.append(Change("welcome", channel_name, category, channel_id=existing.id if existing else 0))
             elif (managed or gate) and spec.get("key") == "welcome" and existing is None:
                 changes.append(Change("welcome", channel_name, category))
+    log_specs = [spec for specs in template["categories"].values() for spec in specs if spec.get("key") == "campaign-log"]
+    if log_specs:
+        changes.extend(plan_campaign_log(guild, template, gate))
     if managed and "Intake" in template["categories"]:
         intake = unique_named(guild.categories, "Intake")
         if not intake or intake.position != 0:
@@ -326,7 +443,7 @@ def missing_permissions(guild, plan):
                 required.add("manage_roles")
         elif step.kind in {"access", "archive"}:
             required.update({"manage_channels", "manage_roles"})
-        elif step.kind == "intake-first":
+        elif step.kind in {"intake-first", "campaign-log-position"}:
             required.add("manage_channels")
         elif step.kind in {"rename", "welcome"}:
             required.add("manage_guild")
@@ -346,6 +463,8 @@ async def apply_layout(guild, plan, reason, completed):
             options = {}
             if step.name in COSMETIC_ROLE_COLOURS:
                 options["colour"] = COSMETIC_ROLE_COLOURS[step.name]
+            if step.name in DEFAULT_GOLD_ROLE_NAMES:
+                options["colour"] = discord.Colour(0xF1C40F)
             if step.name in COSMETIC_ROLE_COLOURS or step.name in {"Goons", "Goonets", "Newcomer", "Member"}:
                 options["mentionable"] = False
             created[("role", step.name)] = await guild.create_role(
@@ -396,6 +515,8 @@ async def apply_layout(guild, plan, reason, completed):
             if channel is None:
                 raise ValueError("Welcome channel unavailable; preview again.")
             await guild.edit(system_channel=channel, reason=reason)
+        elif step.kind == "campaign-log-position":
+            await place_campaign_log(guild, step, created, reason)
         elif step.kind == "intake-first":
             category = created_categories.get(step.name) or unique_named(guild.categories, step.name)
             await category.edit(position=0, reason=reason)

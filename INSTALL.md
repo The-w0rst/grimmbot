@@ -100,7 +100,14 @@ assuming that it is active.
   of the optional Staff role requires its specific moderation permissions too.
 - The setup creates thirty themed, non-privileged cosmetic role choices (ten
   per character), plus the other template roles. It does not hand out Staff:
-  administrators grant trusted staff access manually.
+  administrators grant trusted staff access manually. The server owner can
+  explicitly opt in to Grimm Staff with `~setupserver grimmstaff preview` and
+  its separate confirmed token. Role colors use safe palette defaults while
+  preserving already customized colors.
+- Setup creates the read-only Neon Hall of Heroes directly above Neon Goon City
+  with the same approved player readers. Curse restores a pinned campaign
+  welcome after setup, a finale, or a confirmed reset. Pinning requires the
+  bot's Discord message permissions.
 - Startup posts from the character bots go only to configured Bot Playground;
   actual newcomer welcomes go to New Here. Missing channel permissions may
   prevent a post, but there is no arbitrary public fallback.
@@ -116,8 +123,10 @@ cleanup command. Ordinary setup and upgrades never run it.
 - `~cleanupserver preview` lists eligible text-message counts without deletion.
 - `~cleanupserver preview campaign` also previews a campaign test-save reset
   (the old saves are archived privately in the campaign database).
+- `~cleanupserver preview campaign-only` targets only the configured completed
+  Neon Goon City campaign and its eligible chat, preserving all other channels.
 - Only if intended, issue the exact `~cleanupserver apply <code>` within five
-  minutes. Message deletion is permanent. Bot Logs, active chooser/signups
+  minutes. Message deletion is permanent. Bot Logs, Neon Hall of Heroes, active chooser/signups
   and other protected posts are excluded. Roles, members, channels and shared
   collectibles are not reset. See [admin commands](docs/admin_commands.md)
   for exact bounds, protections and archive behavior.

@@ -163,7 +163,7 @@ Use each bot's prefix followed by `help` for a quick rundown:
 
 The [current command reference](command.txt) is generated from all four offline startup catalogs. In Discord, `!help-admin`, `*help-admin`, `?help-admin` and `~help-admin` list restricted commands with their required access; Goon uses private Bot Logs, including `~help` and `~permissions`.
 
-The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybertest` for ID-targeted testing controls, then explicitly enable one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign. Public invocations do not execute. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls.
+The [Neon Goon City player handbook](docs/gameplay-README.md) explains all campaign commands, six classes, gear, initiative, dice, trading, difficulty and length. Curse narrates without API keys; AI narration is optional. Players can opt in to private, companion-attributed story clues via `?cyberwhispers on`; no public fallback when DMs are closed. See [private story whispers](docs/campaign_whispers.md). The actual server owner can privately DM Curse `?cybercheat` for a no-ID owner-only testing menu (the legacy ID-targeted `?cybertest` remains available), then explicitly enable one-fight difficulty overrides, owner gear grants, HP/shield restore, XP and credits on a testing campaign, or [finish a boss](docs/campaign_boss_finish.md) with twenty randomized comedic defeats and normal victory rewards. Public invocations do not execute; the cheat marker and audit remain private. Ordinary trophies and Champion awards remain functional. See [campaign rules](docs/cyberpunk_adventure.md) for all test controls. The [pinned welcome](docs/campaign-welcome.md) and [Neon Hall of Heroes](docs/campaign_hall.md) keep play easy to start and preserve the public chronicle and finale rankings.
 
 For details on the modules, see [`docs/cogs_overview.md`](docs/cogs_overview.md).
 
@@ -408,10 +408,10 @@ Voice interactions are deferred; voice playback is only for authorized local med
 
 In private Bot Logs, `~cleanupserver preview` previews eligible chat history
 for deletion; `~cleanupserver preview campaign` also previews an archived
-campaign-save reset. Only the server owner may apply the exact five-minute
+campaign-save reset. `~cleanupserver preview campaign-only` limits cleanup and save reset to the completed campaign channel. Only the server owner may apply the exact five-minute
 token using `~cleanupserver apply <code>`. Chat deletions are permanent;
 campaign saves selected for reset are archived privately. Active onboarding
-and reaction-role signup posts, Bot Logs and other protected messages are
+and reaction-role signup posts, Bot Logs, Neon Hall of Heroes and other protected messages are
 excluded; roles, members, channels and shared collectibles remain. This is
 never automatic. See [cleanup safeguards](docs/admin_commands.md).
 

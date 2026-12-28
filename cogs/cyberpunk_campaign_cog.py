@@ -3,6 +3,7 @@ import logging
 import os
 import random
 import sqlite3
+from types import SimpleNamespace
 import discord
 from discord.ext import commands
 from src.api_utils import ApiKeyCycle, persona_keys
@@ -13,10 +14,15 @@ from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describ
 from src.campaign_progression import (route_summary, villain_summary, shop_summary, equipment_summary,
                                       catalog_entries, charge_summary, class_catalog)
 from src.server_layout import configured_text_channel
+from src.campaign_action_hints import next_actions, equip_actions
+from src.campaign_restart import start_new_campaign
 from src.campaign_trade import list_equipment_trades
 from src.campaign_champion import ChampionRoleError, enable_champion_role, grant_champion_role
 from src import server_layout
 from src.campaign_dialogue import local_dialogue, action_reaction, companion_reaction, dialogue_journal_label
+from src.campaign_hall import CampaignHall
+from src.campaign_secret import SecretMenu
+from src.campaign_consumables import SABOTAGE_ITEMS
 from src.campaign_whispers import WhisperStore, whisper_key, deliver_whisper
 
 COG_VERSION = "2.2"
@@ -61,8 +67,12 @@ class CyberpunkCampaignCog(commands.Cog):
         self.bot = bot
         self.store = store or CampaignStore()
         self.award_campaign = award_campaign
+        self.hall = CampaignHall(self.store.path.with_name("campaign_hall.sqlite3"))
         self.whispers = whispers or WhisperStore(self.store.path.with_name("campaign_whispers.sqlite3"))
         self.champion_locks = {}
+        self.cheat_choices = {}
+        self.cheat_selection = {}
+        self.secret_menu = SecretMenu(bot, self.store)
         self.opponents = {
             "Grimm": "Grimm cracks his bony knuckles. \"Let's see what you've got.\"",
             "Bloom": 'Bloom twirls a neon scythe. "Time for dramatic heroics!"',
@@ -366,7 +376,7 @@ class CyberpunkCampaignCog(commands.Cog):
     async def cog_check(self, ctx):
         # Let this command's callback silently ignore public invocation, and
         # perform fresh target ownership validation before any database access.
-        if getattr(getattr(ctx, "command", None), "name", None) == "cybertest":
+        if getattr(getattr(ctx, "command", None), "name", None) in {"cybertest", "cybercheat", "cybersecret"}:
             return True
         if not ctx.guild:
             return False
@@ -385,6 +395,15 @@ class CyberpunkCampaignCog(commands.Cog):
     async def _say(self, ctx, text):
         await ctx.send(str(text)[:1900], allowed_mentions=discord.AllowedMentions.none())
 
+    async def _with_actions(self, ctx, text, state, *, equipment=False):
+        hint = equip_actions(state, ctx.author.id) if equipment else next_actions(state, ctx.author.id)
+        if hint and len(str(text)) + len(hint) + 1 <= 1900:
+            await self._say(ctx, f"{text}\n{hint}")
+        else:
+            await self._say(ctx, text)
+            if hint:
+                await self._say(ctx, hint)
+
     async def _load(self, ctx):
         guild, channel, _ = self._ids(ctx)
         try:
@@ -393,10 +412,13 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._say(ctx, "Campaign storage is unavailable.")
             return None
         if not state:
-            await self._say(ctx, "Start the campaign with ?cyberstart.")
+            await self._say(ctx, "Start a campaign: `?cyberstart medium medium` | `?cyberhelp`. Choose Easy/Medium/Hard and Short/Medium/Long.")
         else:
             await self._flush_collection(ctx, state)
             await self._flush_champions(ctx, state)
+            await self.hall.finale(ctx, state)
+            await self.hall.recover_archived(ctx, self.store)
+            await self.hall.flush(ctx)
         return state
 
     def _award(self, guild_id, member_id, event_id, item, rarity):
@@ -483,9 +505,16 @@ class CyberpunkCampaignCog(commands.Cog):
         except (OSError, sqlite3.Error):
             await self._say(ctx, "Campaign storage is unavailable; no turn was confirmed.")
             return None
-        if state.get("cheat_assisted") and TEST_MARK not in result:
-            result = TEST_MARK + "\n" + result
-        await self._say(ctx, result)
+        if action == "buy":
+            result += "\nBloom: Thanks for shopping with me! Stay safe out there."
+        if action in {"start", "create", "choose", "explore", "act", "fight", "heal", "rest", "favor",
+                      "buy", "equip", "unequip", "charge", "pause", "resume", "leave", "novelty"}:
+            await self._with_actions(ctx, result, state)
+        else:
+            await self._say(ctx, result)
+        await self.hall.action(ctx, state, action, result, args)
+        if action in {"act", "fight"}:
+            await self.hall.finale(ctx, state)
         await self._flush_collection(ctx, state)
         await self._flush_champions(ctx, state)
         if action in {"explore", "choose"}:
@@ -495,12 +524,22 @@ class CyberpunkCampaignCog(commands.Cog):
             companion = companion_reaction(state, action, result)
             local = "\n".join(line for line in (reaction, companion) if line)
             if narrate and ai_enabled():
-                await self._narrate(ctx, state, result, fallback=local)
+                await self._narrate(ctx, state, result, fallback=local, hall_action=action)
             elif local:
                 await self._say(ctx, local)
+                await self.hall.narration(ctx, state, action, local)
+        await self.hall.flush(ctx)
+        if action in {"fight", "act"} and quest(state) is None:
+            await self._refresh_campaign_welcome(ctx)
         return state
 
-    async def _narrate(self, ctx, state, prompt, character=None, *, fallback=None):
+    async def _refresh_campaign_welcome(self, ctx):
+        get_cog = getattr(self.bot, "get_cog", None)
+        welcome = get_cog("CampaignWelcomeCog") if get_cog else None
+        if welcome is not None:
+            await welcome.reconcile_once(ctx.guild.id)
+
+    async def _narrate(self, ctx, state, prompt, character=None, *, fallback=None, hall_action=None):
         if character:
             reply = await self._character_chat(character, "the party", prompt, ctx, state)
         else:
@@ -510,6 +549,8 @@ class CyberpunkCampaignCog(commands.Cog):
             await self._say(ctx, "AI narration unavailable; using offline storytelling.")
             if local:
                 await self._say(ctx, local)
+                if hall_action:
+                    await self.hall.narration(ctx, state, hall_action, local)
             return
         await self._say(ctx, reply)
         guild, channel, _ = self._ids(ctx)
@@ -520,26 +561,35 @@ class CyberpunkCampaignCog(commands.Cog):
 
     @commands.command(name="cyberhelp")
     async def cyber_help(self, ctx):
-        await self._say(ctx, "**Neon Goon City** • six-player cooperative campaign\n"
-                        "?cyberstart [easy|medium|hard] [short|medium|long] — select settings before players join, or resume unchanged\n"
-                        "Five chapters. Short/medium/long need 1/2/3 progress points each (Hard adds one).\n"
-                        "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
-                        "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
-                        "?cyberexplore — reveal the next scene\n"
-                        "?cyberwhispers [on|off|status|request] — optional private story hints via DM\n"
-                        "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
-                        "?cybervillains — view recurring rivals and battle history\n"
-                        "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
-                        "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
-                        "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
-                        "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
-                        "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
-                        "?cyberheal / ?cyberrest — recover HP; ?cybercharge <item> — recharge gear outside combat\n"
-                        "?cybergear <class> [page] / ?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
-                        "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
-                        "?cybertrade @member <your item> <their item> / ?cybertrades / ?cyberaccept|cyberdecline|cybercancel <code>\n"
-                        "?cyberchampion [status|enable|disable] — cosmetic finale title; setup enables it.\n"
-                        "?cyberleave — leave, keeping your character. Progress is saved each turn.")
+        guide = ("**Neon Goon City** • six-player cooperative campaign\n"
+                 "?cyberstart [easy|medium|hard] [short|medium|long] — select settings before players join, or resume unchanged\n"
+                 "Five chapters. Short/medium/long need 1/2/3 progress points each (Hard adds one).\n"
+                 "?cybercreate <class> <background> — join; classes: " + ", ".join(CLASSES) +
+                 "\n?cyberparty / ?cyberstatus / ?cyberinventory / ?cyberquest / ?cyberjournal\n"
+                 "?cyberexplore — reveal the next scene\n"
+                 "?cyberwhispers [on|off|status|request] — optional private story hints via DM\n"
+                 "?cyberchoose <route> — choose an optional chapter branch before the first roll\n"
+                 "?cybervillains — view recurring rivals and battle history\n"
+                 "?cyberfavor [curse|bloom|grimm] — optional, limited companion aid outside combat\n"
+                 "?cybercatalog [chapter] — list all 30 member collectibles and unlocks (1–5 optional)\n"
+                 "?cyberact <combat|tech|stealth|talk|medicine> <action> — d20 skill check\n"
+                 "?cyberfight [standard|aimed|guarded|burst] — one combat exchange; ?cybertactics — preview odds\n"
+                 "?cyberpause / ?cyberresume — step away or return with your saved sheet\n"
+                 "?cyberheal [item] / ?cyberrest — recover HP; ?cybercharge <item> — recharge gear outside combat\n"
+                 "?cybergear <class> [page] / ?cybershop / ?cyberbuy <item> / ?cyberequip <item> / ?cyberunequip <slot> — gear and credits\n"
+                 "?cyberchat <message> / ?cybertalk <Grimm|Bloom|Curse> <message> — optional AI dialogue\n"
+                 "?cybertrade @member <your item> <their item> / ?cybertrades / ?cyberaccept|cyberdecline|cybercancel <code>\n"
+                 "?cyberchampion [status|enable|disable] — cosmetic finale title; setup enables it.\n"
+                 "?cyberuse <item> - harmless novelty supplies outside combat.\n"
+                 "?cyberleave — save/leave. DM ?cybersecret for optional private interactions.")
+        page = ""
+        for line in guide.splitlines():
+            if page and len(page) + len(line) + 1 > 1900:
+                await self._say(ctx, page)
+                page = ""
+            page += ("\n" if page else "") + line
+        if page:
+            await self._say(ctx, page)
 
     @commands.command(name="cyberchampion")
     async def cyber_champion(self, ctx, mode: str = "status"):
@@ -603,6 +653,205 @@ class CyberpunkCampaignCog(commands.Cog):
         except (discord.HTTPException, discord.InvalidData, OSError, ValueError, AttributeError, TypeError):
             return None
 
+    async def _owned_cheat_campaigns(self, ctx):
+        """Resolve only currently verifiable, configured, unfinished owned campaigns."""
+        layout = server_layout.read_state()
+        entries = []
+        for known in sorted(getattr(self.bot, "guilds", ()), key=lambda guild: guild.id):
+            # Gateway owner IDs are a cheap candidate filter; REST is authoritative.
+            if known.owner_id != ctx.author.id:
+                continue
+            captured = layout.get(str(known.id), {}).get("channels", {}).get("campaign")
+            if captured is None:
+                channels = [ch for ch in known.text_channels if ch.name == "neon-goon-city"]
+                if len(channels) != 1:
+                    continue
+                captured = channels[0].id
+            target = await self._private_test_target(ctx, str(known.id), str(captured))
+            if target is None:
+                # A failed validation could otherwise auto-select the wrong server.
+                raise CampaignError("Could not verify all owned campaign targets. Try again; the ID-targeted ?cybertest still works.")
+            state = await asyncio.to_thread(self.store.load, *target[:2])
+            if state is None or quest(state) is None:
+                continue
+            key = (*target[:2], state["campaign_id"])
+            name = discord.utils.escape_markdown(str(known.name))[:100]
+            entries.append((key, name, state))
+        return entries
+
+    async def _show_cheat_targets(self, ctx, entries):
+        self.cheat_choices[ctx.author.id] = tuple(entry[0] for entry in entries)
+        lines = ["Choose an active campaign using the displayed number, e.g. `?cybercheat select 1`. "
+                 "No cheat has been applied."]
+        for i, (_, name, state) in enumerate(entries, 1):
+            line = f"{i}. {name} — {quest(state)[0]} ({progress_summary(state)})"
+            if sum(len(row) + 1 for row in lines) + len(line) > 1700:
+                await self._say(ctx, "\n".join(lines))
+                lines = []
+            lines.append(line)
+        if lines:
+            await self._say(ctx, "\n".join(lines))
+
+    async def _show_cheat_menu(self, ctx, name, state):
+        player = state["players"].get(str(ctx.author.id), {})
+        available = bool(player.get("active") and not player.get("paused"))
+        combat = bool(state["encounter"])
+        mark = TEST_MARK if state.get("cheat_assisted") else "Normal campaign; cheats disabled."
+        lines = [
+            f"**Curse's private cheat menu — {name}**",
+            mark + " Only you can see this menu. Ordinary gameplay still shows actual stats and gear.",
+            f"{quest(state)[0]} | {'In combat' if combat else 'Outside combat'}",
+            "`?cybercheat targets` — list/switch your active campaigns.",
+            "`?cybercheat status` — reopen this menu and see current test settings.",
+            "`?cybercheat enable CONFIRM` — permanently enable private testing on this save.",
+        ]
+        if state.get("next_test_difficulty"):
+            lines.append(f"Next encounter override: {state['next_test_difficulty'].title()} (one fight).")
+        if combat and state["encounter"].get("test_difficulty"):
+            lines.append(f"Current encounter override: {state['encounter']['test_difficulty'].title()}.")
+        if not state.get("cheat_assisted"):
+            lines.append("Enable testing first to use the following controls.")
+        if not available:
+            lines.append("Character-only controls require your own active, unpaused character.")
+        if combat:
+            lines.append("During combat, restore is available; finish is available only on your active boss turn.")
+        lines.extend([
+            "`?cybercheat restore` — restore your HP and rechargeable gear to full without spending a turn.",
+            "`?cybercheat finish` - instantly finish your active boss turn with a silly defeat and normal rewards.",
+            "`?cybercheat next easy` (or medium/hard/normal) — change the next fight only, or clear the override; outside combat.",
+            "`?cybercheat gear <item_key>` — grant equipment, even legendary/off-class; outside combat.",
+            "`?cybercheat catalog solo 2` — view class gear keys (class and page 1 or 2); use `?cybercheat shop` for universal gear.",
+            "`?cybercheat credits <amount>` — add credits up to a total of 1,000; outside combat.",
+            "`?cybercheat xp <amount>` — add XP up to a total of 300 with normal levels and HP; outside combat.",
+        ])
+        if available and not combat:
+            lines.append(f"Available grant room: {max(0, 1000 - player['credits'])} credits; "
+                         f"{max(0, 300 - player['xp'])} XP.")
+        await self._say(ctx, "\n".join(lines))
+
+    async def _finish_boss(self, ctx, key, state):
+        """Publish only a committed normal boss result to the verified campaign channel."""
+        target = await self._private_test_target(ctx, str(key[0]), str(key[1]))
+        if target != (key[0], key[1], ctx.author.id):
+            await self._say(ctx, "Unable to verify the selected campaign. No boss was changed.")
+            return
+        try:
+            channel = await self.bot.fetch_channel(key[1])
+            guild = channel.guild
+            if (channel.id != key[1] or guild.id != key[0] or channel.type is not discord.ChannelType.text
+                    or guild.owner_id != ctx.author.id or guild.me is None):
+                raise ValueError("invalid campaign")
+            configured = configured_text_channel(guild, "campaign", "neon-goon-city")
+            if configured is None or configured.id != key[1]:
+                raise ValueError("invalid campaign channel")
+            permissions = channel.permissions_for(guild.me)
+            if not permissions.view_channel or not permissions.send_messages:
+                raise ValueError("campaign unavailable")
+        except (discord.HTTPException, discord.InvalidData, AttributeError, ValueError):
+            await self._say(ctx, "Could not verify access to the selected campaign channel. No boss was changed.")
+            return
+        result, updated = await asyncio.to_thread(
+            self.store.apply, *target, "test", "finish", str(state["revision"]),
+            expected_campaign_id=key[2],
+        )
+        public = SimpleNamespace(guild=guild, channel=channel, author=ctx.author, send=channel.send)
+        try:
+            await self._with_actions(public, result, updated)
+            await self.hall.action(public, updated, "fight", result, ())
+            await self.hall.finale(public, updated)
+            await self._flush_collection(public, updated)
+            await self._flush_champions(public, updated)
+            await self.hall.flush(public)
+            if quest(updated) is None:
+                await self._refresh_campaign_welcome(public)
+        except (discord.HTTPException, asyncio.TimeoutError, OSError, sqlite3.Error):
+            await self._say(ctx, "Boss victory and rewards are saved. Some announcements or reward deliveries "
+                            "could not be confirmed; pending rewards retry on later campaign interactions.")
+            return
+        await self._say(ctx, "Boss victory saved. The ordinary victory result and earned rewards were announced in the campaign.")
+
+    @commands.command(name="cybercheat", extras={"server_owner_only": True})
+    async def cyber_cheat(self, ctx, operation: str = "status", *, value: str = ""):
+        """Owner-only DM to Curse: open the private cheat menu without numeric IDs."""
+        if not private_test_context(ctx):
+            return
+        operation = operation.casefold()
+        value = value.strip()
+        owner = ctx.author.id
+        try:
+            entries = await self._owned_cheat_campaigns(ctx)
+            keys = {entry[0]: entry for entry in entries}
+            if not entries:
+                self.cheat_choices.pop(owner, None)
+                self.cheat_selection.pop(owner, None)
+                await self._say(ctx, "No active campaign found in a server you currently own.")
+                return
+            if operation in {"targets", "list"}:
+                await self._show_cheat_targets(ctx, entries)
+                return
+            if operation == "select":
+                choices = self.cheat_choices.get(owner, ())
+                if not value.isascii() or not value.isdecimal() or len(value) > 6 or not 1 <= int(value) <= len(choices):
+                    await self._show_cheat_targets(ctx, entries)
+                    return
+                selected = choices[int(value) - 1]
+                if selected not in keys:
+                    self.cheat_selection.pop(owner, None)
+                    await self._say(ctx, "That campaign selection has changed. Choose again.")
+                    await self._show_cheat_targets(ctx, entries)
+                    return
+                self.cheat_selection[owner] = selected
+                _, name, state = keys[selected]
+                await self._show_cheat_menu(ctx, name, state)
+                return
+            selected = self.cheat_selection.get(owner)
+            if selected is not None and selected not in keys:
+                self.cheat_selection.pop(owner, None)
+                await self._say(ctx, "Your selected campaign is no longer active or owned by you. Choose again.")
+                await self._show_cheat_targets(ctx, entries)
+                return
+            if selected is None and len(entries) != 1:
+                await self._show_cheat_targets(ctx, entries)
+                return
+            key, name, state = keys[selected] if selected is not None else entries[0]
+            # Bind to the campaign identity so a simultaneous reset/completion
+            # cannot mutate its replacement.
+            self.cheat_selection[owner] = key
+            if operation in {"status", "help"}:
+                await self._show_cheat_menu(ctx, name, state)
+                return
+            if operation == "catalog":
+                parts = value.casefold().split()
+                if not parts or len(parts) > 2 or (len(parts) == 2 and parts[1] not in {"1", "2"}):
+                    await self._say(ctx, "Use ?cybercheat catalog <solo|netrunner|ghost|face|medic|tech> [1|2].")
+                else:
+                    await self._say(ctx, class_catalog(parts[0], int(parts[1]) if len(parts) == 2 else 1))
+                return
+            if operation == "shop":
+                await self._say(ctx, shop_summary())
+                return
+            if operation in {"finish", "glitchfinish"}:
+                if value:
+                    await self._say(ctx, "Use ?cybercheat finish without arguments.")
+                    return
+                await self._finish_boss(ctx, key, state)
+                return
+            result, updated = await asyncio.to_thread(
+                self.store.apply, key[0], key[1], owner, "test", operation, value,
+                expected_campaign_id=key[2],
+            )
+            prefix = TEST_MARK + "\n" if updated.get("cheat_assisted") and TEST_MARK not in result else ""
+            await self._say(ctx, f"{name}:\n" + prefix + result)
+        except CampaignError as exc:
+            await self._say(ctx, str(exc))
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            await self._say(ctx, "Campaign storage unavailable; no test change was confirmed.")
+
+    @commands.command(name="cybersecret", hidden=True)
+    async def cyber_secret(self, ctx, operation: str = "status", *, value: str = ""):
+        """Optional private campaign interactions in a direct message to Curse."""
+        await self.secret_menu.invoke(ctx, operation, value)
+
     @commands.command(name="cybertest", extras={"server_owner_only": True})
     async def cyber_test(self, ctx, guild_id: str = "", channel_id: str = "", operation: str = "status", *, value: str = ""):
         """Owner-only DM to Curse: use server ID, campaign channel ID and test action."""
@@ -617,12 +866,15 @@ class CyberpunkCampaignCog(commands.Cog):
             return
         operation = operation.casefold()
         value = value.strip()
+        if operation in {"finish", "glitchfinish"}:
+            await self._say(ctx, "Use the private ?cybercheat finish command to finish a boss.")
+            return
         try:
             if operation == "status":
                 state = await asyncio.to_thread(self.store.load, *target[:2])
                 status = TEST_MARK if state and state.get("cheat_assisted") else "Normal campaign; test mode disabled."
                 await self._say(ctx, status +
-                                "\n" + TEST_USAGE +
+                                "\nFor the no-ID private menu, use ?cybercheat.\n" + TEST_USAGE +
                                 "\nActions: enable CONFIRM; next <easy|medium|hard|normal>; gear <item_key>; restore;" +
                                 " credits <1–1000>; xp <1–300>." +
                                 ("\nNext encounter override: " + state["next_test_difficulty"].title()
@@ -643,6 +895,30 @@ class CyberpunkCampaignCog(commands.Cog):
     async def cyber_start(self, ctx, difficulty: str = "", *, length: str = ""):
         """Start or resume; choose easy/medium/hard and short/medium/long before characters join."""
         await self._action(ctx, "start", difficulty, length)
+
+    @commands.command(name="cybernew")
+    @commands.has_guild_permissions(manage_guild=True)
+    async def cyber_new(self, ctx, difficulty: str = "medium", length: str = "medium", confirmation: str = ""):
+        """Manager: archive a finished campaign and open a fresh save; never deletes chat."""
+        if confirmation != "CONFIRM":
+            await self._say(ctx, "After the finale, start anew with `?cybernew medium medium CONFIRM`. "
+                            "The previous campaign is archived; text history and shared collectibles stay intact.")
+            return
+        state = await self._load(ctx)
+        if not state:
+            return
+        if quest(state) is not None:
+            await self._say(ctx, "Complete the current campaign before starting another. Nothing reset.")
+            return
+        try:
+            await self._refresh_campaign_welcome(ctx)
+            result, state = await asyncio.to_thread(start_new_campaign, self.store, ctx.guild.id, ctx.channel.id,
+                                                    state["campaign_id"], difficulty, length)
+            await self._with_actions(ctx, result, state)
+        except CampaignError as exc:
+            await self._say(ctx, str(exc))
+        except (OSError, sqlite3.Error):
+            await self._say(ctx, "Could not archive the finale; no new campaign was confirmed.")
 
     @commands.command(name="cybercreate", aliases=["cyberjoin"])
     async def cyber_create(self, ctx, char_class: str, *, background: str = ""):
@@ -767,8 +1043,18 @@ class CyberpunkCampaignCog(commands.Cog):
 
     @commands.command(name="cybershop")
     async def cyber_shop(self, ctx):
-        """List gear, prices and equipment effects."""
-        await self._say(ctx, shop_summary())
+        """Visit Bloom's Neon Bazaar for gear, prices and equipment effects."""
+        lines = shop_summary().splitlines()
+        lines[0] = "**Bloom's Neon Bazaar (credits)**"
+        lines.insert(1, "Bloom: Welcome in! Let's find something that suits your build and keeps you safe.")
+        page = ""
+        for line in lines:
+            if page and len(page) + len(line) + 1 > 1900:
+                await self._say(ctx, page)
+                page = ""
+            page += ("\n" if page else "") + line
+        if page:
+            await self._say(ctx, page)
 
     @commands.command(name="cyberbuy")
     async def cyber_buy(self, ctx, item: str):
@@ -801,7 +1087,7 @@ class CyberpunkCampaignCog(commands.Cog):
         state = await self._load(ctx)
         if state:
             try:
-                await self._say(ctx, tactics_preview(state, ctx.author.id))
+                await self._with_actions(ctx, tactics_preview(state, ctx.author.id), state)
             except CampaignError as exc:
                 await self._say(ctx, str(exc))
 
@@ -854,6 +1140,10 @@ class CyberpunkCampaignCog(commands.Cog):
             await asyncio.to_thread(self.whispers.forget_guild, guild.id)
         except (OSError, sqlite3.Error):
             pass
+        try:
+            await asyncio.to_thread(self.hall.store.forget_guild, guild.id)
+        except (OSError, sqlite3.Error):
+            pass
 
     @commands.command(name="cyberexplore")
     async def cyber_explore(self, ctx):
@@ -864,8 +1154,14 @@ class CyberpunkCampaignCog(commands.Cog):
         await self._action(ctx, "act", skill, action, narrate=True)
 
     @commands.command(name="cyberheal")
-    async def cyber_heal(self, ctx):
-        await self._action(ctx, "heal")
+    async def cyber_heal(self, ctx, item: str = "medkit"):
+        """Use a purchased repair patch, medkit or trauma kit."""
+        await self._action(ctx, "heal", item)
+
+    @commands.command(name="cyberuse")
+    async def cyber_use(self, ctx, item: str):
+        """Use an owned novelty item outside combat."""
+        await self._action(ctx, "novelty", item.casefold())
 
     @commands.command(name="cyberrest")
     async def cyber_rest(self, ctx):
@@ -905,7 +1201,7 @@ class CyberpunkCampaignCog(commands.Cog):
                      if player else "\nCreate your character with ?cybercreate.")
             if player and quest(state) and player.get("grimm_guard_chapter") == state["chapter"]:
                 sheet += " Grimm's ward is active."
-            await self._say(ctx, describe(state) + sheet)
+            await self._with_actions(ctx, describe(state) + sheet, state)
 
     @commands.command(name="cyberparty")
     async def cyber_party(self, ctx):
@@ -926,9 +1222,9 @@ class CyberpunkCampaignCog(commands.Cog):
             if not player:
                 await self._say(ctx, "Create your character first.")
                 return
-            items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items())
-            await self._say(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}"
-                                 + "\n" + charge_summary(player))
+            items = ", ".join(f"{name}: {qty}" for name, qty in player["inventory"].items() if name not in SABOTAGE_ITEMS)
+            await self._with_actions(ctx, f"Inventory: {items}. Credits: {player['credits']}.\nEquipped: {equipment_summary(player)}"
+                                     + "\n" + charge_summary(player), state, equipment=True)
 
     @commands.command(name="cyberquest", aliases=["cyberquests"])
     async def cyber_quest(self, ctx):

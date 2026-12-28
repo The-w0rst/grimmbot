@@ -68,3 +68,40 @@ announcements are confined to Bot Playground and never fall back to New Here.
 Discord role/channel changes made by an administrator outside setup can alter
 the gate. Every join and selection rechecks configured access and stops if the
 gate is unsafe; existing unauthorized role grants are not silently removed.
+
+
+## Role palette and optional Grimm Staff
+
+New Staff, Royalty and manual Server booster roles default to gold `#F1C40F`.
+Existing custom colours are preserved, and Discord's managed Server Booster is
+never recoloured. Setup previews any safe colour repair on an uncoloured role.
+Verified bot-managed roles use Bloom orange `#E67E22`, Curse white `#FFFFFF`,
+Goon teal `#0ABAB5` and Grimm near-black `#151515`. If Discord's role hierarchy
+or API prevents Goon from editing a bot-managed role (notably its own role),
+the owner can use Server Settings > Roles; setup never creates substitute bot
+roles. Existing custom bot role colours are also preserved.
+
+Normally setup never grants Staff to anyone. The server owner alone may run
+`~setupserver grimmstaff preview` in Bot Logs, review the confirmed Staff and
+Grimm IDs and capabilities, then use the supplied
+`~setupserver grimmstaff apply TOKEN` confirmation. A preview expires after
+five minutes. Staff receives Staff-only channel access and its configured
+moderation permissions; extra privileged Staff configurations, changed role
+permissions or hierarchy, unresolved bot identity and unmanageable roles block
+the grant. It never grants Staff to any other bot or member. Discord displays
+the highest coloured assigned role, so Staff may take precedence over Grimm's
+bot colour. Repeating the command after success is a no-op.
+
+After successful setup with the campaign channel enabled, Curse creates a pinned
+campaign welcome within about a minute; the cleanup flow preserves it.
+
+
+Side Quests also creates **Neon Hall of Heroes** (`#neon-hall-of-heroes`)
+directly above `#neon-goon-city`. It mirrors public campaign history only.
+Goons, Goonets, grandfathered Members and Staff can read but cannot post or
+create threads; verified squad bots can post, and Discord administrators
+and the owner retain their intrinsic access. Newcomer and @everyone cannot
+view it. Custom campaign reader restrictions or an existing unverified Hall
+channel block setup rather than widening access. Re-run the usual preview
+and apply after installing the update; the channel is reused without duplicate
+creation, and cleanup preserves its story history.

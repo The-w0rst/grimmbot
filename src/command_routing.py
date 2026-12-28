@@ -21,7 +21,7 @@ PERSONA_COGS = {
               'collection_cog', 'character_bond_cog', 'local_events_cog'),
     'bloom': ('bloom_cog', 'judge_cog', 'announcement_cog', 'music_cog', 'dj_cog', 'polls_cog', 'reminder_cog', 'starboard_cog',
               'api_integration_cog', 'sentiment_cog', 'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog', 'character_bond_cog'),
-    'curse': ('curse_cog', 'judge_cog', 'cyberpunk_campaign_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog',
+    'curse': ('curse_cog', 'judge_cog', 'cyberpunk_campaign_cog', 'campaign_welcome_cog', 'custom_commands_cog', 'tag_cog', 'goon_cog',
               'gpt_cog', 'welcome_cog', 'nickname_cleanup_cog', 'collection_cog', 'character_bond_cog'),
 }
 
@@ -122,10 +122,10 @@ def public_chatter_allowed(message, *, allow_custom=False):
     from src.member_channels import pending_arrival
     if pending_arrival(guild, message.author):
         return False
-    if getattr(channel, 'name', '').casefold() in {'bot-logs', 'neon-goon-city'}:
+    if getattr(channel, 'name', '').casefold() in {'bot-logs', 'neon-goon-city', 'neon-hall-of-heroes'}:
         return False
     if any(matches_channel(channel, key, name) for key, name in (
-            ("campaign", "neon-goon-city"), ("welcome", "new-here"), ("starboard", "starboard"))):
+            ("campaign", "neon-goon-city"), ("campaign-log", "neon-hall-of-heroes"), ("welcome", "new-here"), ("starboard", "starboard"))):
         return False
     logs = private_logs(guild)
     if logs is not None and channel.id == logs.id:
@@ -167,7 +167,8 @@ def matches_channel(channel, key, name):
 async def handle_work_safe_chatter(message, persona):
     """Keep member chat clean; reserve welcome and life-updates for their purpose."""
     channel = message.channel
-    if matches_channel(channel, "welcome", "new-here") or matches_channel(channel, "starboard", "starboard"):
+    if (matches_channel(channel, "welcome", "new-here") or matches_channel(channel, "starboard", "starboard")
+            or matches_channel(channel, "campaign-log", "neon-hall-of-heroes")):
         return True
     if not matches_channel(channel, "non-gooning", "non-gooning"):
         return False

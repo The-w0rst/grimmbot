@@ -81,6 +81,12 @@
     ],
     "Side Quests": [
       {
+        "key": "campaign-log",
+        "name": "neon-hall-of-heroes",
+        "type": "text",
+        "access": "campaign-log"
+      },
+      {
         "key": "campaign",
         "name": "neon-goon-city",
         "type": "text",

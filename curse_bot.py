@@ -562,7 +562,7 @@ async def on_message(message):
     if ctx.valid:
         # Skip even malformed public test commands before discord.py parses
         # arguments or generates error-handler responses.
-        if getattr(ctx.command, "name", None) == "cybertest" and (
+        if getattr(ctx.command, "name", None) in {"cybertest", "cybercheat", "cybersecret"} and (
                 message.guild is not None or message.channel.type is not discord.ChannelType.private):
             return
         if owner_for(ctx.prefix, ctx.invoked_with) == "curse":

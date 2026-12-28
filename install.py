@@ -265,13 +265,17 @@ def onboarding_guidance(required, preset, values=None):
     print("  It can remove @everyone Create Expressions, Mention Everyone and Create Events permissions, when safe.")
     print("  Other @everyone permission bits and the relative order of unrelated roles are preserved.")
     print("  Role/permission changes are backed up before apply; unsafe elevated or unmanageable roles block setup.")
+    print("  Setup adds read-only Neon Hall of Heroes above the campaign, subject to identical reader access.")
+    print("  Curse maintains a pinned campaign welcome after confirmed setup, finales and resets if it can pin.")
+    print("  Role color defaults preserve existing custom colors; optional Grimm Staff access requires separate owner approval.")
     print("  Review all proposed channel/role access changes and blockers before confirming.")
     print("  Apply only the reviewed five-minute token: ~setupserver apply <code>.")
     print("  Use private Bot Logs (server administrator); initial setup can bootstrap it.")
     print("  Optional cleanup is separate, server-owner only: ~cleanupserver preview (chat only)")
     print("  or ~cleanupserver preview campaign (also archives/resets campaign test state).")
+    print("  ~cleanupserver preview campaign-only clears only the completed campaign channel and exact save.")
     print("  Messages are deleted permanently; nothing happens until ~cleanupserver apply <code>.")
-    print("  Cleanup protects current pickers/signups and Bot Logs; never runs automatically.")
+    print("  Cleanup protects current pickers/signups, Bot Logs and Hall of Heroes; never runs automatically.")
 
 
 def update_guidance():
