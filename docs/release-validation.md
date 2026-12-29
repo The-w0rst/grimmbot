@@ -73,7 +73,9 @@ in a permitted test server.
    New Here is protected, Hall/Playground/Bot Logs and regular chat are eligible,
    then apply the exact owner-confirmed code. Check elapsed seconds, deleted
    counts, remaining history and the sole fresh report in Bot Logs (unrelated
-   new or protected posts remain). Repeat preview/apply if history is capped.
+   new or protected posts remain). Test over 250 Bot Logs messages to verify
+   one confirmed hard reset completes every internal batch. Incomplete previews
+   must issue no code.
 
 See [local recovery](recovery.md), [shutdown](shutdown.md),
 [intent diagnostics](intent-diagnostics.md), [music setup](music_setup.md)

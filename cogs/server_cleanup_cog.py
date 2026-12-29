@@ -30,6 +30,8 @@ TOTAL = 1500
 OLD_TOTAL = 200
 SCAN = 501
 TOTAL_SCAN = 5000
+# Hard reset must either preview a complete snapshot or issue no code.
+HARD_RESET_SCAN_MAX = 100_000
 BATCH = 100
 BULK_AGE = timedelta(days=14, minutes=-5)
 SAFE_TYPES = {discord.MessageType.default, discord.MessageType.reply}
@@ -384,7 +386,7 @@ class ServerCleanupCog(commands.Cog):
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def preview(self, ctx, mode: str = "text"):
-        """Dry-run one exact batch: text, campaign, campaign-only, or hard-reset."""
+        """Dry-run a bounded cleanup or a complete hard-reset snapshot."""
         if not self._owner(ctx):
             return
         mode = mode.casefold()
@@ -445,25 +447,26 @@ class ServerCleanupCog(commands.Cog):
                     else:
                         lines.append(f"{label}: excluded (protected, nonstandard text channel, or missing permissions).")
                     continue
-                if total >= TOTAL or inspected >= TOTAL_SCAN:
+                if not hard_reset and (total >= TOTAL or inspected >= TOTAL_SCAN):
                     incomplete_scan = True
                     lines.append(f"{label}: not scanned (server cap reached; preview again later).")
                     continue
                 selected, old_count, seen, truncated = [], 0, 0, False
                 try:
-                    async for message in channel.history(limit=SCAN, before=discord.Object(id=cutoff)):
+                    async for message in channel.history(limit=None if hard_reset else SCAN, before=discord.Object(id=cutoff)):
                         seen += 1
-                        if seen >= SCAN or inspected >= TOTAL_SCAN:
+                        if (hard_reset and inspected >= HARD_RESET_SCAN_MAX) or (
+                                not hard_reset and (seen >= SCAN or inspected >= TOTAL_SCAN)):
                             truncated = True
                             break
                         inspected += 1
                         if not message_allowed(message, channel.id, cutoff, signup):
                             continue
-                        if len(selected) >= PER_CHANNEL or total + len(selected) >= TOTAL:
+                        if not hard_reset and (len(selected) >= PER_CHANNEL or total + len(selected) >= TOTAL):
                             truncated = True
                             break
                         old = message.id <= age_boundary
-                        if old and (old_count >= OLD_PER_CHANNEL or old_total + old_count >= OLD_TOTAL):
+                        if not hard_reset and old and (old_count >= OLD_PER_CHANNEL or old_total + old_count >= OLD_TOTAL):
                             truncated = True
                             continue
                         selected.append(Selected(message.id, message.edited_at, old))
@@ -493,12 +496,22 @@ class ServerCleanupCog(commands.Cog):
                              "Old campaign saves are archived privately. Shared collectibles are NOT reset.")
                 if hard_reset:
                     lines.append("The previous Hall's queued public text and archived rankings will not be reposted after this reset.")
+                if incomplete_scan and not hard_reset:
+                    lines.append("This is a partial batch only. Campaign reset will wait until a later complete cleanup.")
+            if hard_reset:
+                lines.append("One complete preview covers all eligible messages before the cutoff; "
+                             f"recent deletions use batches of up to {BATCH}, older posts individually. "
+                             f"Safety ceiling: {HARD_RESET_SCAN_MAX:,} inspected entries; no partial reset. "
+                             "New posts never selected.")
                 if incomplete_scan:
-                    lines.append("This is a partial batch only. Campaign reset will wait until a later complete, "
-                                 "uncapped text cleanup preview; repeat hard-reset if history remains.")
-            lines.append(f"Limits: {PER_CHANNEL}/channel, {TOTAL}/server; older posts: {OLD_PER_CHANNEL}/channel, "
-                         f"{OLD_TOTAL}/server; history inspected: {SCAN - 1}/channel, {TOTAL_SCAN}/server. New posts never selected.")
-            if total or (not hard_reset and campaign) or (hard_reset and not incomplete_scan):
+                    lines.append("Hard reset blocked: could not scan the complete history within safety limits or permissions. "
+                                 "Nothing deleted and no confirmation code issued. Resolve the blocker and preview again.")
+                    await self._send(ctx, "\n".join(lines))
+                    return
+            else:
+                lines.append(f"Limits: {PER_CHANNEL}/channel, {TOTAL}/server; older posts: {OLD_PER_CHANNEL}/channel, "
+                             f"{OLD_TOTAL}/server; history inspected: {SCAN - 1}/channel, {TOTAL_SCAN}/server. New posts never selected.")
+            if total or campaign or hard_reset:
                 code = secrets.token_hex(8)
                 selection = Preview(guild.id, ctx.author.id, ctx.channel.id, code,
                                     self.clock() + TTL, cutoff, tuple(plans), campaign, incomplete_scan,
@@ -538,7 +551,11 @@ class ServerCleanupCog(commands.Cog):
             if preview.campaign is not None:
                 try:
                     if preview.hard_reset:
-                        await self._preview_protections(guild, preview)
+                        reserved, _ = await self._preview_protections(guild, preview)
+                        if any((channel := guild.get_channel(target)) is None or
+                               not channel_allowed(guild, channel, reserved)
+                               for target in preview.target_channels):
+                            raise ValueError("Hard-reset channel lost permissions.")
                     if preview.campaign_channel_id is not None:
                         target = campaign_channel(guild)
                         reserved, _ = await self._preview_protections(guild, preview)
@@ -725,7 +742,7 @@ class ServerCleanupCog(commands.Cog):
                 operation_note += "Protected posts and unrelated messages after preview in all channels remain. "
                 operation_note += ("Hard reset finished for this approved selection. "
                                    if campaign_count is not None else
-                                   "Hard reset not complete: preview hard-reset again before resetting the campaign. ")
+                                   "Hard reset not complete: fix the reported blocker and preview again. ")
             success = audit_action("server_cleanup_deleted", guild.id, actor_id=ctx.author.id, count=deleted)
             success = audit_action("server_cleanup_skipped", guild.id, actor_id=ctx.author.id, count=skipped) and success
             success = audit_action("server_cleanup_failed", guild.id, actor_id=ctx.author.id, count=failed) and success
@@ -739,7 +756,8 @@ class ServerCleanupCog(commands.Cog):
                                   + campaign_note + operation_note
                                   + ("Stopped because protected data became unavailable. " if stopped else "")
                                   + ("Local audit could not be written. " if not success else "")
-                                  + "Confirmation consumed; preview again to select any remaining messages.")
+                                  + ("Confirmation consumed." if preview.hard_reset and campaign_count is not None else
+                                     "Confirmation consumed; preview again to select any remaining messages."))
 
 
 async def setup(bot):

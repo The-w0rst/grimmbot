@@ -503,29 +503,68 @@ async def test_hard_reset_clears_test_text_and_exact_own_posts_preserving_welcom
 
 
 @pytest.mark.asyncio
-async def test_hard_reset_partial_batches_and_permission_blocker(fixture, monkeypatch):
+async def test_hard_reset_one_confirmation_across_normal_caps(fixture, monkeypatch):
     f = fixture
     hall, playground, city, _ = hard_reset_fixture(f, monkeypatch)
     store = CampaignStore(f.cog.campaign_db)
     store.apply(1, city.id, 55, "create", "solo", "test")
-    monkeypatch.setattr(mod, "PER_CHANNEL", 2)
+    # Reproduce the live regression (>250 logs), plus older posts and
+    # history spanning multiple pages. The ordinary cleanup limits stay intact.
+    monkeypatch.setattr(mod, "TOTAL", 300)
+    monkeypatch.setattr(mod, "TOTAL_SCAN", 310)
+    monkeypatch.setattr(mod, "OLD_TOTAL", 50)
+    logs = [f.logs.add(i) for i in range(265)]
+    recent = [playground.add(i) for i in range(525)]
+    older = [hall.add(i, age=20) for i in range(55)]
+    protected = [playground.add(700, pinned=True), f.welcome.add(1)]
+    selection = await preview(f, "hard-reset")
+    assert selection and not selection.incomplete_scan
+    assert sum(len(plan.messages) for plan in selection.channels) == 845
+    assert f.welcome.history_calls == 0
+    newer = f.logs.add(1000, age=0)
+    await apply(f, selection.code)
+    assert all(msg.id not in msg.channel.messages for msg in logs + recent + older)
+    assert all(msg.id in msg.channel.messages for msg in protected + [newer])
+    assert len(f.logs.bulk) == 3 and len(playground.bulk) == 6
+    assert len(hall.deleted) == 55 and not hall.bulk
+    assert store.load(1, city.id) is None
+    assert "845 deleted, 0 skipped, 0 failed" in f.ctx.send.call_args.args[0]
+    assert "Hard reset finished" in f.ctx.send.call_args.args[0]
+    assert "preview again to select" not in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocker", ["permission", "history", "safety_ceiling"])
+async def test_hard_reset_incomplete_preview_issues_no_code(fixture, monkeypatch, blocker):
+    f = fixture
+    hall, playground, city, _ = hard_reset_fixture(f, monkeypatch)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, city.id, 55, "create", "solo", "test")
     for i in range(5):
         playground.add(i)
-    f.blocked.allowed = False
+    if blocker == "permission":
+        f.blocked.allowed = False
+    elif blocker == "history":
+        hall.history_fail = True
+    else:
+        monkeypatch.setattr(mod, "HARD_RESET_SCAN_MAX", 2)
+    assert await preview(f, "hard-reset") is None
+    assert "no confirmation code issued" in f.ctx.send.call_args.args[0]
+    assert len(playground.messages) == 5 and store.load(1, city.id)
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_permission_loss_after_preview_aborts_before_deletion(fixture, monkeypatch):
+    f = fixture
+    hall, playground, city, _ = hard_reset_fixture(f, monkeypatch)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, city.id, 55, "create", "solo", "test")
+    log = f.logs.add(1)
     selection = await preview(f, "hard-reset")
-    assert selection.incomplete_scan
+    playground.allowed = False
     await apply(f, selection.code)
-    assert len(playground.messages) == 3 and store.load(1, city.id)
-    assert "Hard reset not complete" in f.ctx.send.call_args.args[0]
-    f.blocked.allowed = True
-    selection = await preview(f, "hard-reset")
-    assert selection.incomplete_scan
-    await apply(f, selection.code)
-    assert len(playground.messages) == 1 and store.load(1, city.id)
-    selection = await preview(f, "hard-reset")
-    assert not selection.incomplete_scan
-    await apply(f, selection.code)
-    assert not playground.messages and store.load(1, city.id) is None
+    assert log.id in f.logs.messages and store.load(1, city.id)
+    assert "Nothing deleted" in f.ctx.send.call_args.args[0]
 
 
 @pytest.mark.asyncio

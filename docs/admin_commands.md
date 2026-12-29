@@ -106,9 +106,12 @@ are eligible. New posts after the preview, edits, newly pinned messages, and
 permission changes are skipped; Discord has no atomic check-and-delete API, so
 avoid editing or pinning during the confirmed cleanup itself.
 
-Each pass selects up to 250 messages per channel and 1,500 across the server,
+Each ordinary cleanup pass selects up to 250 messages per channel and 1,500 across the server,
 including at most 50 older messages per channel and 200 older messages overall.
-The scan checks up to 500 history entries per channel and 5,000 across the server.
+The ordinary scan checks up to 500 history entries per channel and 5,000 across the server.
+Hard reset scans all eligible history before its fixed cutoff (up to a safety
+ceiling of 100,000 inspected entries), previews exact counts, and processes
+the entire approved selection in batches under one confirmation.
 Older posts are explicitly counted, individually re-fetched and deleted. Recent
 messages are checked using fresh history pages of up to 100, with individual
 lookups when approved IDs are missing from a page. Only approved, still-eligible
@@ -120,10 +123,9 @@ Logs itself, so the progress bar does not produce a second flood of messages.
 Logging requires the same verified private Bot Logs audience as admin
 commands; if access becomes unsafe, no administrative output is sent there.
 The local numeric cleanup audit remains independent of Discord delivery.
-Repeat with a new preview if history remains. Bot Playground has the same
-bounded limits as other channels; a busy channel may take several confirmed
-passes. If missing permissions, a history-read error, or a cap prevents a full
-hard-reset scan, the preview calls it a partial batch. An incomplete, failed
+Repeat ordinary cleanup with a new preview if history remains. If missing
+permissions, a history-read error, or the safety ceiling prevents a full
+hard-reset scan, no confirmation code is issued and nothing is deleted. An incomplete, failed
 or stale cleanup leaves campaign saves untouched; a new preview is required
 before further action. Pause campaign play and posting until the final hard
 reset report; messages after the preview are preserved, and Discord cannot

@@ -508,7 +508,7 @@ docs/admin_commands.md.
 
 - `~cleanupserver` - Owner only: irreversible text-message cleanup, exact preview required.; requires: administrator, server administrator
 - `~cleanupserver apply <code>` - Delete only exact confirmed IDs; recheck protections and permissions first.; requires: administrator, server administrator
-- `~cleanupserver preview [mode=text]` - Dry-run one exact batch: text, campaign, campaign-only, or hard-reset.; requires: administrator, server administrator
+- `~cleanupserver preview [mode=text]` - Dry-run a bounded cleanup or a complete hard-reset snapshot.; requires: administrator, server administrator
 
 #### Server Setup
 

@@ -439,8 +439,10 @@ and reaction-role signup posts, pinned posts and other protected messages are
 excluded; Bot Logs and Hall of Heroes are excluded except in hard-reset mode.
 Roles, members, channels, artwork, shared collectibles, general XP and private
 moderation records remain. Hard reset leaves a fresh report in Bot Logs with
-elapsed time and messages per second. Repeat confirmed passes if older history
-remains. Fresh history pages recheck the approved IDs, and a single
+elapsed time and messages per second. Hard reset previews all eligible history
+up to a fixed cutoff and processes it internally in safe batches under one confirmation.
+An incomplete hard-reset preview issues no code. Ordinary cleanup keeps bounded passes.
+Fresh history pages recheck the approved IDs, and a single
 live progress message shows counts before a separate final report. Failed,
 incomplete or stale cleanup cannot reset campaign saves. This is never
 automatic. See [cleanup safeguards](docs/admin_commands.md).
