@@ -1,5 +1,10 @@
 """Private local audio identity, queue races and contextual DJ controls."""
 import os
+import math
+import shutil
+import struct
+import time
+import wave
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
@@ -35,6 +40,104 @@ def test_replaced_or_modified_queued_file_fails_closed(library):
     path.write_bytes(b"modified")
     with pytest.raises(ValueError, match="changed"):
         prefs.open_track(latest)
+
+
+def _overwrite_with_same_mtime(path):
+    original = path.stat()
+    content = path.read_bytes()
+    time.sleep(0.05)
+    path.write_bytes(bytes(value ^ 0xFF for value in content))
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert path.stat().st_size == original.st_size
+    assert path.stat().st_mtime_ns == original.st_mtime_ns
+
+
+def test_same_size_restored_mtime_changes_invalidate_queue_and_held_stream(library):
+    _, path = library
+    # A real cross-platform filesystem regression, not only a mocked ticket.
+    ticket = prefs.track_ticket(path)
+    _overwrite_with_same_mtime(path)
+    with pytest.raises(ValueError, match="changed"):
+        prefs.open_track(ticket)
+    fresh = prefs.track_ticket(path)
+    held = local_audio._HeldFile(prefs.open_track(fresh), fresh.identity)
+    try:
+        assert held.read(1)
+        _overwrite_with_same_mtime(path)
+        assert held.read(1) == b""
+    finally:
+        held.close()
+
+
+def test_windows_path_descriptor_timestamp_divergence_fails_only_on_actual_changes(library, monkeypatch):
+    _, path = library
+    checked = prefs._checked_path
+    birth = 123
+    change = 456
+
+    # Simulate Python 3.13 Windows: path's ctime means creation; fstat's
+    # ctime means metadata change. The birthtime field agrees in both.
+    def fake_info(info, path_timestamp):
+        return NS(st_mode=info.st_mode, st_nlink=info.st_nlink, st_size=info.st_size,
+                  st_dev=info.st_dev, st_ino=info.st_ino, st_mtime_ns=info.st_mtime_ns,
+                  st_ctime_ns=birth if path_timestamp else change, st_birthtime_ns=birth)
+
+    def fake_checked(candidate, root=None):
+        result, info = checked(candidate, root)
+        return result, fake_info(info, True)
+
+    monkeypatch.setattr(prefs, "_WINDOWS", True)
+    monkeypatch.setattr(prefs, "_checked_path", fake_checked)
+    monkeypatch.setattr(prefs, "_descriptor_info", lambda fd: fake_info(os.fstat(fd), False))
+    monkeypatch.setattr(prefs, "_windows_change_time", lambda fd: change)
+    ticket = prefs.track_ticket(path)
+    assert ticket.path_identity[4] != ticket.identity[4]
+    with prefs.open_track(ticket) as stream:
+        assert stream.read() == b"synthetic data for decoder spy"
+    _overwrite_with_same_mtime(path)
+    change += 1
+    assert prefs._identity(fake_checked(path)[1]) == ticket.path_identity
+    with pytest.raises(ValueError, match="changed"):
+        prefs.open_track(ticket)
+    fresh = prefs.track_ticket(path)
+    real_info = prefs._descriptor_info
+
+    def wrong_file(fd):
+        info = real_info(fd)
+        info.st_ino += 1
+        return info
+
+    monkeypatch.setattr(prefs, "_descriptor_info", wrong_file)
+    with pytest.raises(ValueError, match="changed"):
+        prefs.open_track(fresh)
+
+
+def test_genuine_wav_can_be_read_by_real_encoder_if_available(library):
+    _, path = library
+    # Original diagnostic signal, not any existing song; exercises the
+    # exact protected local source entrypoint used by both Bloom queues.
+    rate = 48_000
+    frames = [int(1200 * math.sin(2 * math.pi * 440 * n / rate)) for n in range(rate // 5)]
+    with wave.open(str(path), "wb") as target:
+        target.setparams((1, 2, rate, len(frames), "NONE", "not compressed"))
+        target.writeframes(struct.pack("<" + "h" * len(frames), *frames))
+    ticket = prefs.track_ticket(path)
+    with prefs.open_track(ticket) as stream, wave.open(stream, "rb") as probe:
+        assert probe.getframerate() == rate
+        assert probe.getnframes() == len(frames)
+        assert len(probe.readframes(len(frames))) == len(frames) * 2
+    if not shutil.which("ffmpeg"):
+        return  # The real file/open verification still ran; encoder is optional.
+    source = local_audio.create_source(ticket)
+    try:
+        assert source.is_opus()
+        packet_count = 0
+        while source.read():
+            packet_count += 1
+        assert packet_count > 0, "FFmpeg produced no packets for a valid PCM WAV"
+        assert source._current_error is None
+    finally:
+        source.cleanup()
 
 
 def test_hardlinks_and_nested_links_are_not_authorized(library, tmp_path):

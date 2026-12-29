@@ -1,6 +1,8 @@
 # Changelog
 
 ## Current development release — installer v2.4
+- Fix Windows local-audio verification by binding checked path and native file-handle change-time identities; valid WAV playback no longer fails on differing path/descriptor timestamps. Retain tampering and unsafe-input protection.
+- Record earned server-owner Neon Champion awards as unassigned (Discord cannot auto-grant the role to the owner), so completed campaigns roll over without sacrificing rewards or relaxing role permissions.
 - Bundle the reviewed 46 expression PNGs, four bot portraits, level-specific icons, invite splash and two approved banners; keep private local overrides separate. Visual setup checks Create Expressions, Manage Server, boost slots and changing previews before applying.
 - Correct Windows virtual-environment launcher health reporting, retaining exact process identity and per-launch freshness checks.
 - Hard reset previews the complete eligible history and runs every internal batch under one confirmation; ordinary cleanup retains its caps. Incomplete hard-reset previews issue no confirmation code.

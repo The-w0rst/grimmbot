@@ -503,8 +503,11 @@ granted merely for setup. Every participating contributor to the actual final
 boss victory earns the title, even if they did not land the last hit. It is
 queued in the campaign save and delivered through the verified role if the bot
 has Manage Roles and the hierarchy permits. A missing/unsafe role or absent
-member leaves the title pending without disrupting the game. No role is
-created automatically during combat.
+member leaves the title pending and retryable. The server owner cannot
+receive automatic role assignments: an earned owner title is recorded without
+granting a Discord role and does not block starting the next campaign. Other
+queued role awards must be delivered or explicitly disabled by the owner before
+rollover. No role is created automatically during combat.
 
 Use `?cyberchampion` to check your title or, as the actual server owner,
 `?cyberchampion enable` to create/verify the cosmetic role if needed and

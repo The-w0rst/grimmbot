@@ -177,9 +177,14 @@ async def test_invalid_recipient_is_blocked_without_role_changes(world, target):
         world.member.top_role = world.guild.me.top_role
     elif target == "cross_guild":
         world.member.guild = NS(id=999)
-    assert await grant_champion_role(world.guild, member_id, world.champ.id) == "blocked"
+    expected = "owner_unassignable" if target == "server_owner" else "blocked"
+    assert await grant_champion_role(world.guild, member_id, world.champ.id) == expected
     world.member.add_roles.assert_not_awaited()
     world.guild.create_role.assert_not_awaited()
+    if target == "server_owner":
+        world.guild.fetch_member.assert_not_awaited()
+        world.guild.fetch_roles.assert_not_awaited()
+        world.guild.fetch_channels.assert_not_awaited()
 
 
 @pytest.mark.asyncio

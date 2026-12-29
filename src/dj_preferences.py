@@ -1,5 +1,6 @@
 """Per-server DJ preference history for explicitly supplied local audio files."""
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import json
 import math
@@ -20,12 +21,14 @@ MAX_TRACKS = 1000
 MAX_DEPTH = 12
 MAX_TRACK_BYTES = 512 * 1024 * 1024
 MAX_PREFERENCE_KEYS = 2000
+_WINDOWS = os.name == "nt"
 
 
 @dataclass(frozen=True)
 class TrackTicket:
     key: str
     identity: tuple[int, int, int, int, int]
+    path_identity: tuple[int, int, int, int, int]
 
 
 def _linked(info):
@@ -69,29 +72,105 @@ def _identity(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+@lru_cache(maxsize=1)
+def _windows_basic_info_reader():
+    import ctypes
+    from ctypes import wintypes
+
+    class FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("CreationTime", ctypes.c_int64), ("LastAccessTime", ctypes.c_int64),
+            ("LastWriteTime", ctypes.c_int64), ("ChangeTime", ctypes.c_int64),
+            ("FileAttributes", wintypes.DWORD),
+        ]
+
+    get_info = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandleEx
+    get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    get_info.restype = wintypes.BOOL
+    return FileBasicInfo, get_info
+
+
+def _windows_change_time(fd):
+    """NTFS last metadata change, not the Python-version-dependent ctime."""
+    import ctypes
+    import msvcrt
+
+    file_basic_info, get_info = _windows_basic_info_reader()
+    info = file_basic_info()
+    # FileBasicInfo (0) is available on all supported Windows versions.
+    if not get_info(msvcrt.get_osfhandle(fd), 0, ctypes.byref(info), ctypes.sizeof(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if info.ChangeTime <= 0:
+        raise ValueError("Local file change time is unavailable")
+    return info.ChangeTime
+
+
+def _descriptor_info(fd):
+    return os.fstat(fd)
+
+
+def _descriptor_identity(fd, info=None):
+    """Compare the held handle in its own timestamp namespace, on every read."""
+    info = _descriptor_info(fd) if info is None else info
+    if (_linked(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_size > MAX_TRACK_BYTES):
+        raise ValueError("The queued file has changed")
+    identity = _identity(info)
+    if _WINDOWS:
+        # Python 3.13 path and fd st_ctime can report different clock
+        # semantics on the very same file. Native ChangeTime also preserves
+        # modification detection on older Windows Python versions where
+        # st_ctime is creation time for both.
+        return (*identity[:4], _windows_change_time(fd))
+    return identity
+
+
+def _same_path_and_descriptor(path_info, opened):
+    if not _WINDOWS:
+        return _identity(path_info) == _identity(opened)
+    # Volume, file index, size and modification time are the same namespace.
+    # Python 3.12+ exposes creation time separately; in older Windows Python
+    # st_ctime represents creation time. Never compare unlike ctime values
+    # across the path and descriptor namespaces.
+    return (_identity(path_info)[:4] == _identity(opened)[:4]
+            and getattr(path_info, "st_birthtime_ns", path_info.st_ctime_ns)
+            == getattr(opened, "st_birthtime_ns", opened.st_ctime_ns))
+
+
+def _open_verified(path, expected_path, root=None, expected_descriptor=None):
+    """Open a regular file only while the checked path and handle agree."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        opened = _descriptor_info(fd)
+        descriptor = _descriptor_identity(fd, opened)
+        _, latest = _checked_path(path, root)
+        if (_identity(latest) != expected_path
+                or not _same_path_and_descriptor(latest, opened)
+                or _descriptor_identity(fd) != descriptor
+                or (expected_descriptor is not None and descriptor != expected_descriptor)):
+            raise ValueError("The queued file has changed")
+        return os.fdopen(fd, "rb"), descriptor
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def track_ticket(path, root=None):
-    """Remember the authorized file identity, not just a filename to reopen later."""
+    """Authorize one checked file, capturing path and verified handle identities."""
     checked, info = _checked_path(path, root)
-    return TrackTicket(checked.relative_to(_library(root)).as_posix(), _identity(info))
+    path_identity = _identity(info)
+    stream, descriptor = _open_verified(checked, path_identity, root)
+    with stream:
+        return TrackTicket(checked.relative_to(_library(root)).as_posix(), descriptor, path_identity)
 
 
 def open_track(ticket, root=None):
     """Revalidate and open the exact file; consumers use this held stream, not a mutable pathname."""
     path, info = _checked_path(_library(root) / ticket.key, root)
-    if _identity(info) != ticket.identity:
+    if _identity(info) != ticket.path_identity:
         raise ValueError("The queued file has changed")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    try:
-        opened = os.fstat(fd)
-        _, latest = _checked_path(path, root)
-        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
-                or _identity(opened) != ticket.identity or _identity(latest) != ticket.identity):
-            raise ValueError("The queued file has changed")
-        stream = os.fdopen(fd, "rb")
-    except BaseException:
-        os.close(fd)
-        raise
+    stream, _ = _open_verified(path, ticket.path_identity, root, ticket.identity)
     return stream
 
 
@@ -132,7 +211,10 @@ def tracks(root=None):
 
 
 def track_key(path, root=None):
-    return track_ticket(path, root).key
+    # Naming/indexing does not authorize playback. Only selected tracks are
+    # opened for a verified ticket, avoiding a handle open for every DJ scan.
+    checked, _ = _checked_path(path, root)
+    return checked.relative_to(_library(root)).as_posix()
 
 
 def title_key(title):

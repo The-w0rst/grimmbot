@@ -89,14 +89,18 @@ async def enable_champion_role(guild) -> int:
 
 
 async def grant_champion_role(guild, member_id, role_id) -> str:
-    """Grant one verified cosmetic reward: success, already, blocked, or retry."""
+    """Grant a cosmetic reward; owner_unassignable is the sole terminal non-delivery."""
     try:
         member_id, role_id = int(member_id), int(role_id)
     except (TypeError, ValueError):
         return "blocked"
-    if member_id <= 0 or role_id <= 0 or not _can_manage(guild):
+    if member_id <= 0 or role_id <= 0:
         return "blocked"
-    if member_id in {guild.owner_id, guild.me.id}:
+    if member_id == guild.owner_id:
+        # The owner may play and earn the title but is never auto-assigned a
+        # role. Distinguish this from repairable permissions/hierarchy failures.
+        return "owner_unassignable"
+    if not _can_manage(guild) or member_id == guild.me.id:
         return "blocked"
 
     try:

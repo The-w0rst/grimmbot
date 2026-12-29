@@ -10,7 +10,8 @@ from src.api_utils import ApiKeyCycle, persona_keys
 from src.ai_client import chat_completion
 from src.ai_budget import BudgetExceeded
 from src.campaign import (CampaignStore, CampaignError, CLASSES, QUESTS, describe, context_summary, quest, tactics_preview,
-                          attribute_summary, initiative_summary, progress_summary, length_summary, TEST_MARK, ready, initiative_order)
+                          attribute_summary, initiative_summary, progress_summary, length_summary, TEST_MARK, ready, initiative_order,
+                          pending_champion_members, champion_award_status)
 from src.campaign_progression import (route_summary, villain_summary, shop_summary, equipment_summary,
                                       catalog_entries, charge_summary, class_catalog, ROUTES, selected_route)
 from src.server_layout import configured_text_channel
@@ -553,14 +554,14 @@ class CyberpunkCampaignCog(commands.Cog):
             return None
 
     async def _flush_champions(self, ctx, state):
-        if not any(not done for done in state.get("champion_awards", {}).values()):
+        if not pending_champion_members(state):
             return
         guild, channel, user = self._ids(ctx)
         lock = self.champion_locks.setdefault(guild, asyncio.Lock())
         async with lock:
             try:
                 latest = await asyncio.to_thread(self.store.load, guild, channel)
-                if not latest:
+                if not latest or latest["campaign_id"] != state["campaign_id"]:
                     return
                 role_id = latest.get("champion_role_id")
                 if role_id is None:
@@ -568,21 +569,29 @@ class CyberpunkCampaignCog(commands.Cog):
                     if not captured:
                         return
                     _, latest = await asyncio.to_thread(self.store.apply, guild, channel, user,
-                                                        "championconfig", captured)
+                                                        "championconfig", captured,
+                                                        expected_campaign_id=latest["campaign_id"],
+                                                        expected_revision=latest["revision"])
                     role_id = latest["champion_role_id"]
                 if not role_id:
                     return
-                delivered = 0
-                for member, done in latest.get("champion_awards", {}).items():
-                    if done:
-                        continue
+                delivered = unassigned = 0
+                for member in pending_champion_members(latest):
                     status = await grant_champion_role(ctx.guild, int(member), role_id)
                     if status in {"success", "already"}:
-                        if await asyncio.to_thread(self.store.acknowledge_champion, guild, channel, member, role_id):
+                        if await asyncio.to_thread(self.store.acknowledge_champion, guild, channel, member, role_id,
+                                                   latest["campaign_id"]):
                             delivered += 1
+                    elif status == "owner_unassignable" and int(member) == ctx.guild.owner_id:
+                        if await asyncio.to_thread(self.store.settle_owner_champion, guild, channel, member, role_id,
+                                                   latest["campaign_id"]):
+                            unassigned += 1
                 if delivered:
                     await self._say(ctx, f"Neon Champion: {delivered} earned cosmetic title(s) delivered.")
-            except (OSError, sqlite3.Error, ChampionRoleError):
+                if unassigned:
+                    await self._say(ctx, "Neon Champion: the server owner earned the title, but automatic Discord role "
+                                         "assignment is unavailable for the owner. The award is recorded; no role was assigned.")
+            except (OSError, sqlite3.Error, ChampionRoleError, CampaignError):
                 logger.warning("Champion role delivery deferred; earned titles are saved.")
 
     async def _action(self, ctx, action, *args, narrate=False, expected=None, on_error=None):
@@ -709,8 +718,7 @@ class CyberpunkCampaignCog(commands.Cog):
                 role = state.get("champion_role_id")
                 if role is None:
                     role = self._setup_champion_role(guild)
-                earned = state.get("champion_awards", {}).get(str(user))
-                status = "delivered" if earned is True else "earned, pending role delivery" if earned is False else "not earned"
+                status = champion_award_status(state, user, bool(role))
                 await self._say(ctx, f"Neon Champion awards {'enabled' if role else 'disabled'}; your title: {status}.")
                 return
             lock = self.champion_locks.setdefault(guild, asyncio.Lock())

@@ -1,6 +1,5 @@
 """Playback of a held, previously authorized regular file. No network inputs."""
 import asyncio
-import os
 import shutil
 from weakref import WeakValueDictionary
 
@@ -22,9 +21,11 @@ class _HeldFile:
 
     def read(self, size):
         try:
-            if self.remaining <= 0 or prefs._identity(os.fstat(self.stream.fileno())) != self.identity:
+            if self.remaining <= 0 or prefs._descriptor_identity(self.stream.fileno()) != self.identity:
                 return b""
             data = self.stream.read(min(size, self.remaining))
+            if prefs._descriptor_identity(self.stream.fileno()) != self.identity:
+                return b""
             self.remaining -= len(data)
             return data
         except (OSError, ValueError):

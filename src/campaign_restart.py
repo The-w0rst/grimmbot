@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 import time
 
-from src.campaign import CampaignError, _new, _start_settings, _upgrade, quest, describe
+from src.campaign import CampaignError, _new, _start_settings, _upgrade, quest, describe, pending_champion_members
 from src.campaign_retention import prune_scope
 
 
@@ -22,8 +22,10 @@ def start_new_campaign(store, guild, channel, expected_campaign, difficulty, len
             raise CampaignError("The campaign has changed or is still underway. Nothing reset.")
         if any(not item["delivered"] for item in previous.get("reward_outbox", [])):
             raise CampaignError("Campaign rewards are still queued. Try ?cyberstatus to retry delivery before starting anew.")
-        if previous.get("champion_role_id") and any(not done for done in previous.get("champion_awards", {}).values()):
-            raise CampaignError("Champion awards are still queued. Retry ?cyberstatus before starting anew.")
+        if previous.get("champion_role_id") and pending_champion_members(previous):
+            raise CampaignError("Champion awards are still queued. Retry ?cyberstatus before starting anew. "
+                                "If a recipient left or roles/permissions block delivery, resolve that first; "
+                                "the owner may explicitly disable role delivery with ?cyberchampion disable (earned titles remain recorded).")
         state = _new()
         _start_settings(state, (difficulty, length))
         state["champion_role_id"] = previous.get("champion_role_id")

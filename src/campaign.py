@@ -85,6 +85,7 @@ def _start_settings(state, args):
 
 LEGACY_TEST_MARK = "TEST MODE — cheat-assisted campaign."
 TEST_MARK = "CHEAT MODE — cheat-assisted campaign."
+CHAMPION_OWNER_UNASSIGNED = "server_owner"
 BOND_FAVOR_THRESHOLD = 35
 TEST_ACTIONS = {"enable", "next", "gear", "restore", "credits", "xp", "finish"}
 _ANY_CAMPAIGN = object()
@@ -196,7 +197,8 @@ def _new():
             "encounter": None, "turn": None, "journal": [], "rested": False, "scene": "",
             "wins": 0, "losses": 0, "routes": {}, "route_locks": [], "villains": new_villains(), "ending": None,
             "campaign_id": uuid.uuid4().hex, "reward_outbox": [], "chapter_contributors": {}, "companion_favors": {},
-            "champion_role_id": None, "champion_awards": {}, "cheat_assisted": False, "side_events": {}}
+            "champion_role_id": None, "champion_awards": {}, "champion_unassigned": {},
+            "cheat_assisted": False, "side_events": {}}
 
 
 def _upgrade(state):
@@ -220,6 +222,9 @@ def _upgrade(state):
     state.setdefault("side_events", {})
     state.setdefault("champion_role_id", None)
     state.setdefault("champion_awards", {})
+    # Existing False/True award values remain pending/delivered. Only a
+    # separately recorded, terminal owner disposition may settle a pending role.
+    state.setdefault("champion_unassigned", {})
     state.setdefault("cheat_assisted", False)
     # Old releases publicly journaled private adjustments; retain only the
     # separate durable owner audit history for those adjustments.
@@ -241,6 +246,25 @@ def _upgrade(state):
         player.setdefault("grimm_guard_chapter", None)
         player.setdefault("grimm_guard_bonus", 2)
     return state
+
+
+def pending_champion_members(state):
+    """Retain earned-but-undelivered awards; skip only the settled owner exception."""
+    unassigned = state.get("champion_unassigned", {})
+    return tuple(member for member, delivered in state.get("champion_awards", {}).items()
+                 if not delivered and unassigned.get(member) != CHAMPION_OWNER_UNASSIGNED)
+
+
+def champion_award_status(state, member_id, role_enabled):
+    member = str(member_id)
+    earned = state.get("champion_awards", {}).get(member)
+    if earned is True:
+        return "delivered"
+    if earned is False:
+        if state.get("champion_unassigned", {}).get(member) == CHAMPION_OWNER_UNASSIGNED:
+            return "earned and recorded, no automatic role assignment (server owner)"
+        return "earned, pending role delivery" if role_enabled else "earned, role delivery disabled"
+    return "not earned"
 
 
 def _log(state, message):
@@ -544,7 +568,7 @@ class CampaignStore:
                                (str(guild), str(channel))).fetchone()
             state = _upgrade(json.loads(row[0])) if row else None
             if expected_campaign_id is not _ANY_CAMPAIGN:
-                if state is None or state["campaign_id"] != expected_campaign_id or quest(state) is None:
+                if state is None or state["campaign_id"] != expected_campaign_id or (quest(state) is None and action != "championconfig"):
                     raise CampaignError("That campaign is no longer active. Reopen the private campaign menu.")
             if expected_revision is not None and (state is None or state["revision"] != expected_revision):
                 raise CampaignError("The campaign changed; reopen your private menu and retry.")
@@ -630,8 +654,8 @@ class CampaignStore:
                     return True
             return False
 
-    def acknowledge_champion(self, guild, channel, member_id, role_id):
-        """Acknowledge only a queued title under the still-configured role."""
+    def _settle_champion(self, guild, channel, member_id, role_id, campaign_id, *, owner_unassigned=False):
+        """Settle only this campaign's queued award under the still-configured role."""
         with closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?",
@@ -639,11 +663,30 @@ class CampaignStore:
             if not row:
                 return False
             state = _upgrade(json.loads(row[0]))
-            if state["champion_role_id"] != role_id or state["champion_awards"].get(str(member_id)) is not False:
+            member = str(member_id)
+            if (not role_id or (campaign_id is not None and state["campaign_id"] != campaign_id)
+                    or state["champion_role_id"] != role_id
+                    or state["champion_awards"].get(member) is not False
+                    or member not in pending_champion_members(state)):
                 return False
-            state["champion_awards"][str(member_id)] = True
+            if owner_unassigned:
+                # Keep the award as earned but never claim Discord delivered it.
+                state["champion_unassigned"][member] = CHAMPION_OWNER_UNASSIGNED
+            else:
+                state["champion_awards"][member] = True
             self._save(conn, guild, channel, state)
             return True
+
+    def acknowledge_champion(self, guild, channel, member_id, role_id, campaign_id=None):
+        """Acknowledge a verified role delivery; never rewrite a settled owner award."""
+        return self._settle_champion(guild, channel, member_id, role_id, campaign_id)
+
+    def settle_owner_champion(self, guild, channel, member_id, role_id, campaign_id):
+        """Record the earned title without a role after the Discord owner check."""
+        if not campaign_id:
+            return False
+        return self._settle_champion(guild, channel, member_id, role_id, campaign_id,
+                                     owner_unassigned=True)
 
     def _test(self, state, user, operation, value):
         if operation not in TEST_ACTIONS:
