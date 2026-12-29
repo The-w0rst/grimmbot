@@ -49,7 +49,12 @@ Neither helper bypasses review or automatically launches a bot. Reopening
 setup defaults to your saved profile and permission preset, not a broader
 preset. Choosing a single persona retains other saved tokens but only
 offers that persona in its launch menu. Configuration-only mode does not
-apply optional artwork; use `asset_setup.py` separately when ready.
+apply optional artwork; use `asset_setup.py` separately when ready. The bundled
+Goon Squad pack is included on GitHub (46 expressions, four avatars, icons,
+splash and Level 2/3 banners). Choose the optional Goon visual-setup invite
+with Create Expressions; Goon also needs Manage Server for server artwork.
+A preview and typed APPLY are required, and local custom artwork remains
+separate. See [visual setup](assets/README.md).
 
 ## Local-first play (no paid AI key)
 
@@ -168,10 +173,14 @@ cleanup command. Ordinary setup and upgrades never run it.
   (each old save replaces its previous rolling recovery snapshot privately).
 - `~cleanupserver preview campaign-only` targets only the configured completed
   Neon Goon City campaign and its eligible chat, preserving all other channels.
+- `~cleanupserver preview hard-reset` includes eligible test history, Hall of Heroes
+  and Bot Logs, preserving all of New Here. It resets campaign saves only after
+  a complete successful pass and leaves the fresh report in Bot Logs.
 - Only if intended, issue the exact `~cleanupserver apply <code>` within five
-  minutes. Message deletion is permanent. Bot Logs, Neon Hall of Heroes, active chooser/signups
-  and other protected posts are excluded. Roles, members, channels and shared
-  collectibles are not reset. One updated progress message in Bot Logs shows
+  minutes. Message deletion is permanent. Bot Logs and Neon Hall of Heroes
+  are excluded unless hard-reset is explicitly selected; active chooser/signups
+  and other protected posts are always excluded. Roles, members, channels,
+  artwork, earned collectibles, ordinary XP and private audits are not reset. One updated progress message in Bot Logs shows
   deleted, skipped, failed and remaining counts, followed by the separate final
   report. Recent approved messages are checked in fresh history pages of up to
   100; older messages are individually checked. An incomplete, failed or stale

@@ -32,3 +32,15 @@ An inconclusive recovery search is not resent. The latest completed campaign’s
 `config/campaign_hall.sqlite3` private and include it in local state backups.
 This file is ignored by Git. Removing a server clears that server's records
 when the bot observes the guild-removal event.
+
+## Explicit hard reset
+
+Ordinary cleanup, campaign-only cleanup, and normal campaign completion
+preserve the Hall. The server owner's `~cleanupserver preview hard-reset`
+and separately confirmed `~cleanupserver apply <code>` are the only cleanup
+mode that includes eligible Hall messages. Successfully archiving/resetting the
+campaign records a private durable per-server cutoff so old queued Hall
+records and recoverable rankings cannot be reposted. The latest private
+campaign recovery snapshot remains; persistent earned collectibles and
+moderation records are not wiped. The cutoff applies even when the prior active
+save was already gone. New campaigns produce Hall entries normally.

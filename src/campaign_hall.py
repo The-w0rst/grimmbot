@@ -14,6 +14,7 @@ import uuid
 import discord
 
 from src.campaign import CLASSES, QUESTS, LEGACY_TEST_MARK, TEST_MARK
+from src.campaign_archive import hall_reset_at, hall_reset_cutoff, hall_campaign_allowed
 from src.member_channels import member_readable, ordinary_roles, same_read_audience
 from src.server_layout import configured_text_channel
 
@@ -194,22 +195,44 @@ class HallStore:
                 db.execute("""UPDATE hall SET lease=NULL,lease_until=0,retry_at=?
                     WHERE id=? AND lease=?""", (time.time() + RETRY, ident, token))
 
+    def discard_reset_history(self, guild, cutoff):
+        """Retire pre-reset Hall deliveries and undelivered bodies locally."""
+        with self._db() as db:
+            db.execute("DELETE FROM hall WHERE guild=? AND created<=?", (str(guild), cutoff))
+
+    def claimed_campaign(self, ident, token):
+        with self._db() as db:
+            row = db.execute("SELECT campaign FROM hall WHERE id=? AND lease=?", (ident, token)).fetchone()
+            return row[0] if row else None
+
     def forget_guild(self, guild):
         with self._db() as db:
             db.execute("DELETE FROM hall WHERE guild=?", (str(guild),))
 
 
 class CampaignHall:
-    def __init__(self, path):
+    def __init__(self, path, campaign_path=None):
         self.store = HallStore(path)
+        self.campaign_path = Path(campaign_path) if campaign_path is not None else Path(path).with_name("campaigns.sqlite3")
+
+    def _allowed(self, scope, campaign):
+        return hall_campaign_allowed(self.campaign_path, scope[0], scope[1], campaign)
+
+    def _enqueue(self, scope, campaign, rows):
+        if self._allowed(scope, campaign):
+            self.store.enqueue(scope, campaign, rows)
+
+    def _claim_allowed(self, scope, ident, token):
+        campaign = self.store.claimed_campaign(ident, token)
+        return campaign is not None and self._allowed(scope, campaign)
 
     async def record(self, ctx, state, event, body):
         target = hall_scope(ctx)
         if not target or not state.get("campaign_id"):
             return
         try:
-            await asyncio.to_thread(self.store.enqueue, target[0], state["campaign_id"], [(event, body)])
-        except (OSError, sqlite3.Error):
+            await asyncio.to_thread(self._enqueue, target[0], state["campaign_id"], [(event, body)])
+        except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
             pass
 
     async def action(self, ctx, state, action, result, args):
@@ -235,8 +258,8 @@ class CampaignHall:
         rows = [(f"finale:{i}", page) for i, page in enumerate(finale_pages(state))]
         if rows:
             try:
-                await asyncio.to_thread(self.store.enqueue, target[0], state["campaign_id"], rows)
-            except (OSError, sqlite3.Error):
+                await asyncio.to_thread(self._enqueue, target[0], state["campaign_id"], rows)
+            except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
                 pass
 
     async def recover_archived(self, ctx, campaign_store):
@@ -250,14 +273,20 @@ class CampaignHall:
             with closing(sqlite3.connect(campaign_store.path, timeout=5)) as db:
                 if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_completed_archive'").fetchone():
                     return
-                rows = db.execute("""SELECT campaign_id,data FROM campaign_completed_archive
-                    WHERE guild=? AND channel=? ORDER BY archived_at DESC LIMIT 1""", scope[:2]).fetchall()
+                cutoff = hall_reset_at(db, scope[0])
+                if cutoff is None:
+                    rows = db.execute("""SELECT campaign_id,data FROM campaign_completed_archive
+                        WHERE guild=? AND channel=? ORDER BY archived_at DESC LIMIT 1""", scope[:2]).fetchall()
+                else:
+                    rows = db.execute("""SELECT campaign_id,data FROM campaign_completed_archive
+                        WHERE guild=? AND channel=? AND archived_at>?
+                        ORDER BY archived_at DESC LIMIT 1""", (*scope[:2], cutoff)).fetchall()
             for campaign_id, raw in reversed(rows):
                 state = json.loads(raw)
                 if state.get("campaign_id") != campaign_id:
                     continue
                 pages = finale_pages(state)
-                self.store.enqueue(scope, campaign_id, [(f"finale:{i}", page) for i, page in enumerate(pages)])
+                self._enqueue(scope, campaign_id, [(f"finale:{i}", page) for i, page in enumerate(pages)])
 
         try:
             await asyncio.to_thread(recover)
@@ -271,8 +300,11 @@ class CampaignHall:
         scope, channel = target
         for _ in range(5):
             try:
+                cutoff = await asyncio.to_thread(hall_reset_cutoff, self.campaign_path, scope[0])
+                if cutoff is not None:
+                    await asyncio.to_thread(self.store.discard_reset_history, scope[0], cutoff)
                 row = await asyncio.to_thread(self.store.claim, scope)
-            except (OSError, sqlite3.Error):
+            except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
                 return
             if not row:
                 return
@@ -280,6 +312,9 @@ class CampaignHall:
             marker = f"\n-# Hall record {ident}"
             delivered = False
             try:
+                if not await asyncio.to_thread(self._claim_allowed, scope, ident, token):
+                    delivered = True  # discard stale body without posting
+                    continue
                 current = hall_scope(ctx)
                 if current is None or current[0] != scope:
                     return
@@ -297,10 +332,13 @@ class CampaignHall:
                     current = hall_scope(ctx)
                     if current is None or current[0] != scope:
                         return
+                    if not await asyncio.to_thread(self._claim_allowed, scope, ident, token):
+                        delivered = True  # an explicit reset retired this claim
+                        continue
                     await asyncio.wait_for(channel.send(body + marker, nonce=ident,
                                                         allowed_mentions=discord.AllowedMentions.none()), timeout=12)
                     delivered = True
-            except (discord.HTTPException, asyncio.TimeoutError, OSError):
+            except (discord.HTTPException, asyncio.TimeoutError, OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
                 return
             finally:
                 try:

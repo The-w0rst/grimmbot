@@ -36,6 +36,8 @@ MATRIX = [
     ("Optional gated Newcomer onboarding / Goons-Goonets access picker",
      "Managed Text, Managed, Administrator + Server Members Intent for Goon and Bloom"),
     ("30 zero-permission cosmetic roles", "Managed Text, Managed, Administrator; safe role hierarchy"),
+    ("Optional bundled stickers and emojis", "Goon with Create Expressions; boost slots and explicit preview"),
+    ("Optional server icon, splash and banner", "Goon with Manage Server; boost features and explicit preview"),
     ("Owner-confirmed message cleanup", "Managed Text, Managed, Administrator; separate exact preview"),
     ("Bypass channel permission overwrites", "Administrator only"),
 ]
@@ -48,11 +50,14 @@ PRESET_NOTES = {
 }
 
 
-def invite_url(application_id, preset):
+def invite_url(application_id, preset, include_expressions=False):
     if not application_id.isdigit():
         raise ValueError("Discord application ID must be numeric")
+    permissions = PRESETS[preset][1]
+    if include_expressions and preset in {"managed", "managed_text"}:
+        permissions |= 1 << 43  # Create Expressions, optional Goon visual invite only.
     return "https://discord.com/oauth2/authorize?" + urlencode({
-        "client_id": application_id, "scope": "bot", "permissions": PRESETS[preset][1],
+        "client_id": application_id, "scope": "bot", "permissions": permissions,
     })
 
 

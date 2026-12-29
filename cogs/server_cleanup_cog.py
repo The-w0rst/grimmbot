@@ -1,7 +1,9 @@
 """Explicit, bounded, owner-only cleanup of existing Discord text messages."""
+from __future__ import annotations
+
 import asyncio
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 import secrets
@@ -58,16 +60,29 @@ class Preview:
     campaign: tuple | None = None
     incomplete_scan: bool = False
     campaign_channel_id: int | None = None
+    hard_reset: bool = False
+    special_channels: tuple[int, ...] = ()
+    operations: tuple[OperationPost, ...] = ()
+    target_channels: tuple[int, ...] = ()
 
 
-def snapshot_campaigns(path, guild_id):
+@dataclass(frozen=True)
+class OperationPost:
+    id: int
+    author: int
+    content: str
+    edited_at: object
+    progress: bool = False
+
+
+def snapshot_campaigns(path, guild_id, *, hard_reset=False):
     from src.campaign_archive import snapshot_campaigns as snapshot
-    return snapshot(path, guild_id)
+    return snapshot(path, guild_id, hard_reset=hard_reset)
 
 
-def archive_campaigns(path, guild_id, snapshot):
+def archive_campaigns(path, guild_id, snapshot, *, hard_reset=False):
     from src.campaign_archive import archive_campaigns as archive
-    return archive(path, guild_id, snapshot)
+    return archive(path, guild_id, snapshot, hard_reset=hard_reset)
 
 
 def snapshot_completed_campaign(path, guild_id, channel_id):
@@ -119,7 +134,39 @@ def picker_binding(path, guild_id):
         return None
 
 
-def protected_ids(guild, picker):
+def campaign_welcome_ids(path, guild_id):
+    path = Path(path)
+    if not path.exists():
+        return set()
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT channel_id,message_id FROM campaign_welcome WHERE guild_id=? AND message_id IS NOT NULL",
+                          (str(guild_id),))
+        return {(int(channel), int(message)) for channel, message in rows}
+
+
+def hard_reset_channels(guild, state):
+    """Only the verified private Bot Logs and exact configured Hall may be unreserved."""
+    logs = private_logs(guild)
+    if logs is None:
+        raise ValueError("Hard reset requires a verified private Bot Logs channel.")
+    mapping = state.get("channels", {})
+    hall_id = mapping.get("campaign-log")
+    if hall_id is not None:
+        hall = guild.get_channel(hall_id)
+        if hall not in guild.text_channels:
+            raise ValueError("The configured Hall of Heroes is unavailable.")
+    else:
+        halls = [channel for channel in guild.text_channels if channel.name.casefold() in
+                 {"neon-hall-of-heroes", "neon-goon-city-log"}]
+        if len(halls) > 1:
+            raise ValueError("Multiple Hall of Heroes channels; resolve the ambiguity first.")
+        hall = halls[0] if halls else None
+    if hall is not None and hall.id == logs.id:
+        raise ValueError("Hall and Bot Logs must be distinct.")
+    return tuple(sorted([logs.id] + ([hall.id] if hall is not None else [])))
+
+
+def protected_ids(guild, picker, *, hard_reset=False):
     # Read the mapping directly, so a malformed config never silently falls through.
     state = read_state().get(str(guild.id), {})
     mapping = state.get("channels", {})
@@ -130,18 +177,25 @@ def protected_ids(guild, picker):
         if channel is not None:
             (reserved if key == "bot-logs" else welcome).add(channel.id)
     reserved.update(c.id for c in guild.text_channels if c.name.casefold() in {
-        "neon-hall-of-heroes", "neon-goon-city-log",
+        "bot-logs", "neon-hall-of-heroes", "neon-goon-city-log",
     })
+    if hard_reset:
+        reserved.difference_update(hard_reset_channels(guild, state))
     welcome.add(getattr(getattr(guild, "system_channel", None), "id", None))
     welcome.update(c.id for c in guild.text_channels if c.name.casefold() in {"new-here", "welcome"})
     # Without a known exact chooser binding, do not clear any welcome history.
-    reserved.update(channel_id for channel_id in welcome if picker is None or channel_id != picker[0])
+    if hard_reset:
+        # New Here and any system/welcome/chooser channel are entirely untouched.
+        if picker is not None:
+            welcome.add(picker[0])
+        reserved.update(welcome)
+    else:
+        reserved.update(channel_id for channel_id in welcome if picker is None or channel_id != picker[0])
     return reserved
 
 
 def channel_allowed(guild, channel, reserved):
-    if (channel.id in reserved or channel.name.casefold() in {"bot-logs", "neon-hall-of-heroes", "neon-goon-city-log"}
-            or channel.type != discord.ChannelType.text or channel.guild.id != guild.id):
+    if (channel.id in reserved or channel.type != discord.ChannelType.text or channel.guild.id != guild.id):
         return False
     if guild.me is None:
         return False
@@ -161,11 +215,13 @@ class ServerCleanupCog(commands.Cog):
     """Preview and remove an exact bounded batch of unprotected text messages."""
 
     def __init__(self, bot, signup_db=None, picker_db=None, campaign_db=None,
-                 clock=time.monotonic, utcnow=discord.utils.utcnow):
+                 clock=time.monotonic, utcnow=discord.utils.utcnow, welcome_db=None):
         self.bot = bot
         self.signup_db = SIGNUP_DB if signup_db is None else signup_db
         self.picker_db = PICKER_DB if picker_db is None else picker_db
         self.campaign_db = CAMPAIGN_DB if campaign_db is None else campaign_db
+        self.welcome_db = (Path(self.campaign_db).with_name("campaign_welcome.sqlite3")
+                           if welcome_db is None else welcome_db)
         self.clock = clock
         self.utcnow = utcnow
         self.pending = {}
@@ -186,13 +242,17 @@ class ServerCleanupCog(commands.Cog):
             return
         lines = text.splitlines()
         chunk = ""
+        sent = []
         for line in lines:
             if len(chunk) + len(line) + 1 > 1900:
-                await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+                if not self._owner(ctx):
+                    return tuple(sent)
+                sent.append(await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none()))
                 chunk = ""
             chunk += ("\n" if chunk else "") + line
-        if chunk:
-            await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none())
+        if chunk and self._owner(ctx):
+            sent.append(await ctx.send(chunk, allowed_mentions=discord.AllowedMentions.none()))
+        return tuple(sent)
 
     @staticmethod
     def _progress_text(selected, deleted, skipped, failed, *, stopped=False):
@@ -233,13 +293,79 @@ class ServerCleanupCog(commands.Cog):
                 channel.history(limit=100, before=discord.Object(id=max(ids) + 1))
                 if message.id in ids}
 
-    async def _protections(self, guild):
+    async def _protections(self, guild, *, hard_reset=False, expected_special=None):
         picker = await asyncio.to_thread(picker_binding, self.picker_db, guild.id)
-        reserved = protected_ids(guild, picker)
+        if hard_reset and expected_special is not None:
+            if hard_reset_channels(guild, read_state().get(str(guild.id), {})) != expected_special:
+                raise ValueError("Hard-reset channels changed.")
+        reserved = protected_ids(guild, picker, hard_reset=hard_reset)
         signup = await asyncio.to_thread(signup_ids, self.signup_db, guild.id)
         if picker:
             signup.add(picker)
+        signup.update(await asyncio.to_thread(campaign_welcome_ids, self.welcome_db, guild.id))
         return reserved, signup
+
+    @staticmethod
+    def _hard_target_ids(guild, reserved):
+        return tuple(sorted(channel.id for channel in guild.text_channels
+                            if channel.type == discord.ChannelType.text and channel.id not in reserved))
+
+    async def _preview_protections(self, guild, preview):
+        reserved, signup = await self._protections(
+            guild, hard_reset=preview.hard_reset,
+            expected_special=preview.special_channels if preview.hard_reset else None)
+        if preview.hard_reset and (set(preview.special_channels) & reserved or
+                                   self._hard_target_ids(guild, reserved) != preview.target_channels):
+            raise ValueError("Hard-reset protection or channel scope changed.")
+        return reserved, signup
+
+    @staticmethod
+    def _operation(message, author_id, channel_id, *, progress=False):
+        if (message is not None and isinstance(getattr(message, "id", None), int)
+                and getattr(getattr(message, "author", None), "id", None) == author_id
+                and getattr(getattr(message, "channel", None), "id", None) == channel_id
+                and isinstance(getattr(message, "content", None), str)):
+            return OperationPost(message.id, author_id, message.content, message.edited_at, progress)
+        return None
+
+    async def _remove_operations(self, ctx, preview, posts):
+        """Delete only the known invocation and own operation posts, not newer unrelated chat."""
+        deleted = remaining = 0
+        guild, channel = ctx.guild, ctx.channel
+        for post in {p.id: p for p in posts if p is not None}.values():
+            try:
+                reserved, signup = await self._preview_protections(guild, preview)
+                if (not self._owner(ctx) or not channel_allowed(guild, channel, reserved)):
+                    remaining += 1
+                    continue
+                message = await channel.fetch_message(post.id)
+                if (message.id != post.id or getattr(message.author, "id", None) != post.author
+                        or not message_allowed(message, channel.id, 1 << 64, signup)
+                        or (not post.progress and message.edited_at != post.edited_at)
+                        or (not post.progress and message.content != post.content)
+                        or (post.progress and not message.content.startswith("**Cleanup progress — "))):
+                    remaining += 1
+                    continue
+                cleanup_receipts.mark(self.bot, guild.id, channel.id, [post.id])
+                await message.delete()
+                deleted += 1
+            except discord.NotFound:
+                pass
+            except (discord.HTTPException, OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
+                cleanup_receipts.clear(self.bot, guild.id, channel.id, [post.id])
+                remaining += 1
+        return deleted, remaining
+
+    async def _new_logs_count(self, ctx, preview):
+        if not self._owner(ctx):
+            return "Newer Bot Logs history could not be verified."
+        try:
+            count = sum([1 async for _ in ctx.channel.history(
+                limit=BATCH, after=discord.Object(id=preview.cutoff - 1))])
+        except (discord.HTTPException, TypeError, AttributeError):
+            return "Newer Bot Logs history could not be verified."
+        return (f"{'At least ' if count == BATCH else ''}{count} newer Bot Logs message(s) remain; "
+                "unrelated posts were not selected.")
 
     @commands.group(name="cleanupserver", invoke_without_command=True)
     @commands.guild_only()
@@ -250,18 +376,22 @@ class ServerCleanupCog(commands.Cog):
             await self._send(ctx, "Use ~cleanupserver preview to list exactly how many messages would be deleted, "
                                   "then ~cleanupserver apply <code> within five minutes. No action before confirmation. "
                                   "Optional: ~cleanupserver preview campaign also previews a campaign save reset; "
-                                  "~cleanupserver preview campaign-only resets one completed Neon Goon City campaign and its chat only.")
+                                  "~cleanupserver preview campaign-only resets one completed Neon Goon City campaign and its chat only. "
+                                  "~cleanupserver preview hard-reset also clears Hall of Heroes and Bot Logs, resets campaign saves, "
+                                  "and leaves New Here and server setup untouched.")
 
     @cleanup_server.command(name="preview")
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def preview(self, ctx, mode: str = "text"):
-        """Show exact bounded cleanup selection in private Bot Logs, with no deletions."""
+        """Dry-run one exact batch: text, campaign, campaign-only, or hard-reset."""
         if not self._owner(ctx):
             return
-        if mode.casefold() not in {"text", "campaign", "campaign-only"}:
+        mode = mode.casefold()
+        hard_reset = mode == "hard-reset"
+        if mode not in {"text", "campaign", "campaign-only", "hard-reset"}:
             await self._send(ctx, "Choose ~cleanupserver preview, ~cleanupserver preview campaign, or "
-                                  "~cleanupserver preview campaign-only.")
+                                  "~cleanupserver preview campaign-only, or ~cleanupserver preview hard-reset.")
             return
         guild = ctx.guild
         lock = self.locks.setdefault(guild.id, asyncio.Lock())
@@ -269,20 +399,25 @@ class ServerCleanupCog(commands.Cog):
             self.pending.pop(guild.id, None)
             self.pending = {key: value for key, value in self.pending.items() if value.expires > self.clock()}
             try:
-                reserved, signup = await self._protections(guild)
-                target = campaign_channel(guild) if mode.casefold() == "campaign-only" else None
+                special = hard_reset_channels(guild, read_state().get(str(guild.id), {})) if hard_reset else ()
+                reserved, signup = await self._protections(guild, hard_reset=hard_reset, expected_special=special)
+                if hard_reset and set(special) & reserved:
+                    raise ValueError("Hard-reset Hall or Bot Logs overlaps a protected welcome channel.")
+                target = campaign_channel(guild) if mode == "campaign-only" else None
                 if target is not None:
                     if not channel_allowed(guild, target, reserved):
                         raise ValueError("Neon Goon City is protected or Goon lacks message cleanup permissions.")
                     campaign = await asyncio.to_thread(snapshot_completed_campaign, self.campaign_db, guild.id, target.id)
                 else:
-                    campaign = (await asyncio.to_thread(snapshot_campaigns, self.campaign_db, guild.id)
-                                if mode.casefold() == "campaign" else None)
+                    campaign = (await asyncio.to_thread(snapshot_campaigns, self.campaign_db, guild.id,
+                                                        hard_reset=hard_reset)
+                                if mode in {"campaign", "hard-reset"} else None)
             except ValueError as exc:
                 # Only our own expected errors should be shown; malformed data stays private.
                 public = str(exc)
                 safe = ("No saved campaign", "The campaign must", "Campaign collectibles", "The configured campaign",
-                        "Configure exactly one", "Neon Goon City is protected")
+                        "Configure exactly one", "Neon Goon City is protected", "Hard reset requires",
+                        "The configured Hall", "Multiple Hall", "Hall and Bot Logs", "Hard-reset Hall")
                 await self._send(ctx, public if public.startswith(safe) else
                                  "Cleanup preview stopped: protected channel, reaction-role or campaign data is unavailable.")
                 return
@@ -294,12 +429,21 @@ class ServerCleanupCog(commands.Cog):
             plans, lines = [], ["**Irreversible text cleanup preview** — nothing has been deleted."]
             total = old_total = inspected = 0
             incomplete_scan = False
+            if hard_reset:
+                lines.append("**Hard reset:** clears eligible old chat including Gooning, Non-Gooning, Bot Playground, "
+                             "Hall of Heroes and private Bot Logs, and resets the active campaign. New Here is untouched. "
+                             "This exact operation's own preview/apply commands, preview outputs and progress post "
+                             "may also be removed after processing; the final report stays. Unrelated newer chat is never selected.")
             if target is not None:
                 lines.append(f"**Campaign-only: <#{target.id}>.** No other channel history or campaign saves will be touched.")
             for channel in ([target] if target is not None else guild.text_channels):
                 label = f"<#{channel.id}>"
                 if not channel_allowed(guild, channel, reserved):
-                    lines.append(f"{label}: excluded (protected, nonstandard text channel, or missing permissions).")
+                    if hard_reset and channel.id not in reserved and channel.type == discord.ChannelType.text:
+                        incomplete_scan = True
+                        lines.append(f"{label}: blocked by missing cleanup permissions; hard reset will not finish.")
+                    else:
+                        lines.append(f"{label}: excluded (protected, nonstandard text channel, or missing permissions).")
                     continue
                 if total >= TOTAL or inspected >= TOTAL_SCAN:
                     incomplete_scan = True
@@ -335,29 +479,42 @@ class ServerCleanupCog(commands.Cog):
                 incomplete_scan |= truncated
                 status = "; more history may remain" if truncated else ""
                 lines.append(f"{label}: {len(selected)} selected ({old_count} older, individually deleted){status}.")
+            protected = ("New Here, " if hard_reset else "Bot Logs, Neon Hall of Heroes, ")
             lines.append(f"Total: {total} messages, including {old_total} older messages. Pinned posts, reaction-role "
-                         "signups, onboarding chooser, Bot Logs, Neon Hall of Heroes, thread starters, and system posts are excluded. "
-                         "Welcome history is excluded if no saved chooser can be verified. Roles, channels, "
-                         "members, shared collectibles, normal server XP/tags and gift inventories are not reset.")
+                         f"signups, onboarding chooser, campaign welcome, {protected}thread starters, and system posts are excluded. "
+                         + ("" if hard_reset else "Welcome history is excluded if no saved chooser can be verified. ")
+                         + "Roles, channels, members, permissions, artwork, shared collectibles, normal server XP/tags, "
+                         "relationships, gift inventories and local moderation/audit records are not reset.")
             if campaign is None:
                 lines.append("Campaign saves and character sheets are not reset (text-only preview).")
             else:
                 lines.append(f"**Campaign reset requested: {len(campaign)} saved campaign(s).** "
                              "Character sheets, campaign XP, credits, gear, and pending equipment trades reset. "
                              "Old campaign saves are archived privately. Shared collectibles are NOT reset.")
+                if hard_reset:
+                    lines.append("The previous Hall's queued public text and archived rankings will not be reposted after this reset.")
                 if incomplete_scan:
-                    lines.append("Campaign reset will wait until a later complete, uncapped text cleanup preview.")
+                    lines.append("This is a partial batch only. Campaign reset will wait until a later complete, "
+                                 "uncapped text cleanup preview; repeat hard-reset if history remains.")
             lines.append(f"Limits: {PER_CHANNEL}/channel, {TOTAL}/server; older posts: {OLD_PER_CHANNEL}/channel, "
                          f"{OLD_TOTAL}/server; history inspected: {SCAN - 1}/channel, {TOTAL_SCAN}/server. New posts never selected.")
-            if total or campaign:
+            if total or (not hard_reset and campaign) or (hard_reset and not incomplete_scan):
                 code = secrets.token_hex(8)
-                self.pending[guild.id] = Preview(guild.id, ctx.author.id, ctx.channel.id, code,
-                                                 self.clock() + TTL, cutoff, tuple(plans), campaign, incomplete_scan,
-                                                 target.id if target is not None else None)
+                selection = Preview(guild.id, ctx.author.id, ctx.channel.id, code,
+                                    self.clock() + TTL, cutoff, tuple(plans), campaign, incomplete_scan,
+                                    target.id if target is not None else None, hard_reset, special,
+                                    target_channels=self._hard_target_ids(guild, reserved) if hard_reset else ())
                 lines.append(f"To permanently delete only this selection within five minutes: `~cleanupserver apply {code}`")
+                sent = await self._send(ctx, "\n".join(lines))
+                if hard_reset:
+                    operations = [self._operation(getattr(ctx, "message", None), ctx.author.id, ctx.channel.id)]
+                    operations.extend(self._operation(message, guild.me.id, ctx.channel.id) for message in (sent or ()))
+                    selection = replace(selection, operations=tuple(p for p in operations if p is not None))
+                if self._owner(ctx):
+                    self.pending[guild.id] = selection
             else:
                 lines.append("Nothing eligible selected. No confirmation code issued.")
-            await self._send(ctx, "\n".join(lines))
+                await self._send(ctx, "\n".join(lines))
 
     @cleanup_server.command(name="apply")
     @commands.guild_only()
@@ -377,16 +534,20 @@ class ServerCleanupCog(commands.Cog):
                 return
             # Consume immediately, even on partial errors. Never retry a destructive preview.
             del self.pending[guild.id]
+            started = self.clock()
             if preview.campaign is not None:
                 try:
+                    if preview.hard_reset:
+                        await self._preview_protections(guild, preview)
                     if preview.campaign_channel_id is not None:
                         target = campaign_channel(guild)
-                        reserved, _ = await self._protections(guild)
+                        reserved, _ = await self._preview_protections(guild, preview)
                         if target.id != preview.campaign_channel_id or not channel_allowed(guild, target, reserved):
                             raise ValueError("Campaign channel changed.")
                         current = await asyncio.to_thread(snapshot_completed_campaign, self.campaign_db, guild.id, target.id)
                     else:
-                        current = await asyncio.to_thread(snapshot_campaigns, self.campaign_db, guild.id)
+                        current = await asyncio.to_thread(snapshot_campaigns, self.campaign_db, guild.id,
+                                                          hard_reset=preview.hard_reset)
                     if current != preview.campaign:
                         raise ValueError("Campaign changed.")
                 except (ValueError, OSError, TypeError, AttributeError, sqlite3.Error):
@@ -401,7 +562,7 @@ class ServerCleanupCog(commands.Cog):
                 for offset in range(0, len(plan.messages), BATCH):
                     batch = plan.messages[offset:offset + BATCH]
                     try:
-                        reserved, signup = await self._protections(guild)
+                        reserved, signup = await self._preview_protections(guild, preview)
                         if preview.campaign_channel_id is not None and campaign_channel(guild).id != preview.campaign_channel_id:
                             raise ValueError("Campaign channel changed.")
                     except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
@@ -447,7 +608,7 @@ class ServerCleanupCog(commands.Cog):
                         (older if row.old else recent).append((row, message))
                     # Recheck signup and reserved channel IDs immediately before deletion.
                     try:
-                        reserved, signup = await self._protections(guild)
+                        reserved, signup = await self._preview_protections(guild, preview)
                         if preview.campaign_channel_id is not None and campaign_channel(guild).id != preview.campaign_channel_id:
                             raise ValueError("Campaign channel changed.")
                     except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
@@ -478,7 +639,7 @@ class ServerCleanupCog(commands.Cog):
                     await self._update_progress(ctx, progress, selected, deleted, skipped, failed)
                     for index, (row, message) in enumerate(older):
                         try:
-                            reserved, signup = await self._protections(guild)
+                            reserved, signup = await self._preview_protections(guild, preview)
                             if preview.campaign_channel_id is not None and campaign_channel(guild).id != preview.campaign_channel_id:
                                 raise ValueError("Campaign channel changed.")
                             if not self._owner(ctx) or not channel_allowed(guild, channel, reserved):
@@ -518,9 +679,15 @@ class ServerCleanupCog(commands.Cog):
                     campaign_note = "Campaign saves left untouched because text cleanup was incomplete. "
                 else:
                     try:
+                        if preview.hard_reset:
+                            reserved, _ = await self._preview_protections(guild, preview)
+                            if any((channel := guild.get_channel(target)) is None or
+                                   not channel_allowed(guild, channel, reserved)
+                                   for target in preview.target_channels):
+                                raise ValueError("Hard-reset channel lost permissions.")
                         if preview.campaign_channel_id is not None:
                             target = campaign_channel(guild)
-                            reserved, _ = await self._protections(guild)
+                            reserved, _ = await self._preview_protections(guild, preview)
                             if target.id != preview.campaign_channel_id or not channel_allowed(guild, target, reserved):
                                 raise ValueError("Campaign channel changed.")
                             await asyncio.to_thread(
@@ -529,19 +696,47 @@ class ServerCleanupCog(commands.Cog):
                             campaign_count = 1
                         else:
                             campaign_count = await asyncio.to_thread(
-                                archive_campaigns, self.campaign_db, guild.id, preview.campaign
+                                archive_campaigns, self.campaign_db, guild.id, preview.campaign,
+                                hard_reset=preview.hard_reset,
                             )
                         campaign_note = f"{campaign_count} campaign save(s) archived and reset. "
                     except (ValueError, OSError, TypeError, AttributeError, sqlite3.Error):
                         campaign_note = "Campaign saves changed or archive failed; campaign saves left untouched. "
+            operation_note = ""
+            if preview.hard_reset:
+                if campaign_count is not None:
+                    # The atomic campaign marker already suppresses old records
+                    # even if local Hall compaction is deferred to Curse's next command.
+                    try:
+                        from src.campaign_archive import hall_reset_cutoff
+                        from src.campaign_hall import HallStore
+                        cutoff = await asyncio.to_thread(hall_reset_cutoff, self.campaign_db, guild.id)
+                        hall_path = Path(self.campaign_db).with_name("campaign_hall.sqlite3")
+                        if cutoff is not None and hall_path.exists():
+                            await asyncio.to_thread(HallStore(hall_path).discard_reset_history, guild.id, cutoff)
+                    except (OSError, ValueError, TypeError, sqlite3.Error):
+                        operation_note += "Local Hall delivery cleanup deferred; old records remain suppressed. "
+                posts = list(preview.operations)
+                posts.append(self._operation(getattr(ctx, "message", None), ctx.author.id, ctx.channel.id))
+                posts.append(self._operation(progress, guild.me.id, ctx.channel.id, progress=True))
+                removed, retained = await self._remove_operations(ctx, preview, posts)
+                operation_note += f"Removed {removed} operation post(s); {retained} could not safely be removed. "
+                operation_note += await self._new_logs_count(ctx, preview) + " "
+                operation_note += "Protected posts and unrelated messages after preview in all channels remain. "
+                operation_note += ("Hard reset finished for this approved selection. "
+                                   if campaign_count is not None else
+                                   "Hard reset not complete: preview hard-reset again before resetting the campaign. ")
             success = audit_action("server_cleanup_deleted", guild.id, actor_id=ctx.author.id, count=deleted)
             success = audit_action("server_cleanup_skipped", guild.id, actor_id=ctx.author.id, count=skipped) and success
             success = audit_action("server_cleanup_failed", guild.id, actor_id=ctx.author.id, count=failed) and success
             if campaign_count is not None:
                 success = audit_action("server_cleanup_campaign_reset", guild.id, actor_id=ctx.author.id,
                                        count=campaign_count) and success
+            elapsed = max(0.0, self.clock() - started)
+            speed = f"{deleted / elapsed:.1f} deletions/s" if elapsed > 0 else "speed not measurable"
             await self._send(ctx, f"Cleanup complete: {deleted} deleted, {skipped} skipped, {failed} failed (selected {selected}). "
-                                  + campaign_note
+                                  + f"Elapsed: {elapsed:.1f}s ({speed}). "
+                                  + campaign_note + operation_note
                                   + ("Stopped because protected data became unavailable. " if stopped else "")
                                   + ("Local audit could not be written. " if not success else "")
                                   + "Confirmation consumed; preview again to select any remaining messages.")

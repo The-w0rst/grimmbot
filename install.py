@@ -364,8 +364,10 @@ def onboarding_guidance(required, preset, values=None):
     print("  Optional cleanup is separate, server-owner only: ~cleanupserver preview (chat only)")
     print("  or ~cleanupserver preview campaign (also archives/resets campaign test state).")
     print("  ~cleanupserver preview campaign-only clears only the completed campaign channel and exact save.")
+    print("  ~cleanupserver preview hard-reset also clears Hall of Heroes and old Bot Logs, preserving New Here.")
     print("  Messages are deleted permanently; nothing happens until ~cleanupserver apply <code>.")
-    print("  Cleanup protects pinned posts, current pickers/signups, Bot Logs and Hall of Heroes; never runs automatically.")
+    print("  Cleanup protects pinned posts and current pickers/signups; Hall and Bot Logs are protected except in hard-reset.")
+    print("  Hard reset preserves members, roles, artwork and earned data; reports elapsed time and throughput.")
     print("  One live progress message in Bot Logs reports deleted, skipped, failed and remaining counts.")
     print("  Old messages are individually checked; recent approved messages use fresh pages of up to 100.")
     print("  Incomplete or stale cleanup leaves campaign saves unchanged; review the final report.")
@@ -435,6 +437,8 @@ def invite_links(values, required):
         app_id = values.get(f"{base}_APPLICATION_ID", "")
         if app_id:
             print(f"  {base}: {invite_url(app_id, preset)}")
+            if base == "GOON" and preset in {"managed", "managed_text"}:
+                print(f"  GOON (optional visual setup with Create Expressions): {invite_url(app_id, preset, True)}")
     print("  If you skipped app IDs, generate invites from the Discord Developer Portal.")
     print("  Once GoonBot is online, run ~permissions in private Bot Logs to check actual access and intents.")
     print("  Optional organization watchdog: open a separate terminal and run install.py --monitor.")
@@ -1086,11 +1090,12 @@ def main():
         if not args.configure_only and not config.get("_PREFLIGHT_FAILED"):
             from asset_setup import available, interactive
             if available():
-                print("  Optional visual setup: invite the bots first, then import local stickers, emoji or profile artwork.")
+                print("  Optional visual setup: invite the bots first, then import the bundled Goon Squad stickers, emojis and artwork.")
+                print("  Your existing custom local artwork remains separate. Permissions and Boost Level are checked before applying.")
                 if ask_yes("Preview and configure optional artwork now?", False):
                     interactive(config)
             else:
-                print("  Optional artwork: add local PNGs under assets/ and run asset_setup.py.")
+                print("  Optional artwork: repair the bundled artwork or add authorized PNGs under assets/ and run asset_setup.py.")
         if args.configure_only or config.get("_PREFLIGHT_FAILED"):
             status("Configuration-only mode: no bots started.")
         else:

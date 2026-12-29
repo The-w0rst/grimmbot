@@ -70,7 +70,7 @@ class CyberpunkCampaignCog(commands.Cog):
         self.store = store or CampaignStore()
         self.controls = ControlRegistry()
         self.award_campaign = award_campaign
-        self.hall = CampaignHall(self.store.path.with_name("campaign_hall.sqlite3"))
+        self.hall = CampaignHall(self.store.path.with_name("campaign_hall.sqlite3"), self.store.path)
         self.whispers = whispers or WhisperStore(self.store.path.with_name("campaign_whispers.sqlite3"))
         self.champion_locks = {}
         self.cheat_choices = {}

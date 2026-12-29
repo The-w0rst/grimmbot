@@ -32,28 +32,48 @@ def _digest(rows):
     return tuple((str(channel), hashlib.sha256(data.encode("utf-8")).hexdigest()) for channel, data in rows)
 
 
-def snapshot_campaigns(path, guild_id):
+def _require_delivered(rows):
+    for _, raw in rows:
+        if any(not reward.get("delivered") for reward in json.loads(raw).get("reward_outbox", ())):
+            raise ValueError("Campaign collectibles are still pending. Resume the campaign to retry delivery first.")
+
+
+def snapshot_campaigns(path, guild_id, *, hard_reset=False):
     """Preview only: opaque revision/data digests, no private sheet content."""
     path = Path(path)
     if not path.exists():
         return ()
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
-        return _digest(_rows(db, guild_id))
+        rows = _rows(db, guild_id)
+        if hard_reset:
+            _require_delivered(rows)
+        return _digest(rows)
 
 
-def archive_campaigns(path, guild_id, snapshot):
+def archive_campaigns(path, guild_id, snapshot, *, hard_reset=False):
     """Archive and remove exactly the previewed guild saves in one transaction."""
     path = Path(path)
     snapshot = tuple(snapshot)
-    if not path.exists():
+    if not path.exists() and not hard_reset:
         if snapshot:
             raise ValueError("Campaign data changed since preview. Nothing reset.")
         return 0
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)) as db, db:
+    # A hard reset must persist the Hall suppression marker even when no
+    # active save remains (e.g. the last completed ranking is recoverable).
+    mode = "rwc" if hard_reset else "rw"
+    with closing(sqlite3.connect(path.resolve().as_uri() + f"?mode={mode}", uri=True, timeout=10)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         rows = _rows(db, guild_id)
         if _digest(rows) != snapshot:
             raise ValueError("Campaign data changed since preview. Nothing reset.")
+        now = time.time()
+        if hard_reset:
+            _require_delivered(rows)
+            db.execute("""CREATE TABLE IF NOT EXISTS campaign_hall_reset (
+                guild TEXT PRIMARY KEY, reset_at REAL NOT NULL)""")
+            db.execute("INSERT INTO campaign_hall_reset VALUES (?,?) "
+                       "ON CONFLICT(guild) DO UPDATE SET reset_at=excluded.reset_at",
+                       (str(guild_id), now))
         if not rows:
             return 0
         db.execute("""
@@ -64,14 +84,14 @@ def archive_campaigns(path, guild_id, snapshot):
             )
         """)
         reset_id = uuid.uuid4().hex
-        now = time.time()
         db.executemany("INSERT INTO campaign_reset_archive(reset_id,guild,channel,archived_at,data) VALUES (?,?,?,?,?)",
                        [(reset_id, str(guild_id), str(channel), now, data) for channel, data in rows])
         deleted = db.execute("DELETE FROM campaigns WHERE guild=?", (str(guild_id),)).rowcount
         if deleted != len(rows):
             raise ValueError("Campaign reset could not be verified. Nothing reset.")
         for channel, raw in rows:
-            preserve_reset_finale(db, guild_id, channel, raw, now)
+            if not hard_reset:
+                preserve_reset_finale(db, guild_id, channel, raw, now)
             prune_scope(db, guild_id, channel, "reset")
         return deleted
 
@@ -128,3 +148,52 @@ def archive_completed_campaign(path, guild_id, channel_id, snapshot):
         preserve_reset_finale(db, guild_id, channel_id, row[1], now)
         prune_scope(db, guild_id, channel_id, "reset")
         return reset_id
+
+
+def hall_reset_at(db, guild_id):
+    """Most recent explicit full reset; ordinary rollover never changes this."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='campaign_hall_reset'").fetchone():
+        return None
+    row = db.execute("SELECT reset_at FROM campaign_hall_reset WHERE guild=?", (str(guild_id),)).fetchone()
+    return row[0] if row else None
+
+
+def hall_reset_cutoff(path, guild_id):
+    path = Path(path)
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        return hall_reset_at(db, guild_id)
+
+
+def hall_campaign_allowed(path, guild_id, channel_id, campaign_id):
+    """Suppress old in-flight records after hard reset; allow new saves and finales."""
+    path = Path(path)
+    if not path.exists():
+        return True
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.execute("BEGIN")
+        cutoff = hall_reset_at(db, guild_id)
+        if cutoff is None:
+            return True
+        key = (str(guild_id), str(channel_id))
+        names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "campaigns" in names:
+            row = db.execute("SELECT data FROM campaigns WHERE guild=? AND channel=?", key).fetchone()
+            if row and json.loads(row[0]).get("campaign_id") == campaign_id:
+                return True
+        if "campaign_completed_archive" in names:
+            row = db.execute("SELECT 1 FROM campaign_completed_archive "
+                             "WHERE guild=? AND channel=? AND campaign_id=? AND archived_at>?",
+                             (*key, campaign_id, cutoff)).fetchone()
+            if row:
+                return True
+        if "campaign_reset_archive" in names:
+            # An ordinary reset after the hard reset can still finish draining
+            # its already-earned chronicle; the hard reset's own snapshot uses
+            # the identical timestamp as the marker and is never eligible.
+            rows = db.execute("SELECT data FROM campaign_reset_archive "
+                              "WHERE guild=? AND channel=? AND archived_at>?", (*key, cutoff))
+            if any(json.loads(raw).get("campaign_id") == campaign_id for (raw,) in rows):
+                return True
+        return False

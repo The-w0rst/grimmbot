@@ -60,7 +60,8 @@ config/squad_events.sqlite3*
 # Local access preview backups
 config/guild_access_backups.json
 
-# User-owned visual artwork (keep out of the public repository)
+# Private user artwork overrides (keep out of the public repository).
+# The reviewed, shipped Goon Squad defaults live in assets/bundled/.
 assets/stickers/*
 assets/avatars/*
 assets/server/*

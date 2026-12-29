@@ -429,30 +429,40 @@ Voice interactions are deferred; voice playback is only for authorized local med
 
 In private Bot Logs, `~cleanupserver preview` previews eligible chat history
 for deletion; `~cleanupserver preview campaign` also previews an archived
-campaign-save reset. `~cleanupserver preview campaign-only` limits cleanup and save reset to the completed campaign channel. Only the server owner may apply the exact five-minute
+campaign-save reset. `~cleanupserver preview campaign-only` limits cleanup and save reset to the completed campaign channel.
+`~cleanupserver preview hard-reset` also includes Hall of Heroes and old Bot Logs,
+clears eligible test chat, and resets campaign saves after a full successful pass.
+New Here is entirely protected in hard-reset mode. Only the server owner may apply the exact five-minute
 token using `~cleanupserver apply <code>`. Chat deletions are permanent;
 campaign saves selected for reset replace their private rolling recovery snapshots. Active onboarding
-and reaction-role signup posts, pinned posts, Bot Logs, Neon Hall of Heroes
-and other protected messages are excluded; roles, members, channels and shared
-collectibles remain. Fresh history pages recheck the approved IDs, and a single
+and reaction-role signup posts, pinned posts and other protected messages are
+excluded; Bot Logs and Hall of Heroes are excluded except in hard-reset mode.
+Roles, members, channels, artwork, shared collectibles, general XP and private
+moderation records remain. Hard reset leaves a fresh report in Bot Logs with
+elapsed time and messages per second. Repeat confirmed passes if older history
+remains. Fresh history pages recheck the approved IDs, and a single
 live progress message shows counts before a separate final report. Failed,
 incomplete or stale cleanup cannot reset campaign saves. This is never
 automatic. See [cleanup safeguards](docs/admin_commands.md).
 
 ### Optional sticker, emoji and visual branding setup
 
-Local artwork in `assets/` is ignored by Git, so your own PNGs remain private.
-The installer offers a separate opt-in prompt if artwork exists. You can also
-run `.venv/Scripts/python.exe asset_setup.py` on Windows (`.venv/bin/python
-asset_setup.py` on macOS/Linux) after inviting the bots and without reinstalling.
-The tool previews the named target server, actual Boost Level, sticker/emoji
-capacity and all proposed additions or profile replacements. It skips existing
-expression names, stops at available slots and waits for you to type `APPLY`.
-Avatar updates are global to the bot accounts with supplied local portraits; others are unchanged.
-Server artwork uses the PNG files named for the current tier and checks the
-server's actual banner and invite-background features; no assets or boosts are
-purchased and no changes run automatically when boost levels change. See
-`assets/README.md` for the exact filenames.
+The reviewed Goon Squad artwork ships with GitHub: 46 expression PNGs (emoji
+and sticker source), four bot portraits, level-specific server icons, invite
+splash and the approved Level 2/3 banners. A fresh install needs no separate
+asset download. Your own custom images in `assets/stickers/`, `assets/avatars/`
+and `assets/server/` remain local and ignored; choose overrides explicitly.
+The installer offers a separate opt-in visual setup after inviting the bots,
+or run `.venv/Scripts/python.exe asset_setup.py` on Windows
+(`.venv/bin/python asset_setup.py` on macOS/Linux).
+The tool checks actual Create Expressions and Manage Server permissions on Goon,
+Boost Level, sticker/emoji capacity and all selected profile replacements.
+Existing names are skipped; missing permissions or slots are explained.
+Use the optional Goon visual-setup invite for Create Expressions if needed;
+Administrator is not required. Confirm the exact preview with `APPLY`; stale
+previews are rejected. Global avatar changes affect the configured bot accounts.
+No assets or boosts are purchased, and no server artwork changes automatically
+when boost levels change. See [visual setup](assets/README.md).
 
 
 ### Goon is the private control hub

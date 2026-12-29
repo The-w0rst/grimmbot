@@ -108,3 +108,23 @@ def test_completed_only_refuses_unfinished_pending_rewards_and_stale_save(tmp_pa
     with pytest.raises(ValueError, match="changed"):
         archive_completed_campaign(db.path, 1, 3, snap)
     assert db.load(1, 2) and db.load(1, 3)
+
+
+def test_hard_reset_refuses_undelivered_earned_collectibles_and_preserves_other_guild(tmp_path):
+    from src.campaign_archive import hall_reset_cutoff
+    import json
+    path = tmp_path / "campaign.sqlite3"
+    db = CampaignStore(path)
+    db.apply(1, 2, 3, "create", "solo", "first sheet")
+    db.apply(9, 2, 5, "create", "ghost", "another")
+    with sqlite3.connect(path) as conn:
+        original = json.loads(conn.execute("SELECT data FROM campaigns WHERE guild='1'").fetchone()[0])
+        original["reward_outbox"] = [{"delivered": False}]
+        conn.execute("UPDATE campaigns SET data=? WHERE guild='1'", (json.dumps(original),))
+    with pytest.raises(ValueError, match="pending"):
+        snapshot_campaigns(path, 1, hard_reset=True)
+    with pytest.raises(ValueError, match="pending"):
+        archive_campaigns(path, 1, snapshot_campaigns(path, 1), hard_reset=True)
+    assert hall_reset_cutoff(path, 1) is None and hall_reset_cutoff(path, 9) is None
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM campaigns").fetchone()[0] == 2

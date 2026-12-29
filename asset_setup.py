@@ -1,4 +1,4 @@
-"""Opt-in, local-only Discord asset setup; preview then explicit approval."""
+"""Opt-in bundled or locally customized Discord artwork; preview then explicit approval."""
 from dataclasses import dataclass
 from pathlib import Path
 import argparse
@@ -15,6 +15,9 @@ API = 'https://discord.com/api/v10'
 BOT_FIELDS = {'grimm': 'GRIMM_DISCORD_TOKEN', 'bloom': 'BLOOM_DISCORD_TOKEN', 'curse': 'CURSE_DISCORD_TOKEN', 'goon': 'DISCORD_TOKEN'}
 STICKER_LIMITS = (5, 15, 30, 60)
 EMOJI_LIMITS = (50, 100, 150, 250)
+ADMINISTRATOR = 1 << 3
+MANAGE_GUILD = 1 << 5
+CREATE_EXPRESSIONS = 1 << 43
 
 
 @dataclass(frozen=True)
@@ -25,6 +28,7 @@ class Change:
     body: dict
     file: bytes | None = None
     method: str = 'POST'
+    prior_art: tuple = ()
 
     def __repr__(self):
         return f'Change({self.label!r})'
@@ -51,6 +55,48 @@ def safe_files(directory):
     if not directory.is_dir() or directory.is_symlink():
         return []
     return sorted(p for p in directory.glob('*.png') if p.is_file() and not p.is_symlink())
+
+
+def chosen_files(root, category, prefer_local=False):
+    """Stable bundled defaults; explicit local overrides never change tracked artwork."""
+    bundled = root / 'bundled'
+    if bundled.is_symlink():
+        raise AssetError('Bundled artwork folder must not be a symlink.')
+    if not bundled.is_dir():
+        return safe_files(root / category)
+    files = {p.name.casefold(): p for p in safe_files(bundled / category)}
+    if prefer_local:
+        files.update({p.name.casefold(): p for p in safe_files(root / category)})
+    if category == 'stickers':
+        # Overrides are by Discord expression name, even if their numeric ordering prefix differs.
+        by_name = {asset_name(p): p for p in files.values() if p.parent.parent == bundled}
+        if prefer_local:
+            by_name.update({asset_name(p): p for p in safe_files(root / category)})
+        return sorted(by_name.values(), key=lambda p: p.name.casefold())
+    return sorted(files.values(), key=lambda p: p.name.casefold())
+
+
+def guild_permissions(session, token, guild, bot_id):
+    """Read the bot's current guild roles; no members list or channel messages."""
+    guild_id = str(guild['id'])
+    member = request(session, token, f'/guilds/{guild_id}/members/{bot_id}')
+    if str(member.get('user', {}).get('id')) != bot_id:
+        raise AssetError('Could not verify the bot membership for visual setup.')
+    roles = guild.get('roles')
+    if roles is None:
+        roles = request(session, token, f'/guilds/{guild_id}/roles')
+    role_map = {str(role['id']): int(role['permissions']) for role in roles}
+    role_ids = {str(role_id) for role_id in member.get('roles', [])} | {guild_id}
+    if not role_ids.issubset(role_map):
+        raise AssetError('Could not verify every bot role for visual setup.')
+    permissions = 0
+    for role_id in role_ids:
+        permissions |= role_map[role_id]
+    return permissions
+
+
+def allows(permissions, flag):
+    return bool(permissions & (ADMINISTRATOR | flag))
 
 
 def png_bytes(path, size, crop=False):
@@ -95,21 +141,33 @@ def identify(session, values, key):
     user = request(session, token, '/users/@me')
     if not user.get('bot') or str(user.get('id')) != expected:
         raise AssetError(f'{key.title()} token does not match its configured application ID.')
-    return token, str(user.get('username', key))
+    return token, user
 
 
-def plan_import(session, values, root=ASSET_ROOT, guild_id='', stickers=False, emojis=False, avatars=False, server_art=False):
+def plan_import(session, values, root=ASSET_ROOT, guild_id='', stickers=False, emojis=False, avatars=False, server_art=False,
+                prefer_local=False):
     changes, notes = [], []
     if stickers or emojis or server_art:
         if not guild_id.isdigit():
             raise AssetError('Enter the numeric Discord server ID. Enable Developer Mode to copy it.')
+        if not values.get('DISCORD_TOKEN') or not values.get('GOON_APPLICATION_ID', '').isdigit():
+            notes.append('Server expressions/art require configured Goon credentials and application ID; skipping those selections.')
+            stickers = emojis = server_art = False
+    if stickers or emojis or server_art:
         token, _ = identify(session, values, 'goon')
         guild = request(session, token, f'/guilds/{guild_id}')
         if str(guild.get('id')) != guild_id:
             raise AssetError('Discord server did not match the requested ID.')
         tier = min(3, max(0, int(guild.get('premium_tier', 0))))
         notes.append(f"Server: {guild.get('name', 'Unknown')} (ID {guild_id}), Boost Level {tier}.")
-        files = safe_files(root / 'stickers')
+        perms = guild_permissions(session, token, guild, values['GOON_APPLICATION_ID'])
+        files = chosen_files(root, 'stickers', prefer_local)
+        if (stickers or emojis) and not allows(perms, CREATE_EXPRESSIONS):
+            notes.append('Goon lacks Create Expressions; sticker and emoji additions are skipped.')
+            stickers = emojis = False
+        if server_art and not allows(perms, MANAGE_GUILD):
+            notes.append('Goon lacks Manage Server; server icon, splash and banner are skipped.')
+            server_art = False
         for kind, enabled, limit, dimensions, size_limit in (
             ('stickers', stickers, STICKER_LIMITS[tier], (320, 320), 512 * 1024),
             ('emojis', emojis, EMOJI_LIMITS[tier], (128, 128), 256 * 1024),
@@ -144,13 +202,20 @@ def plan_import(session, values, root=ASSET_ROOT, guild_id='', stickers=False, e
         if server_art:
             fields = {}
             features = set(guild.get('features', []))
+            art_files = {p.name: p for p in chosen_files(root, 'server', prefer_local)}
             for field, filename, allowed, dimensions in (
                 ('icon', f'level{tier}-icon.png', True, (512, 512)),
                 ('splash', f'level{tier}-invite.png', 'INVITE_SPLASH' in features, (1920, 1080)),
                 ('banner', f'level{tier}-banner.png', 'BANNER' in features or 'ANIMATED_BANNER' in features, (960, 540)),
             ):
-                path = root / 'server' / filename
-                if not path.is_file():
+                path = art_files.get(filename)
+                # The approved existing icon is also a sensible unboosted default;
+                # the approved invite splash remains available at higher eligible tiers.
+                if path is None and field == 'icon' and tier == 0:
+                    path = art_files.get('level1-icon.png')
+                if path is None and field == 'splash' and tier > 1:
+                    path = art_files.get('level1-invite.png')
+                if path is None:
                     notes.append(f'No {filename}; leave {field} unchanged.')
                 elif not allowed:
                     notes.append(f'{field.title()} not unlocked on this server; leave unchanged.')
@@ -158,16 +223,23 @@ def plan_import(session, values, root=ASSET_ROOT, guild_id='', stickers=False, e
                     fields[field] = data_url(png_bytes(path, dimensions, crop=True))
             if fields:
                 changes.append(Change(f'Replace Level {tier} server artwork: {", ".join(fields)}', token,
-                                      f'/guilds/{guild_id}', fields, method='PATCH'))
+                                      f'/guilds/{guild_id}', fields, method='PATCH',
+                                      prior_art=tuple((field, guild.get(field)) for field in fields)))
     if avatars:
+        avatar_files = {p.name: p for p in chosen_files(root, 'avatars', prefer_local)}
         for key in BOT_FIELDS:
-            path = root / 'avatars' / (key + '.png')
-            if not path.is_file():
+            path = avatar_files.get(key + '.png')
+            if path is None:
                 notes.append(f'No {key.title()} avatar file; leave unchanged.')
                 continue
+            if not values.get(BOT_FIELDS[key]) or not values.get(key.upper() + '_APPLICATION_ID', '').isdigit():
+                notes.append(f'{key.title()} is not configured with a verified application ID; leave avatar unchanged.')
+                continue
             token, identity = identify(session, values, key)
-            changes.append(Change(f'Replace GLOBAL bot avatar: {identity} ({key.title()})', token, '/users/@me',
-                                  {'avatar': data_url(png_bytes(path, (512, 512)))}, method='PATCH'))
+            display_name = str(identity.get('username', key))
+            changes.append(Change(f'Replace GLOBAL bot avatar: {display_name} ({key.title()})', token, '/users/@me',
+                                  {'avatar': data_url(png_bytes(path, (512, 512)))}, method='PATCH',
+                                  prior_art=(identity.get('avatar'),)))
         notes.append('Bot avatar changes affect every server where that bot appears; missing local portraits leave existing avatars unchanged.')
     return changes, notes
 
@@ -191,7 +263,8 @@ def apply_plan(session, changes):
 
 
 def available(root=ASSET_ROOT):
-    return any(safe_files(root / name) for name in ('stickers', 'avatars', 'server'))
+    return any(safe_files(parent / name) for parent in (root, root / 'bundled')
+               for name in ('stickers', 'avatars', 'server') if not parent.is_symlink())
 
 
 def yes(prompt):
@@ -200,11 +273,12 @@ def yes(prompt):
 
 def interactive(values, root=ASSET_ROOT):
     if not available(root):
-        print('No local artwork yet. Add PNG files under assets/stickers, assets/avatars, or assets/server.')
+        print('No bundled or local artwork found. Repair the checkout or add your own authorized PNG files.')
         return 0
     print('\nOPTIONAL VISUAL SETUP | Discord stickers, emoji and profile art')
-    stickers = yes('Install server stickers from the local pack?')
-    emojis = yes('Install custom server emoji from the same pack?')
+    prefer_local = (root / 'bundled').is_dir() and yes('Use local custom artwork overrides and additions instead of matching bundled defaults?')
+    stickers = yes('Install server stickers from the selected artwork pack?')
+    emojis = yes('Install custom server emoji from the selected artwork pack?')
     avatars = yes('Update the configured bots\' global profile pictures?')
     server_art = yes('Apply artwork for the server\'s current Boost Level?')
     if not any((stickers, emojis, avatars, server_art)):
@@ -213,11 +287,15 @@ def interactive(values, root=ASSET_ROOT):
     try:
         with requests.Session() as session:
             session.trust_env = False
-            changes, notes = plan_import(session, values, root, guild_id, stickers, emojis, avatars, server_art)
+            changes, notes = plan_import(session, values, root, guild_id, stickers, emojis, avatars, server_art, prefer_local)
             show_plan(changes, notes)
             if not changes or input('Type APPLY to confirm these exact Discord changes: ').strip() != 'APPLY':
                 print('Visual setup cancelled or no changes needed.')
                 return 0
+            fresh, _ = plan_import(session, values, root, guild_id, stickers, emojis, avatars, server_art, prefer_local)
+            if fresh != changes:
+                print('Visual setup changed since preview. Nothing applied; run a new preview.')
+                return 1
             apply_plan(session, changes)
     except AssetError as exc:
         print('Visual setup stopped: ' + str(exc))
@@ -229,7 +307,7 @@ def interactive(values, root=ASSET_ROOT):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Preview and optionally apply local Discord art; no automatic uploads.')
+    parser = argparse.ArgumentParser(description='Preview and optionally apply bundled or local Discord art; no automatic uploads.')
     parser.parse_args()
     from install import read_existing, SETUP_PATH
     return interactive(read_existing(SETUP_PATH))

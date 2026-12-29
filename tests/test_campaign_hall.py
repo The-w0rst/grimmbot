@@ -152,3 +152,34 @@ async def test_finale_once_and_archive_recovery(tmp_path, monkeypatch):
     await cog.hall.recover_archived(ctx, store)
     await cog.hall.flush(ctx)
     assert done() == 2
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_never_reposts_old_hall_outbox_or_archived_finale(tmp_path, monkeypatch):
+    from src.campaign_archive import archive_campaigns, snapshot_campaigns, hall_reset_cutoff
+    ctx, dest, store, cog, _ = context(tmp_path, monkeypatch)
+    _, old_state = store.apply(1, 10, 100, "create", "solo", "test")
+    scope = ("1", "10", str(dest.id))
+    # Both queued ordinary text and a previous campaign's missed ranking exist.
+    cog.hall.store.enqueue(scope, old_state["campaign_id"], [("turn:1", "old queued chronicle")])
+    previous = {**old_state, "campaign_id": "previous", "chapter": len(QUESTS), "ending": "done"}
+    with sqlite3.connect(store.path) as db:
+        db.execute("CREATE TABLE campaign_completed_archive(campaign_id TEXT,guild TEXT,channel TEXT,archived_at REAL,data TEXT)")
+        db.execute("INSERT INTO campaign_completed_archive VALUES(?,?,?,?,?)",
+                   ("previous", "1", "10", 1, json.dumps(previous)))
+    archive_campaigns(store.path, 1, snapshot_campaigns(store.path, 1, hard_reset=True), hard_reset=True)
+    assert hall_reset_cutoff(store.path, 1) is not None
+    # A late completion or narration callback from the pre-reset state cannot enqueue again.
+    await cog.hall.record(ctx, old_state, "turn:late", "old late chronicle")
+    await cog.hall.recover_archived(ctx, store)
+    await cog.hall.flush(ctx)
+    dest.send.assert_not_awaited()
+    with sqlite3.connect(cog.hall.store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM hall WHERE guild='1'").fetchone()[0] == 0
+    # Fresh gameplay still records normally, including ordinary reset after the hard reset.
+    _, fresh = store.apply(1, 10, 100, "create", "solo", "new")
+    await cog.hall.record(ctx, fresh, "turn:1", "new chronicle")
+    archive_campaigns(store.path, 1, snapshot_campaigns(store.path, 1))
+    await cog.hall.flush(ctx)
+    assert dest.send.await_count == 1
+    assert "new chronicle" in dest.send.await_args.args[0]

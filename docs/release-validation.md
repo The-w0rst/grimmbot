@@ -24,7 +24,9 @@ actual isolated startup hooks for all four profiles with fake credentials and
 network blocked. Regression tests cover permissions, exact cleanup previews,
 SQLite migration and persistence, recovery of an interrupted local restore,
 voice package imports and safe local decoding, supervised process shutdown,
-and stale/cross-member control rejection. Real Discord authentication,
+and stale/cross-member control rejection. Bundled visual assets are verified by
+SHA-256 and tested for static PNG validity, Discord upload sizing, permissions,
+boost tiers, stale preview rejection and local override behavior. Real Discord authentication,
 Gateway intent grants, delivery and encrypted voice must still be confirmed
 in a permitted test server.
 
@@ -54,8 +56,10 @@ in a permitted test server.
    in an agreed test turn; do not start over or delete a save just to test it.
    Owner cheat commands and private story actions go only in the appropriate DMs.
 7. In private Bot Logs, check the read-only `~serverwarnings` summary, no
-   moderation actions against friends, and an existing-server layout preview
-   only. Confirm any changes separately.
+   moderation actions against friends, and an existing-server layout preview.
+   Confirm any changes separately. Run the optional visual setup preview,
+   check actual expression names and permission/boost limits, and apply only
+   approved changes. Keep custom local artwork if desired.
 8. If authorized local audio is available and the operator joins a test voice
    channel, test Bloom's encrypted voice connection and a short local track.
    Check that DJ Like/Dislike, Skip and Stop respect same-room and Manage
@@ -64,7 +68,12 @@ in a permitted test server.
 9. Use backup preview and storage status to check recovery readiness. Never
    restore actual runtime files just to verify a test; exercise restore in
    a disposable offline fixture instead. Cleanup/reset always requires the
-   owner's separate exact preview and confirmation.
+   owner's separate exact preview and confirmation. For an approved test-server
+   hard reset after playtesting, use `~cleanupserver preview hard-reset`: verify
+   New Here is protected, Hall/Playground/Bot Logs and regular chat are eligible,
+   then apply the exact owner-confirmed code. Check elapsed seconds, deleted
+   counts, remaining history and the sole fresh report in Bot Logs (unrelated
+   new or protected posts remain). Repeat preview/apply if history is capped.
 
 See [local recovery](recovery.md), [shutdown](shutdown.md),
 [intent diagnostics](intent-diagnostics.md), [music setup](music_setup.md)

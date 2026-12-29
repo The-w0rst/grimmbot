@@ -7,3 +7,8 @@ Curse checks the saved, approved channel mapping when online and then every minu
 Curse needs View Channel, Read Message History, Send Messages and permission to pin messages (Manage Messages on the supported Discord.py version). If those permissions are absent, it skips the automatic post until access is restored; other setup steps can still finish normally.
 
 The guide is maintained by Curse's actual bot account, not posted by Goon or a webhook. Its local binding database is ignored by Git and contains only Discord guild/channel/message IDs, a retry nonce, and private completion/reset identities. No player information or credentials are stored there.
+
+The explicit owner-confirmed hard-reset mode also protects the persisted
+campaign welcome-card message ID even if temporarily unpinned; New Here and
+all its history are left untouched. Curse can retire superseded welcome pins
+according to the existing campaign lifecycle.

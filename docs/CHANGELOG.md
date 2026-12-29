@@ -1,6 +1,8 @@
 # Changelog
 
 ## Current development release — installer v2.4
+- Bundle the reviewed 46 expression PNGs, four bot portraits, level-specific icons, invite splash and two approved banners; keep private local overrides separate. Visual setup checks Create Expressions, Manage Server, boost slots and changing previews before applying.
+- Add an explicit hard-reset preview for the test server: eligible normal chat, Hall and Bot Logs are included, New Here is preserved, campaign state resets only on complete success; leave a fresh report with elapsed time and throughput. No automatic deletion.
 - Upgrade Discord.py to 2.7.1 with DAVE-compatible voice; local audio validates queued file identity, holds an authorized stream, blocks external media references and bounds library/queue size. Bloom's DJ has generation-scoped now-playing controls.
 - Graceful visible Ctrl+C child shutdown, bounded escalation, early-login and recovery lock handling. No unrelated processes are adopted or stopped.
 - Add a read-only upstream update preview, one optional verified local installation recovery bundle, explicit restore preview/confirmation and interrupted restore recovery; no media, credentials, automatic Git rollback or live Discord reset.

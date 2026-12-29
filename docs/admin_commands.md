@@ -74,15 +74,33 @@ another administrator.
   gear and pending campaign trades. The old save JSON replaces the previous full recovery snapshot privately
   inside the campaign database. Shared collectible trophies, general server XP,
   tags, gift inventories, Discord roles, channels and members remain unchanged.
+- `~cleanupserver preview hard-reset` is the explicit clean-test-server option.
+  It includes eligible history in Gooning, Non-Gooning, Bot Playground, Neon
+  Goon City, Neon Hall of Heroes and verified private Bot Logs (and other
+  eligible standard text channels). New Here, its entire history, the system/
+  welcome/chooser channels, pinned posts, campaign welcome and signup
+  bindings are protected. Reset of active campaign saves is attempted only
+  after a complete successful selected batch. A durable Hall reset marker
+  prevents the prior campaign's pending chronicle and archived ranking from
+  appearing again. The rolling private campaign archive stays recoverable.
+  Roles, members, permissions, artwork, shared collectibles, ordinary XP/tags,
+  relationship progress, gift inventories, moderation records and local audit
+  logs are not wiped. Undelivered earned collectibles block the hard reset
+  until delivered. The command's own exact preview/apply posts and progress
+  message are removable after processing; the final summary remains. Unrelated
+  new posts are never selected; the summary reports newer Bot Logs messages
+  left and elapsed time/observed deletion throughput.
 - Review the preview carefully, then use the exact
   `~cleanupserver apply <code>` command within five minutes if desired.
   Codes are single-use and bound to the owner, server and Bot Logs channel.
   Restarting Goon discards outstanding previews.
 
-Bot Logs, current onboarding chooser and stored reaction-role signup messages,
-pinned posts, thread starters, announcements/news channels and system messages
-are protected. New Here welcome history is eligible only when the persisted
-chooser binding can be verified; otherwise that channel remains protected.
+Bot Logs and Neon Hall of Heroes are protected outside the explicit hard-reset
+mode. In every mode the current onboarding chooser, campaign welcome binding,
+stored reaction-role signup messages, pinned posts, thread starters,
+announcements/news channels and system messages are protected. New Here welcome
+history is eligible in ordinary cleanup only when the persisted chooser binding
+can be verified; hard-reset never scans New Here.
 Only regular text channels where Goon can view, read history and manage messages
 are eligible. New posts after the preview, edits, newly pinned messages, and
 permission changes are skipped; Discord has no atomic check-and-delete API, so
@@ -102,8 +120,14 @@ Logs itself, so the progress bar does not produce a second flood of messages.
 Logging requires the same verified private Bot Logs audience as admin
 commands; if access becomes unsafe, no administrative output is sent there.
 The local numeric cleanup audit remains independent of Discord delivery.
-Repeat with a new preview if history remains. An incomplete, failed or stale cleanup leaves
-campaign saves untouched; a new preview is required before any further action.
+Repeat with a new preview if history remains. Bot Playground has the same
+bounded limits as other channels; a busy channel may take several confirmed
+passes. If missing permissions, a history-read error, or a cap prevents a full
+hard-reset scan, the preview calls it a partial batch. An incomplete, failed
+or stale cleanup leaves campaign saves untouched; a new preview is required
+before further action. Pause campaign play and posting until the final hard
+reset report; messages after the preview are preserved, and Discord cannot
+atomically verify and delete or cancel a send already in flight.
 Campaign archive/reset also checks the exact save digest and aborts if progress
 changed after preview. A partial text cleanup cannot be undone, and no failed
 deletion is blindly retried. Audit logs contain numeric counts, not message text.
@@ -111,4 +135,4 @@ deletion is blindly retried. Audit logs contain numeric counts, not message text
 
 ### Completed campaign-only cleanup
 
-In private Bot Logs use `~cleanupserver preview campaign-only` to preview clearing only eligible chat in the configured Neon Goon City channel and archiving the exact completed save. The actual owner must separately apply the returned one-use code. No other channel, save, role, member, or shared collectible is cleared. Neon Hall of Heroes is excluded in every cleanup mode; pending campaign collectibles must be delivered before campaign-only reset.
+In private Bot Logs use `~cleanupserver preview campaign-only` to preview clearing only eligible chat in the configured Neon Goon City channel and archiving the exact completed save. The actual owner must separately apply the returned one-use code. No other channel, save, role, member, or shared collectible is cleared. Neon Hall of Heroes is protected in this mode; only the separate explicit hard-reset mode includes it. Pending campaign collectibles must be delivered before campaign-only reset.

@@ -32,9 +32,11 @@ class Channel:
     def permissions_for(self, member):
         return NS(view_channel=self.allowed, read_message_history=self.allowed, manage_messages=self.allowed)
 
-    def add(self, index, *, age=1, pinned=False, kind=discord.MessageType.default, thread=False):
+    def add(self, index, *, age=1, pinned=False, kind=discord.MessageType.default, thread=False,
+            author=None, content="old test chat"):
         mid = discord.utils.time_snowflake(NOW - timedelta(days=age)) + index
         message = NS(id=mid, channel=self, pinned=pinned, type=kind, edited_at=None,
+                     author=NS(id=author if author is not None else 88), content=content,
                      flags=NS(has_thread=thread, crossposted=False, is_crossposted=False))
 
         async def delete():
@@ -45,11 +47,12 @@ class Channel:
         self.messages[mid] = message
         return message
 
-    async def history(self, *, limit, before):
+    async def history(self, *, limit, before=None, after=None):
         self.history_calls += 1
         if self.history_fail:
             raise http_error()
-        eligible = [message for message in self.messages.values() if message.id < before.id]
+        eligible = [message for message in self.messages.values()
+                    if (before is None or message.id < before.id) and (after is None or message.id > after.id)]
         for message in sorted(eligible, key=lambda m: m.id, reverse=True)[:limit]:
             yield message
 
@@ -422,3 +425,138 @@ async def test_new_signup_after_history_fetch_is_excluded(fixture, monkeypatch):
     assert f.chat.deleted == [normal.id]
     assert msg.id in f.chat.messages
     assert "1 deleted, 1 skipped, 0 failed" in f.ctx.send.call_args.args[0]
+
+
+def hard_reset_fixture(f, monkeypatch):
+    f.chat.name = "gooning"
+    f.blocked.allowed = True
+    f.blocked.name = "non-gooning"
+    hall = Channel(f.guild, 15, "neon-hall-of-heroes")
+    playground = Channel(f.guild, 16, "bot-playground")
+    city = Channel(f.guild, 17, "neon-goon-city")
+    f.guild.text_channels += [hall, playground, city]
+    mapping = {"1": {"channels": {
+        "bot-logs": 10, "welcome": 11, "campaign-log": 15, "campaign": 17, "bot-playground": 16,
+    }}}
+    monkeypatch.setattr(mod, "read_state", lambda: mapping)
+    return hall, playground, city, mapping
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_clears_test_text_and_exact_own_posts_preserving_welcome(fixture, monkeypatch):
+    f = fixture
+    hall, playground, city, _ = hard_reset_fixture(f, monkeypatch)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, city.id, 55, "create", "solo", "test")
+    store.apply(2, city.id, 66, "create", "solo", "other guild")
+    old = [ch.add(i) for i, ch in enumerate((f.logs, hall, playground, city, f.chat, f.blocked), 1)]
+    chooser = f.welcome.add(7)
+    greet = f.welcome.add(8)
+    bind_picker(f, chooser)
+    welcome_card = city.add(9)  # persisted binding protects even an unpinned current card
+    with sqlite3.connect(f.cog.welcome_db) as db:
+        db.execute("CREATE TABLE campaign_welcome(guild_id TEXT,channel_id TEXT,message_id TEXT)")
+        db.execute("INSERT INTO campaign_welcome VALUES (?,?,?)", ("1", str(city.id), str(welcome_card.id)))
+    pin = playground.add(10, pinned=True)
+    signup = playground.add(11)
+    bind_signup(f, signup)
+    previous = f.logs.add(15, author=f.ctx.author.id, content="~cleanupserver preview hard-reset")
+    f.ctx.message = previous
+    send_index = 100
+
+    async def send(content, **kwargs):
+        nonlocal send_index
+        send_index += 1
+        message = f.logs.add(send_index, age=0, author=f.guild.me.id, content=content)
+
+        async def edit(content, **kwargs):
+            message.content = content
+            message.edited_at = NOW
+            return message
+
+        message.edit = AsyncMock(side_effect=edit)
+        return message
+
+    f.ctx.send = AsyncMock(side_effect=send)
+    selection = await preview(f, "hard-reset")
+    assert selection.hard_reset and not selection.incomplete_scan
+    assert {row.id for plan in selection.channels for row in plan.messages} == {msg.id for msg in [*old, previous]}
+    assert f.welcome.history_calls == 0
+    assert not any(ch.deleted for ch in f.guild.text_channels)
+    assert selection.operations
+    assert "New Here is untouched" in " ".join(c.args[0] for c in f.ctx.send.call_args_list)
+    # Unrelated chat and owner chatter after preview are not deleted.
+    newer = f.logs.add(200, age=0)
+    apply_cmd = f.logs.add(201, age=0, author=f.ctx.author.id, content=f"~cleanupserver apply {selection.code}")
+    f.ctx.message = apply_cmd
+    ordinary_new = playground.add(202, age=0)
+    await apply(f, selection.code)
+    assert all(msg.id not in msg.channel.messages for msg in [*old, previous, apply_cmd])
+    assert all(msg.id in msg.channel.messages for msg in (chooser, greet, welcome_card, pin, signup, newer, ordinary_new))
+    assert store.load(1, city.id) is None and store.load(2, city.id)
+    assert f.welcome.deleted == []
+    assert len(f.logs.messages) == 2 and newer.id in f.logs.messages
+    result = f.logs.messages[max(i for i in f.logs.messages if i != newer.id)]
+    assert "Cleanup complete" in result.content and "Elapsed:" in result.content
+    assert "1 newer Bot Logs message(s) remain" in result.content
+    assert "Hard reset finished" in result.content
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_partial_batches_and_permission_blocker(fixture, monkeypatch):
+    f = fixture
+    hall, playground, city, _ = hard_reset_fixture(f, monkeypatch)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, city.id, 55, "create", "solo", "test")
+    monkeypatch.setattr(mod, "PER_CHANNEL", 2)
+    for i in range(5):
+        playground.add(i)
+    f.blocked.allowed = False
+    selection = await preview(f, "hard-reset")
+    assert selection.incomplete_scan
+    await apply(f, selection.code)
+    assert len(playground.messages) == 3 and store.load(1, city.id)
+    assert "Hard reset not complete" in f.ctx.send.call_args.args[0]
+    f.blocked.allowed = True
+    selection = await preview(f, "hard-reset")
+    assert selection.incomplete_scan
+    await apply(f, selection.code)
+    assert len(playground.messages) == 1 and store.load(1, city.id)
+    selection = await preview(f, "hard-reset")
+    assert not selection.incomplete_scan
+    await apply(f, selection.code)
+    assert not playground.messages and store.load(1, city.id) is None
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_stale_mapping_or_campaign_aborts_before_any_deletion(fixture, monkeypatch):
+    f = fixture
+    hall, playground, city, mapping = hard_reset_fixture(f, monkeypatch)
+    store = CampaignStore(f.cog.campaign_db)
+    store.apply(1, city.id, 55, "create", "solo", "test")
+    msg = playground.add(1)
+    selection = await preview(f, "hard-reset")
+    mapping["1"]["channels"]["campaign-log"] = 16
+    await apply(f, selection.code)
+    assert msg.id in playground.messages and store.load(1, city.id)
+    assert "Nothing deleted" in f.ctx.send.call_args.args[0]
+    mapping["1"]["channels"]["campaign-log"] = 15
+    selection = await preview(f, "hard-reset")
+    store.apply(1, city.id, 55, "explore")
+    await apply(f, selection.code)
+    assert msg.id in playground.messages and store.load(1, city.id)
+    assert "Nothing deleted" in f.ctx.send.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_hard_reset_no_active_save_still_requires_confirm_and_sets_hall_marker(fixture, monkeypatch):
+    from src.campaign_archive import hall_reset_cutoff
+    f = fixture
+    hard_reset_fixture(f, monkeypatch)
+    assert not f.cog.campaign_db.exists()
+    selection = await preview(f, "hard-reset")
+    assert selection and selection.campaign == () and not selection.channels
+    assert not f.cog.campaign_db.exists()
+    await apply(f, selection.code)
+    assert hall_reset_cutoff(f.cog.campaign_db, f.guild.id) is not None
+    assert hall_reset_cutoff(f.cog.campaign_db, 2) is None
