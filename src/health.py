@@ -17,6 +17,7 @@ CONFIG = Path(__file__).resolve().parents[1] / "config"
 PERSONAS = ("goon", "grimm", "bloom", "curse")
 SAMPLE_SECONDS = 120
 STALE_SECONDS = SAMPLE_SECONDS * 3
+_WINDOWS = os.name == "nt"
 logger = logging.getLogger(__name__)
 
 
@@ -72,6 +73,7 @@ class Snapshot:
     cpu_seconds: float
     uptime_seconds: float
     launch_id: str = ""
+    parent_pid: int = 0
 
     @property
     def description(self):
@@ -99,7 +101,7 @@ def observe(bot, errors=0, now=None, *, ready=None, uptime=0):
         bool(getattr(bot, "is_ready", lambda: False)()) if ready is None else ready,
         _latency_ms(bot), len(getattr(bot, "cogs", {})), errors,
         _memory_mib(), round(time.process_time(), 2), round(uptime, 2),
-        os.getenv("GRIMMBOT_LAUNCH_ID", ""),
+        os.getenv("GRIMMBOT_LAUNCH_ID", ""), os.getppid(),
     )
 
 
@@ -134,7 +136,16 @@ def read_snapshot(persona, pid, *, launch_id=None, directory=None, now=None):
         if set(data) != set(Snapshot.__dataclass_fields__):
             return None
         result = Snapshot(**data)
-        if (type(result.pid) is not int or result.pid != pid
+        # Windows virtual environments may launch the real Python interpreter
+        # as a direct child of the Popen redirector. Accept only that exact
+        # parent and a matching nonempty per-launch nonce; never accept arbitrary
+        # PIDs, skip the nonce check, or relax freshness checks.
+        owned_pid = result.pid == pid or (
+            _WINDOWS and bool(launch_id) and result.launch_id == launch_id
+            and result.parent_pid == pid
+        )
+        if (type(result.pid) is not int or result.pid <= 0 or not owned_pid
+                or type(result.parent_pid) is not int or result.parent_pid < 0
                 or (launch_id is not None and result.launch_id != launch_id)
                 or type(result.ready) is not bool
                 or not isinstance(result.launch_id, str)

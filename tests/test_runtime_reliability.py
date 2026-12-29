@@ -101,6 +101,49 @@ def test_health_snapshot_integrity_and_freshness(tmp_path):
     assert health.read_snapshot("grimm", 11, directory=tmp_path, now=1001) is None
 
 
+def test_windows_redirector_health_requires_exact_parent_and_launch(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, "_WINDOWS", True)
+    health.write_snapshot("grimm", sample(pid=22, parent_pid=11), directory=tmp_path)
+
+    def read(pid, launch, now=1001):
+        return health.read_snapshot("grimm", pid, launch_id=launch, directory=tmp_path, now=now)
+    assert read(11, "launch-1").pid == 22
+    assert read(99, "launch-1") is None
+    assert read(11, None) is None
+    assert read(11, "") is None
+    assert read(11, "old-launch") is None
+    assert read(11, "launch-1", 1000 + health.STALE_SECONDS + 1) is None
+    # A direct PID still requires the expected launch token, even on Windows.
+    assert read(22, "old-launch") is None
+    monkeypatch.setattr(health, "_WINDOWS", False)
+    assert read(11, "launch-1") is None
+    assert read(22, "launch-1").pid == 22
+
+
+def test_real_venv_process_health_snapshot_matches_owned_launcher(tmp_path):
+    # Real venv redirector on Windows; direct interpreter on POSIX.
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)],
+                   check=True, timeout=30, capture_output=True)
+    executable = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    launch = "test-owned-venv-launch"
+    code = """
+import sys
+from types import SimpleNamespace
+from src import health
+bot = SimpleNamespace(is_ready=lambda: True, latency=.05, cogs={})
+health.write_snapshot("grimm", health.observe(bot), directory=sys.argv[1])
+"""
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "GRIMMBOT_LAUNCH_ID": launch}
+    with subprocess.Popen([str(executable), "-B", "-c", code, str(tmp_path)],
+                          env=env, cwd=ROOT, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as process:
+        _, stderr = process.communicate(timeout=20)
+        assert process.returncode == 0, stderr.decode(errors="replace")
+        reading = health.read_snapshot("grimm", process.pid, launch_id=launch, directory=tmp_path)
+        assert reading is not None and reading.ready
+
+
 def test_error_counter_does_not_store_sensitive_text(monkeypatch):
     counter = health.ErrorCounter()
     counter.emit(logging.LogRecord("health-test", logging.ERROR, __file__, 1, "secret text", (), None))
