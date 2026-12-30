@@ -17,6 +17,11 @@ An OS-backed lock prevents duplicate launches of the same persona from
 one installation, and the supervisor does not restart an already-running
 independent process. Stop the visible supervisor before updating.
 
+The characters' `!health`, `*health` and `?health` commands report elapsed
+uptime using a monotonic clock, the current gateway ping (or unavailable),
+loaded cogs, and whether AI is disabled, not configured or configured but
+not verified. They never send a paid provider request to check status.
+
 ## Moderation records
 
 - `~warn @member <reason>` records a warning, including moderator, UTC time

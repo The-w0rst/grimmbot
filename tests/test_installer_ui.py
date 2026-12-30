@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import install
 
@@ -201,8 +202,12 @@ def test_successful_final_preflight_clears_prior_failure(monkeypatch, tmp_path):
 
 
 def test_interactive_panel_wraps_long_readable_text(monkeypatch, capsys):
-    monkeypatch.setattr(install.sys.stdout, "isatty", lambda: True)
-    monkeypatch.setattr(install.shutil, "get_terminal_size", lambda _: os.terminal_size((64, 24)))
+    # Mock only the installer's references, not the shared modules that pytest's
+    # verbose reporter calls before the fixture tears down.
+    monkeypatch.setattr(install, "sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
+    monkeypatch.setattr(install, "shutil", SimpleNamespace(
+        get_terminal_size=lambda fallback: os.terminal_size((64, 24)),
+    ))
     monkeypatch.setattr(install, "USE_COLOR", False)
     install.panel("TEST", ["Long descriptions should remain readable in the interactive terminal without clipping or overflowing."])
     lines = capsys.readouterr().out.splitlines()

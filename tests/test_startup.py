@@ -78,6 +78,15 @@ def fake_run(self, *args, **kwargs):
             member = NS(bot=False, guild_permissions=NS(administrator=False))
             context = NS(bot=self, author=member, guild=NS(), channel=NS(id=1), send=AsyncMock())
             # Test the registered, user-facing handlers instead of just the formatter.
+            if persona != "goon":
+                # No gateway or provider is connected in this isolated startup.
+                await self.get_command("health").callback(context)
+                context.send.assert_awaited_once()
+                response = context.send.await_args
+                description = response.args[0] if response.args else response.kwargs["embed"].description
+                assert "Ping: unavailable" in description and "OpenAI: disabled" in description
+                assert "Uptime:" in description and "Cogs:" in description
+                context.send.reset_mock()
             with patch("src.command_help.admin_context", return_value=(persona == "goon")):
                 await self.get_command("help").callback(context)
                 delivered = [call.args[0] for call in context.send.await_args_list]

@@ -5,6 +5,7 @@ or API calls. A missing or stale sample is explicitly unknown, never healthy.
 """
 import asyncio
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 import json
 import logging
 import math
@@ -59,6 +60,19 @@ def _latency_ms(bot):
         return round(latency * 1000) if math.isfinite(latency) and 0 <= latency <= 3600 else None
     except (TypeError, ValueError, AttributeError):
         return None
+
+
+def persona_summary(bot, started, ai_enabled, keys, *, now=None):
+    """Public local health display; never probe the AI provider or expose keys."""
+    elapsed = (time.monotonic() if now is None else now) - started
+    uptime = timedelta(seconds=max(0, int(elapsed)))
+    ready = bool(getattr(bot, "is_ready", lambda: False)())
+    latency = _latency_ms(bot) if ready else None
+    ping = f"{latency} ms" if latency is not None else "unavailable"
+    api_status = ("disabled" if not ai_enabled else
+                  "configured (not verified)" if any(keys) else "not configured")
+    return (f"Uptime: {uptime}\nPing: {ping}\n"
+            f"Cogs: {len(getattr(bot, 'cogs', {}))} loaded\nOpenAI: {api_status}")
 
 
 @dataclass(frozen=True)

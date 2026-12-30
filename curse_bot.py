@@ -16,7 +16,7 @@ import random
 import os
 import atexit
 import openai
-import datetime
+import time
 import logging
 from config.settings import load_config
 from src.api_utils import ApiKeyCycle, persona_keys
@@ -92,7 +92,7 @@ intents.members = _privileged["members"]
 intents.presences = _privileged["presences"]
 bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
-START_TIME = datetime.datetime.utcnow()
+START_TIME = time.monotonic()
 
 # === CurseBot Personality ===
 curse_personality = {
@@ -544,14 +544,8 @@ async def ask(ctx, *, question: str):
 async def health(ctx):
     """Report bot health statistics."""
     try:
-        uptime = datetime.datetime.utcnow() - START_TIME
-        latency = round(bot.latency * 1000)
-        api_status = "ok" if any(CURSE_OPENAI_KEY) else "no key"
-        msg = (
-            f"Uptime: {uptime}\n"
-            f"Ping: {latency} ms\n"
-            f"Cogs: {len(bot.cogs)} loaded\n"
-            f"OpenAI: {api_status}"
+        msg = runtime_health.persona_summary(
+            bot, START_TIME, CURSE_GPT_ENABLED, CURSE_OPENAI_KEY,
         )
         await ctx.send(embed=embed_msg(msg))
     except Exception as exc:

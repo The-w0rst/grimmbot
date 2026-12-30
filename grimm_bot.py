@@ -16,7 +16,7 @@ from discord.ext import commands
 import os
 import atexit
 import openai
-import datetime
+import time
 
 import logging
 from config.settings import load_config
@@ -221,7 +221,7 @@ intents.message_content = True
 intents.members = os.getenv("GRIMM_MEMBERS_INTENT", "false").lower() == "true"
 bot = commands.Bot(command_prefix=["!", "*", "?"], intents=intents, help_command=None, allowed_mentions=discord.AllowedMentions.none())
 setup_error_handlers(bot, ADMIN_USER_ID)
-START_TIME = datetime.datetime.utcnow()
+START_TIME = time.monotonic()
 
 # === ON READY ===
 
@@ -343,14 +343,8 @@ async def ask(ctx, *, question: str):
 async def health(ctx):
     """Report bot health statistics."""
     try:
-        uptime = datetime.datetime.utcnow() - START_TIME
-        latency = round(bot.latency * 1000)
-        api_status = "ok" if any(GRIMM_OPENAI_KEY) else "no key"
-        msg = (
-            f"Uptime: {uptime}\n"
-            f"Ping: {latency} ms\n"
-            f"Cogs: {len(bot.cogs)} loaded\n"
-            f"OpenAI: {api_status}"
+        msg = runtime_health.persona_summary(
+            bot, START_TIME, GRIMM_GPT_ENABLED, GRIMM_OPENAI_KEY,
         )
         await ctx.send(embed=embed_msg(msg))
     except Exception as exc:

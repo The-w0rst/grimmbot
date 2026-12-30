@@ -40,3 +40,25 @@ def test_health_uses_observed_process_or_gateway_status():
     assert "not ready" in health.get_menu(NS(is_ready=lambda: False))
     live = NS(is_ready=lambda: True, user=NS(display_name="Curse"), latency=0.073)
     assert "73 ms" in health.get_menu(live)
+
+
+@pytest.mark.parametrize("enabled,keys,expected", [
+    (False, ("fake-credential",), "disabled"),
+    (True, (), "not configured"),
+    (True, ("fake-credential",), "configured (not verified)"),
+])
+def test_persona_health_reports_configuration_not_an_unverified_provider_check(enabled, keys, expected):
+    bot = NS(is_ready=lambda: True, latency=0.073, cogs={"sample": None})
+    output = health.persona_summary(bot, 100.0, enabled, keys, now=161.9)
+    assert "Uptime: 0:01:01" in output and "Ping: 73 ms" in output
+    assert "Cogs: 1 loaded" in output and f"OpenAI: {expected}" in output
+    assert "fake-credential" not in output
+
+
+@pytest.mark.parametrize("ready,latency", [
+    (False, 0.125), (True, float("nan")), (True, float("inf")), (True, -1), (True, None),
+])
+def test_persona_health_handles_unavailable_gateway_latency(ready, latency):
+    bot = NS(is_ready=lambda: ready, latency=latency, cogs={})
+    output = health.persona_summary(bot, 100, False, (), now=100)
+    assert "Ping: unavailable" in output and "Uptime: 0:00:00" in output
